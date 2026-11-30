@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { osakaRecommendation, type OsakaPaceRun } from './osakaRecommendation'
 import { api } from '../api'
+import AdvancedSettingLink from './AdvancedSettingLink.vue'
 import ParamField from './ParamField.vue'
 import SwordListDrawer from './SwordListDrawer.vue'
 import { matchesRule } from '../visibility'
@@ -269,11 +270,18 @@ async function stopExpeditions() {
         <fieldset v-for="(node, index) in activeRow.nodes" :key="`${activeRow.id}-${index}-${node.type}`" :disabled="busy || running">
           <legend v-if="activeRow.nodes.length > 1">{{ definition(node.type)?.label || node.type }}</legend>
           <button v-if="node.type === 'dismantle'" type="button" @click="openDismantleList">刀解名单 →</button>
-          <button v-if="node.type === 'pumpkin'" type="button" @click="pumpkinDrawerNode = node">南瓜目标名单{{ watchListOf(node).length ? `（已选 ${watchListOf(node).length} 把）` : '（未指定目标）' }} →</button>
           <div class="daily-fields">
             <template v-for="field in definition(node.type)?.params || []" :key="field.key">
               <ParamField v-if="matchesRule(field.visibleWhen, key => valueFor(node, key)) && !(activeRow.id === 'activity' && useRecommendedRuns && ['runs', 'auto_refill'].includes(field.key))" :field="field" :model-value="node.params[field.key] ?? field.default" @update:model-value="node.params[field.key] = $event" />
             </template>
+          </div>
+          <div v-if="node.type === 'pumpkin'" class="daily-advanced">
+            <span class="advanced-settings-label">特有高级设置</span>
+            <AdvancedSettingLink
+              title="南瓜目标名单"
+              :summary="watchListOf(node).length ? `已选 ${watchListOf(node).length} 把` : '未指定目标'"
+              @open="pumpkinDrawerNode = node"
+            />
           </div>
           <p v-if="!definition(node.type)?.params.length" class="daily-muted">无需设置，开工后会按顺序处理。</p>
         </fieldset>
@@ -358,6 +366,7 @@ async function stopExpeditions() {
 .daily-parameter-heading small { font-size: 11px; white-space: nowrap; }
 .daily-settings .daily-summary, .daily-settings .daily-muted { font-size: 12px; line-height: 1.7; margin: 12px 0; }
 .daily-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.daily-advanced { margin-top: 20px; }
 .daily-parameters fieldset { border: 0; padding: 0; margin: 18px 0 0; min-width: 0; }
 .daily-parameters legend { margin-bottom: 12px; font-weight: bold; font-size: 13px; }
 .daily-settings-footer { display: flex; flex-wrap: wrap; align-items: end; gap: 18px; padding: 18px 0 0; margin-top: 24px; border-top: 1px solid var(--paper-line); }
