@@ -1064,6 +1064,10 @@ export interface DropStatsGroup {
   battles: number
   /** 王点到达数：地图组 = 面板圈 outcome=completed 数；纯手动来源的组（含联队战/大阪城）为 null——手动侧 square_id 哪格是王点未校准，绝不猜 */
   boss_reached: number | null
+  /** 联队战逐场同步记录，可能与 battles 的面板计数重叠 */
+  battle_receipts?: number
+  /** 日服普通出阵已完成的圈数 */
+  completed_runs?: number
   drops: DropStatsDrop[]
   drop_total: number
 }

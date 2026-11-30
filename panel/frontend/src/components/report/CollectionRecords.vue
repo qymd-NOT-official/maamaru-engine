@@ -41,9 +41,23 @@ function toggle(event: Event) { opened.value = (event.target as HTMLDetailsEleme
         <p class="record-note">只统计已采集的记录。战斗数按后端统计口径汇总，不等同周回数；旧记录可能不完整。</p>
         <p v-if="!drops.groups.length">这个范围还没有能归到地图的掉落统计。</p>
         <article v-for="group in drops.groups" :key="group.key">
-          <header><h4>{{ group.key }}</h4><span>统计战斗数 {{ fmt(group.battles) }} · 王点到达 {{ fmt(group.boss_reached) }} · 掉落 {{ group.drop_total }} 振</span></header>
+          <header>
+            <h4>{{ group.key }}</h4>
+            <span v-if="group.kind === 'raid'">
+              <template v-if="group.battle_receipts != null">游戏记录 {{ fmt(group.battle_receipts) }} 场 · </template>
+              <template v-if="group.battles > 0">面板计数 {{ fmt(group.battles) }} 场 · </template>
+              掉落 {{ fmt(group.drop_total) }} 振
+            </span>
+            <span v-else>
+              <template v-if="group.completed_runs != null">完成 {{ fmt(group.completed_runs) }} 圈 · </template>
+              纳入掉落统计 {{ fmt(group.battles) }} 场
+              <template v-if="group.kind === 'map'"> · 王点到达 {{ fmt(group.boss_reached) }}</template>
+              <template v-if="group.battles || group.drop_total"> · 掉落 {{ fmt(group.drop_total) }} 振</template>
+            </span>
+          </header>
+          <p v-if="group.kind === 'raid' && group.battle_receipts && group.battles" class="record-note">游戏记录和面板计数可能包含同一场战斗。</p>
           <ul><li v-for="(drop, index) in group.drops" :key="index"><b>{{ drop.name || '名字未识别' }}</b><span>{{ drop.count }} 振 <small v-if="drop.first_get_count">· 初入手 {{ drop.first_get_count }} 振</small></span></li></ul>
-          <p v-if="!group.drops.length">尚无掉落明细。</p>
+          <p v-if="!group.drops.length">暂无掉落明细。</p>
         </article>
         <p v-if="drops.unattributed.battles || drops.unattributed.drop_total">地图未确认的记录：{{ drops.unattributed.battles }} 场战斗、{{ drops.unattributed.drop_total }} 振掉落。</p>
         <article v-if="drops.edocastle">

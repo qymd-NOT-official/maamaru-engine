@@ -407,11 +407,12 @@ ranbu_exp 恰为 100，lv2-5 阈值与 wiki 表一致；need_swords_est 仍是�
 - 手动 `battle.completed`：客户端收据逐场记账，一条 = 1 场。
 - 面板逐圈记录：`sortie.loop_started` × 结束事件按 run 配对（与
   `run_summary.loop_records` 同口径），`drop_observation=="not_observed"`
-  的圈既不是「掉了」也不是「没掉」，整圈剔除（sortie.py 的诚实口径）。
+  的圈缺掉落观察，剔除出战斗数分母。
   圈的战斗数优先用 `battle_count`（结算页沿计数）；读不出时 completed
   圈记 1（王点战必有结算页，游戏机制），中断/结局未知的圈记 0（不编）。
-- 联队战（`raid.round_completed`）按 `battle_taps`（一戳一场）进「联队战」
-  组；大阪城（`osaka.floor_completed`）一层按 1 场进「大阪城」组（层内
+- 联队战（`raid.round_completed`）按 `battle_taps` 计入 `battles`，逐场同步
+  的联队战结算另记为 `battle_receipts`。两边可能记录同一场战斗，分别显示。
+  大阪城（`osaka.floor_completed`）一层按 1 场进「大阪城」组（层内
   不止一场的情形未实测，不细分）。
 
 分子只认 `sword.obtained` 里 `source` ∈ `sortie.drop` / `battle.drop` /
@@ -426,11 +427,12 @@ ranbu_exp 恰为 100，lv2-5 阈值与 wiki 表一致；need_swords_est 仍是�
   不许猜；联队战/大阪城无王点概念 → `null`。
 - `not_observed` 圈只是掉落观察不成立，不代表没到王点：该状态的 completed
   圈仍计入 `boss_reached`，只是不进 `battles` 分母。
+- 日服 `sortie.run_completed` 按地图累计到 `completed_runs`。记录只确认周回，
+  没有逐场战斗或王点观察。
 
 已知口径不对称（如实呈现，不做启发式剔除）：
 
-- 联队战/大阪城的分子来自客户端日志收据（手动打 + 面板代打都算），分母
-  只来自面板跑的回合/层——纯手动的联队战/大阪城只进分子不进分母。
+- 大阪城的掉落收据可来自手动或面板出阵，战斗数按面板记录的层数计算。
 - 面板代打后又同步客户端日志时，同一场战斗会同时以「面板圈」和
   `battle.completed` 收据各进一次分母；大阪城代打的场次经日志回同步会
   落到地图键（客户端日志分不清大阪城图和普图）而非「大阪城」组。

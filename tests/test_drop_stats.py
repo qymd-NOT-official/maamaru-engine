@@ -139,7 +139,7 @@ def test_panel_loops_merge_and_not_observed_excluded(client, store):
            {"name": "今剑", "sword_id": 11, "source": "sortie.drop",
             "chapter": 8, "map_no": 2, "sequence": 1, "attempt": 1,
             "is_first_get_sword": False}, run_id="run-a", script="sortie")
-    # 圈 2：委托自动行军跳过获得动画 → not_observed，整圈剔除
+    # 圈 2：委托自动行军跳过获得动画 → 不计战斗数，仍有王点到达
     _loop(store, sh("2026-10-05 21:00:00"), "run-a", seq=2, battle_count=4,
           drop_observation="not_observed")
     # 手动 1 场同图
@@ -148,7 +148,7 @@ def test_panel_loops_merge_and_not_observed_excluded(client, store):
     body = client.get("/api/data/drop-stats?days=0").json()
     group = _group(body, "8-2")
     assert group["battles"] == 5  # 4 + 1，not_observed 圈的 4 场被剔除
-    assert group["boss_reached"] == 1  # 只算 completed 圈（剔除的圈不算）
+    assert group["boss_reached"] == 2
     assert group["drop_total"] == 1  # 分子没有因 drops_recognized 翻倍
 
 
@@ -179,6 +179,34 @@ def test_boss_reached_zero_when_panel_loops_all_retreated(client, store):
     group = _group(body, "8-2")
     assert group["battles"] == 3
     assert group["boss_reached"] == 0  # 观测过圈、0 次到王点：给 0 不给 null
+
+
+def test_unobserved_and_jp_completed_runs_appear_without_battle_count(client, store):
+    _loop(store, NOW - 500, "cn-run", seq=1, chapter=1, map_no=4,
+          drop_observation="not_observed")
+    _event(store, NOW - 100, "sortie.run_completed",
+           {"chapter": 2, "map_no": 2, "server": "jp"})
+
+    body = client.get("/api/data/drop-stats?days=0").json()
+    cn_map = _group(body, "1-4")
+    assert (cn_map["battles"], cn_map["boss_reached"], cn_map["drop_total"]) == (0, 1, 0)
+    jp_map = _group(body, "2-2")
+    assert (jp_map["battles"], jp_map["boss_reached"], jp_map["completed_runs"]) == (0, None, 1)
+
+
+def test_raid_receipts_do_not_fall_into_unknown_maps_or_sum_with_panel_taps(client, store):
+    _event(store, NOW - 100, "battle.completed",
+           {"endpoint": "/battle/alloutbattle", "chapter": None, "map_no": None})
+    _battle(store, NOW - 95, None, None)
+    raid = _group(client.get("/api/data/drop-stats?days=0").json(), "联队战")
+    assert (raid["battles"], raid["battle_receipts"]) == (0, 1)
+
+    _event(store, NOW - 90, "raid.round_completed",
+           {"battle_taps": 6}, run_id="raid", script="raid")
+    body = client.get("/api/data/drop-stats?days=0").json()
+    raid = _group(body, "联队战")
+    assert (raid["battles"], raid["battle_receipts"]) == (6, 1)
+    assert body["unattributed"] == {"battles": 1, "drop_total": 0}
 
 
 def test_raid_and_osaka_playstyle_groups(client, store):

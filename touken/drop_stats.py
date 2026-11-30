@@ -28,8 +28,8 @@
   圈记录里的 drops_recognized 只是数量，不当分子用（明细以
   sword.obtained 为准，同一圈两条口径不重复计）。
 - 已知口径不对称（如实呈现，不悄悄修）：
-  · 联队战/大阪城的分子来自客户端日志收据（手动打 + 面板代打都算），
-    分母只来自面板跑的回合/层数——纯手动的联队战/大阪城只进分子。
+  · 联队战的逐场收据和面板点击计数可能重叠，分别输出，不相加。
+    大阪城的分母仍只来自面板跑的层数。
   · 面板代打后又同步客户端日志时，同一场战斗会同时以「面板圈」和
     「battle.completed 收据」各进一次分母；大阪城代打的场次经日志回同步
     还会落到地图键（客户端日志分不清大阪城图和普图）而非「大阪城」组。
@@ -50,6 +50,7 @@ _LOOP_EVENT_TYPES = (
     "sortie.interrupted", "raid.round_completed", "osaka.floor_completed",
 )
 _MANUAL_BATTLE_TYPE = "battle.completed"
+_JP_SORTIE_RUN_TYPE = "sortie.run_completed"
 _OBTAINED_TYPE = "sword.obtained"
 _EDOCASTLE_RUN_TYPE = "edocastle.run_completed"
 _DROP_SOURCES = frozenset(("sortie.drop", "battle.drop", "raid.drop", "osaka.drop"))
@@ -144,6 +145,7 @@ def build_drop_stats(store, days: int = 30, now: float | None = None) -> dict:
 
     loop_events = _fetch_events(store, _LOOP_EVENT_TYPES, from_ts)
     manual_battles = _fetch_events(store, (_MANUAL_BATTLE_TYPE,), from_ts)
+    jp_sortie_runs = _fetch_events(store, (_JP_SORTIE_RUN_TYPE,), from_ts)
     obtained = [e for e in _fetch_events(store, (_OBTAINED_TYPE,), from_ts)
                 if e["payload"].get("source") in _DROP_SOURCES]
     edocastle_runs = _fetch_events(store, (_EDOCASTLE_RUN_TYPE,), from_ts)
@@ -158,30 +160,44 @@ def build_drop_stats(store, days: int = 30, now: float | None = None) -> dict:
     def _group(kind: str, key: str) -> dict:
         return groups.setdefault((kind, key), _new_group(kind, key))
 
-    # ── 分母来源一：手动 battle.completed（逐场收据）──
+    # 普通出阵逐场计入地图；联队战收据可能与面板点击数重叠。
     for event in manual_battles:
-        key = _map_key(event["payload"].get("chapter"), event["payload"].get("map_no"))
+        payload = event["payload"]
+        if payload.get("endpoint") == "/battle/alloutbattle":
+            group = _group(GROUP_KIND_RAID, RAID_GROUP_KEY)
+            group["battle_receipts"] = group.get("battle_receipts", 0) + 1
+            continue
+        key = _map_key(payload.get("chapter"), payload.get("map_no"))
         if key is None:
             unattributed["battles"] += 1
             continue
         _group(GROUP_KIND_MAP, key)["battles"] += 1
 
-    # ── 分母来源二：面板逐圈记录（按 run 配对，剔除 not_observed 圈）──
+    # 日服周回记录确认任务收圈，没有独立的王点或逐场观察。
+    for event in jp_sortie_runs:
+        payload = event["payload"]
+        key = _map_key(payload.get("chapter"), payload.get("map_no"))
+        if payload.get("server") == "jp" and key is not None:
+            group = _group(GROUP_KIND_MAP, key)
+            group["completed_runs"] = group.get("completed_runs", 0) + 1
+
+    # ── 面板逐圈记录（按 run 配对）──
     by_run: dict[str | None, list[dict]] = {}
     for event in loop_events:
         by_run.setdefault(event["run_id"], []).append(event)
     for run_events in by_run.values():
         # sortie 圈：出发 × 结束配对（与 run_summary 的 loop_records 同口径）
         for record in pair_loop_records(run_events):
-            if record.get("drop_observation") == "not_observed":
-                continue  # 观察不成立的圈不进掉率分母（sortie.py 口径）
+            observed = record.get("drop_observation") != "not_observed"
             key = _map_key(record.get("chapter"), record.get("map_no"))
             if key is None:
                 # 圈缺地图信息进不了组：按它贡献的战斗数记账，不静默丢
-                unattributed["battles"] += _loop_battle_count(record)
+                if observed:
+                    unattributed["battles"] += _loop_battle_count(record)
                 continue
             group = _group(GROUP_KIND_MAP, key)
-            group["battles"] += _loop_battle_count(record)
+            if observed:
+                group["battles"] += _loop_battle_count(record)
             group["_panel_loops"] += 1
             if record.get("outcome") == "completed":
                 group["boss_reached"] += 1
@@ -235,6 +251,9 @@ def build_drop_stats(store, days: int = 30, now: float | None = None) -> dict:
                "boss_reached": (group["boss_reached"]
                                 if group["_panel_loops"] else None),
                "drops": _drop_rows(group), "drop_total": group["drop_total"]}
+        for field in ("battle_receipts", "completed_runs"):
+            if field in group:
+                row[field] = group[field]
         result_groups.append(row)
 
     return {
