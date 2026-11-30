@@ -224,7 +224,11 @@ async function stopExpeditions() {
     <p v-if="message && (!unsaved || !message.startsWith('日课设置已保存'))" role="status">{{ message }}</p>
     <p v-if="loading">正在取出日课设置…</p>
     <section v-if="!loading && preset" class="daily-planned-expeditions">
-      <div class="daily-expedition-title"><label><input v-model="plannedExpeditions" type="checkbox" :disabled="busy || running" /> <strong>规划远征</strong></label><details class="daily-help"><summary aria-label="规划远征说明">?</summary><p>开工时一起安排远征；停止今日安排会取消这次带出的远征，保留单独安排的班次。关闭远征安排则取消全部待派班次，日课继续执行。</p></details></div>
+      <div class="daily-expedition-title">
+        <label><input v-model="plannedExpeditions" type="checkbox" :disabled="busy || running" /> <strong>规划远征</strong></label>
+        <button type="button" class="daily-help" popovertarget="daily-expedition-help" aria-label="规划远征说明">?</button>
+        <p id="daily-expedition-help" class="daily-help-copy" popover="auto">开工时一起安排远征；停止今日安排会取消这次带出的远征，保留单独安排的班次。关闭远征安排则取消全部待派班次，日课继续执行。</p>
+      </div>
       <label>优先攒什么 <select :value="timeline.expedition_help.resource_focus || ''" :disabled="busy || running" @change="setResourceFocus"><option value="">交给狐之助建议</option><option v-for="resource in ['小判','木炭','玉钢','冷却材','砥石','委托符','加速符']" :key="resource" :value="resource">{{ resource }}</option></select></label>
       <label>每队 <select :value="timeline.expedition_help.rounds_per_team" :disabled="busy || running" @change="setRounds"><option v-for="n in [0,1,2,3,4,5]" :value="n" :key="n">{{ n }} 次</option></select></label>
       <div class="daily-team-picker"><span>部队</span> <button v-for="team in [1,2,3,4,5]" :key="team" :aria-pressed="timeline.expedition_help.available_teams.includes(team)" :disabled="busy || running" @click="toggleTeam(team)" :aria-label="`规划远征部队${team}`">{{ ['一','二','三','四','五'][team - 1] }}</button></div>
@@ -283,8 +287,16 @@ async function stopExpeditions() {
     <footer v-if="preset" class="daily-settings-footer">
       <label>开始时间<input v-model="startTime" type="time" :disabled="busy || running" /><small>留空则现在开始</small></label>
       <label class="daily-autoschedule"><input v-model="autoSchedule" type="checkbox" :disabled="busy || running" /><span>每天自动预排这段日课<small v-if="autoSchedule && !startTime">还没填开始时间，自动预排不会生效</small></span></label>
-      <label class="daily-autoschedule daily-auto-execute"><input v-model="autoExecutePlan" type="checkbox" :disabled="busy || running || !autoSchedule" /><span>到点自动执行今日安排<small v-if="autoExecutePlan && !autoSchedule">需要先开上面的「每天自动预排这段日课」</small><details class="daily-help"><summary aria-label="到点自动执行今日安排说明">?</summary><p>开了这个，每天到点自动把远征建议和活动窗口收编成今日安排并执行；建议内容仍是系统算好的，不会替你发明新安排。</p></details></span></label>
-      <label class="daily-autoschedule daily-training-send"><input type="checkbox" :checked="trainingAutoSend" :disabled="busy || running" @change="saveTrainingAutoSend" /><span>自动送修行<small>开关一按即生效，存在游戏配置里，不属于这份日课预设</small><details class="daily-help"><summary aria-label="自动送修行说明">?</summary><p>开了就见申请就送：扫地遇到「修行启程」直接点确认送走，每次烧一套修行道具，96 小时后回来。没全图鉴、或不想送谁的，别开。</p></details></span></label>
+      <div class="daily-option-with-help">
+        <label class="daily-autoschedule"><input v-model="autoExecutePlan" type="checkbox" :disabled="busy || running || !autoSchedule" /><span>到点自动执行今日安排<small v-if="autoExecutePlan && !autoSchedule">需要先开上面的「每天自动预排这段日课」</small></span></label>
+        <button type="button" class="daily-help" popovertarget="daily-auto-execute-help" aria-label="到点自动执行今日安排说明">?</button>
+        <p id="daily-auto-execute-help" class="daily-help-copy" popover="auto">开了这个，每天到点自动把远征建议和活动窗口收编成今日安排并执行；建议内容仍是系统算好的，不会替你发明新安排。</p>
+      </div>
+      <div class="daily-option-with-help">
+        <label class="daily-autoschedule"><input type="checkbox" :checked="trainingAutoSend" :disabled="busy || running" @change="saveTrainingAutoSend" /><span>自动送修行<small>开关一按即生效，存在游戏配置里，不属于这份日课预设</small></span></label>
+        <button type="button" class="daily-help" popovertarget="daily-training-send-help" aria-label="自动送修行说明">?</button>
+        <p id="daily-training-send-help" class="daily-help-copy" popover="auto">开了就见申请就送：扫地遇到「修行启程」直接点确认送走，每次烧一套修行道具，96 小时后回来。没全图鉴、或不想送谁的，别开。</p>
+      </div>
       <label>结束后<select v-model="after" :disabled="busy || running"><option value="none">留在本丸</option><option value="logout">退出游戏</option><option value="shutdown">退出游戏并关闭模拟器</option><option value="sleep">退出游戏、关闭模拟器并休眠电脑</option></select></label>
       <div class="daily-start"><small>已选 {{ enabledCount }} 项 · 最后同步家底</small><div><button class="daily-save" :disabled="busy || running" @click="save(false)">保存设置</button><button class="primary" :disabled="busy || running || !enabledCount" @click="save(true)">{{ busy ? '正在安排…' : running ? '正在执务中' : startTime ? '按时间执行今日安排' : '一键执行今日安排' }}</button></div></div>
     </footer>
@@ -311,14 +323,16 @@ async function stopExpeditions() {
 .daily-count { font-size: 12px; border-bottom: 1px solid var(--paper-line); padding: 6px 0; color: var(--ink-muted); }
 .daily-settings small, .daily-muted, .daily-summary { color: var(--ink-muted); }
 .daily-planned-expeditions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 22px; margin: 20px 0 24px; padding: 14px 16px; border: 1px solid var(--paper-line); border-left: 3px solid var(--accent); border-radius: 6px; background: var(--paper-panel); }
-.daily-planned-expeditions label, .daily-expedition-title, .daily-team-picker { display: flex; align-items: center; gap: 8px; }
+.daily-planned-expeditions label, .daily-expedition-title, .daily-team-picker, .daily-option-with-help { display: flex; align-items: center; gap: 8px; }
 .daily-planned-expeditions label { font-size: 13px; }
-.daily-expedition-title { margin-right: auto; position: relative; }
+.daily-expedition-title { margin-right: auto; }
 .daily-expedition-title strong { font-size: 15px; }
 .daily-settings input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
-.daily-help { position: static; }
-.daily-help summary { cursor: pointer; list-style: none; border: 1px solid var(--paper-line); border-radius: 50%; width: 18px; height: 18px; text-align: center; font-size: 12px; color: var(--ink-muted); }
-.daily-help p { position: absolute; z-index: 5; top: 28px; left: 0; width: 240px; max-width: 65vw; padding: 12px; background: var(--paper-panel); border: 1px solid var(--paper-line); box-shadow: 0 4px 12px #0001; font-size: 12px; line-height: 1.7; }
+.daily-help { flex: 0 0 18px; width: 18px; height: 18px; padding: 0; border: 1px solid var(--paper-line); border-radius: 50%; background: transparent; font-size: 12px; line-height: 16px; color: var(--ink-muted); }
+.daily-settings .daily-help-copy { margin: auto; width: 280px; max-width: calc(100vw - 24px); padding: 12px; background: var(--paper-panel); color: var(--ink); border: 1px solid var(--paper-line); box-shadow: 0 4px 12px #0001; font-size: 12px; line-height: 1.7; }
+@supports (position-area: block-end) {
+  .daily-settings .daily-help-copy { margin: 6px 8px; position-area: block-end span-inline-end; position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline; }
+}
 .daily-team-picker { font-size: 13px; }
 .daily-team-picker button { border: 1px solid var(--paper-line); border-radius: 50%; width: 28px; height: 28px; padding: 0; color: var(--ink-muted); background: transparent; }
 .daily-team-picker button[aria-pressed=true] { background: var(--accent); color: var(--paper-panel); border-color: var(--accent); }
@@ -349,11 +363,6 @@ async function stopExpeditions() {
 .daily-settings-footer { display: flex; flex-wrap: wrap; align-items: end; gap: 18px; padding: 18px 0 0; margin-top: 24px; border-top: 1px solid var(--paper-line); }
 .daily-settings-footer label, .daily-activity { display: grid; gap: 7px; font-size: 13px; }
 .daily-settings-footer .daily-autoschedule { display: flex; align-items: center; gap: 8px; }
-.daily-auto-execute { position: relative; }
-.daily-auto-execute .daily-help summary { flex: 0 0 auto; }
-.daily-training-send { position: relative; }
-.daily-training-send .daily-help summary { flex: 0 0 auto; }
-.daily-training-send .daily-help p { width: 280px; }
 .daily-autoschedule small { display: block; color: var(--ink-muted); }
 .daily-settings-footer small { font-size: 11px; }
 .daily-settings-footer input, .daily-settings select { padding: 8px; border: 1px solid var(--paper-line); border-radius: 5px; background: var(--paper-panel); color: inherit; max-width: 100%; }
