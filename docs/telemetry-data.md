@@ -397,6 +397,10 @@ ranbu_exp 恰为 100，lv2-5 阈值与 wiki 表一致；need_swords_est 仍是�
 `touken/drop_stats.py` · 只读 API `GET /api/data/drop-stats?days=N`
 （days 缺省 30，`0`=全部，窗口按事件 `ts` 过滤）。按地图/玩法聚合窗口内
 的周回分母与掉落分子，掉率不预算死，前端拿 `drop_total`/`battles` 自己除。
+同一窗口内的江户城完成记录汇总在 `edocastle`。每条
+`edocastle.run_completed` 计一圈，同时返回有钥匙数量的圈数和这些圈的钥匙合计。
+没有完成记录时 `edocastle` 为 `null`，有完成记录但钥匙数量均缺失时 `keys` 为
+`null`。江户城周回不参与地图掉率计算。
 
 分母合并两个来源、同一来源内部不重复计：
 

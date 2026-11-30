@@ -1075,6 +1075,7 @@ export interface DropStatsResponse {
   groups: DropStatsGroup[]
   /** 进不了任何分组的诚实记账：缺 chapter/map_no 的 battle.completed 与 sortie.drop/battle.drop 收据落这里，账能对上 */
   unattributed: { battles: number; drop_total: number }
+  edocastle?: { completed_runs: number; observed_key_runs: number; keys: number | null } | null
 }
 
 // ---- 内番养成视图（/api/data/training/internal-affairs）----

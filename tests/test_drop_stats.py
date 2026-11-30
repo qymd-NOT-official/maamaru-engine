@@ -88,6 +88,24 @@ def _group(body, key):
     return next((g for g in body["groups"] if g["key"] == key), None)
 
 
+def test_edocastle_summarizes_completed_runs_and_recorded_keys(client, store, monkeypatch):
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    _event(store, NOW - 8 * 86400, "edocastle.run_completed", {"keys": 13})
+    _event(store, NOW - 7 * 86400, "edocastle.run_completed", {"keys": 0})
+    _event(store, NOW - 6 * 86400, "edocastle.run_completed", {"keys": 24})
+    _event(store, NOW - 5 * 86400, "edocastle.run_completed", {"keys": True})
+    _event(store, NOW - 4 * 86400, "edocastle.run_completed", {})
+
+    body = client.get("/api/data/drop-stats?days=7").json()
+    assert body["edocastle"] == {"completed_runs": 4, "observed_key_runs": 2, "keys": 24}
+    assert body["groups"] == []
+    assert body["unattributed"] == {"battles": 0, "drop_total": 0}
+    assert client.get("/api/data/drop-stats?days=4").json()["edocastle"] == {
+        "completed_runs": 1, "observed_key_runs": 0, "keys": None,
+    }
+    assert client.get("/api/data/drop-stats?days=3").json()["edocastle"] is None
+
+
 def test_manual_battles_and_drops_grouped_by_map(client, store):
     for day in (1, 2, 3):
         _battle(store, sh(f"2026-10-0{day} 20:00:00"), 8, 2)

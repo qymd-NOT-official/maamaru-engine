@@ -51,6 +51,7 @@ _LOOP_EVENT_TYPES = (
 )
 _MANUAL_BATTLE_TYPE = "battle.completed"
 _OBTAINED_TYPE = "sword.obtained"
+_EDOCASTLE_RUN_TYPE = "edocastle.run_completed"
 _DROP_SOURCES = frozenset(("sortie.drop", "battle.drop", "raid.drop", "osaka.drop"))
 
 GROUP_KIND_MAP = "map"
@@ -145,6 +146,11 @@ def build_drop_stats(store, days: int = 30, now: float | None = None) -> dict:
     manual_battles = _fetch_events(store, (_MANUAL_BATTLE_TYPE,), from_ts)
     obtained = [e for e in _fetch_events(store, (_OBTAINED_TYPE,), from_ts)
                 if e["payload"].get("source") in _DROP_SOURCES]
+    edocastle_runs = _fetch_events(store, (_EDOCASTLE_RUN_TYPE,), from_ts)
+    edocastle_keys = [
+        keys for event in edocastle_runs
+        if (keys := _int_or_none(event["payload"].get("keys"))) is not None and keys >= 0
+    ]
 
     groups: dict[tuple[str, str], dict] = {}
     unattributed = {"battles": 0, "drop_total": 0}
@@ -238,4 +244,9 @@ def build_drop_stats(store, days: int = 30, now: float | None = None) -> dict:
                    "from_ts": from_ts, "to_ts": now},
         "groups": result_groups,
         "unattributed": unattributed,
+        "edocastle": {
+            "completed_runs": len(edocastle_runs),
+            "observed_key_runs": len(edocastle_keys),
+            "keys": sum(edocastle_keys) if edocastle_keys else None,
+        } if edocastle_runs else None,
     }

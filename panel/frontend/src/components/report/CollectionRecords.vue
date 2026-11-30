@@ -39,13 +39,21 @@ function toggle(event: Event) { opened.value = (event.target as HTMLDetailsEleme
       <p v-else-if="error" role="alert">{{ error }}</p>
       <template v-else-if="kind === 'drops' && drops">
         <p class="record-note">只统计已采集的记录。战斗数按后端统计口径汇总，不等同周回数；旧记录可能不完整。</p>
-        <p v-if="!drops.groups.length">这个范围还没有能归到地图的掉落统计。新记录会从采集后开始积累。</p>
+        <p v-if="!drops.groups.length">这个范围还没有能归到地图的掉落统计。</p>
         <article v-for="group in drops.groups" :key="group.key">
           <header><h4>{{ group.key }}</h4><span>统计战斗数 {{ fmt(group.battles) }} · 王点到达 {{ fmt(group.boss_reached) }} · 掉落 {{ group.drop_total }} 振</span></header>
           <ul><li v-for="(drop, index) in group.drops" :key="index"><b>{{ drop.name || '名字未识别' }}</b><span>{{ drop.count }} 振 <small v-if="drop.first_get_count">· 初入手 {{ drop.first_get_count }} 振</small></span></li></ul>
           <p v-if="!group.drops.length">尚无掉落明细。</p>
         </article>
         <p v-if="drops.unattributed.battles || drops.unattributed.drop_total">地图未确认的记录：{{ drops.unattributed.battles }} 场战斗、{{ drops.unattributed.drop_total }} 振掉落。</p>
+        <article v-if="drops.edocastle">
+          <header>
+            <h4>江户城潜入调查</h4>
+            <span>完成 {{ fmt(drops.edocastle.completed_runs) }} 圈</span>
+          </header>
+          <p v-if="drops.edocastle.keys != null">共记录钥匙 {{ fmt(drops.edocastle.keys) }} 把（{{ fmt(drops.edocastle.observed_key_runs) }} 圈有钥匙记录）</p>
+          <p v-else>这段时间没有钥匙数量记录。</p>
+        </article>
       </template>
       <template v-else-if="kind === 'forge' && forge">
         <p class="record-note">配方顺序：木炭／玉钢／冷却材／砥石。近侍为开炉前最近一次登录观察；材料消耗按配方估算，符的实际支出见收支流水。</p>
