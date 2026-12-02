@@ -1107,6 +1107,20 @@ def get_planning(store, goals_path: Path, *,
         else:
             abacus["shortfall"] = max(0, int(cost - koban_now))
             abacus["sufficient"] = abacus["shortfall"] == 0
+    # 对大规模作战强化计划：活动开着时按当前候选池给练级编队推荐
+    # （方案A：只推荐名单，不碰编队）。推荐话术直接替换算盘默认消息。
+    for abacus in abacuses:
+        card = cards.get(abacus.get("event")) or {}
+        if card.get("mechanics") != "kyouka":
+            continue
+        start_dt, end_dt, _ = _card_window(card)
+        if not (start_dt and end_dt and start_dt <= now_dt <= end_dt):
+            continue  # 没开场/已收摊都不推，卡片保持原样
+        from . import kyouka_squad
+        squad_plan = kyouka_squad.recommend_from_store(store, now=now_dt)
+        abacus["squad_plan"] = squad_plan
+        if squad_plan.get("message"):
+            abacus["message"] = squad_plan["message"]
     budgets = koban_budget_rows(live_budgets, abacuses, cards, now_dt=now_dt)
     reserved = sum(row["amount"] or 0 for row in budgets)
     return {
