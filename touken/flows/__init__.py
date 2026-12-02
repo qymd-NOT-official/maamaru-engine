@@ -29,5 +29,6 @@ from .hanafuda import HanafudaMixin
 from .sword_inventory import SwordInventoryMixin
 from .team_roster import TeamRosterMixin
 from .formation_editor import FormationEditorMixin
+from .kyouka import KyoukaMixin
 
-__all__ = ["LoginMixin", "BattleMixin", "RewardsMixin", "RaidMixin", "PumpkinMixin", "NaihankaMixin", "SortieMixin", "ExpeditionMixin", "RepairMixin", "PracticeMixin", "SigninMixin", "DailyMixin", "SmithMixin", "SynthesizeMixin", "SugarMixin", "InboxScanMixin", "SakuraMixin", "LogoutMixin", "SnapshotMixin", "OsakaMixin", "EdocastleMixin", "HanafudaMixin", "SwordInventoryMixin", "TeamRosterMixin", "FormationEditorMixin"]
+__all__ = ["LoginMixin", "BattleMixin", "RewardsMixin", "RaidMixin", "PumpkinMixin", "NaihankaMixin", "SortieMixin", "ExpeditionMixin", "RepairMixin", "PracticeMixin", "SigninMixin", "DailyMixin", "SmithMixin", "SynthesizeMixin", "SugarMixin", "InboxScanMixin", "SakuraMixin", "LogoutMixin", "SnapshotMixin", "OsakaMixin", "EdocastleMixin", "HanafudaMixin", "SwordInventoryMixin", "TeamRosterMixin", "FormationEditorMixin", "KyoukaMixin"]

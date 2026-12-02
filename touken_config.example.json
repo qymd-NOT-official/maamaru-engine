@@ -1154,6 +1154,122 @@
     "auto_buy_ticket": true,
     "max_buys_per_run": 30
   },
+  "kyouka": {
+    "_comment": "对大规模作战强化计划（2026-11-26~12-10）。坐标与 OCR 锚点源自 .tmp/kyouka_capture 实机 ADB 帧（1280x720），运行帧待验；标[待实测]的是没录到画面、按通用页估的占位，实测校准前相关分支宁可收工也不乱点。活动限定只有第一部队出阵。",
+    "team_no": 1,
+    "activity_tab": {
+      "ocr": {
+        "expected": "活动",
+        "roi": [0, 300, 55, 385]
+      }
+    },
+    "banner_ocr": {
+      "expected": "对大规模战强化计划",
+      "roi": [400, 55, 810, 130]
+    },
+    "kills_total_ocr": {
+      "roi": [1000, 148, 1125, 192]
+    },
+    "eval_total_ocr": {
+      "roi": [1000, 194, 1125, 238]
+    },
+    "token_icons": {
+      "_comment": "令牌行亮=可用：逐中心点小块数橙色像素（R-B>40），源自 ADB 帧，运行帧待验",
+      "centers_x": [247, 298, 349, 400, 451, 502],
+      "y": [195, 240],
+      "half_width": 18,
+      "orange_min": 50
+    },
+    "tokens_extra_ocr": {
+      "_comment": "令牌行 +N 的 N（持有补充数），暂未参与决策",
+      "roi": [578, 195, 622, 240]
+    },
+    "refill_button": [635, 216],
+    "refill_dialog": {
+      "_comment": "[待实测] 令牌补充确认页未录到：anchor/confirm_target/done 补齐前，auto_refill 宁可收工也不点绿+",
+      "anchor": {"expected": "", "roi": []},
+      "confirm_target": null,
+      "done": {"expected": "", "roi": []},
+      "close_target": null
+    },
+    "max_buys_per_run": 3,
+    "difficulty_cards": {
+      "1": [215, 360],
+      "2": [520, 360],
+      "3": [825, 360],
+      "4": [1125, 360]
+    },
+    "deploy_button": {
+      "ocr": {
+        "expected": ["部队", "选择"],
+        "roi": [1110, 580, 1279, 710]
+      }
+    },
+    "team_ui_ocr": {
+      "expected": "部队选择",
+      "roi": [506, 1, 774, 77]
+    },
+    "depart_button": {
+      "template": "team/即刻出阵.png"
+    },
+    "equip_warning_button": {
+      "template": "team/继续出阵.png"
+    },
+    "injury_deny_button": {
+      "template": "否.png"
+    },
+    "injury_stamps": {
+      "重伤": {"template": "battle/ui重伤.png", "threshold": 0.88},
+      "中伤": {"template": "battle/中伤.png", "threshold": 0.88},
+      "轻伤": {"template": "battle/轻伤.png", "threshold": 0.88}
+    },
+    "injury_stamp_roi": [220, 90, 340, 690],
+    "injury_status_roi": [0, 90, 570, 690],
+    "confirm_ui": {
+      "_comment": "[待实测] 活动出阵确认弹窗未录到，先按通用出阵确认标题",
+      "template": "team/ui出阵确认.png"
+    },
+    "confirm_button": {
+      "template": "通用_确定.png",
+      "roi": [536, 565, 742, 637]
+    },
+    "ticket_recover": {
+      "_comment": "[待实测] 令牌不足弹窗未录到：模板留空=不认弹窗，缺票时出阵链安全停；实测后补 popup/recover/confirm/close 四个模板",
+      "popup_button": {"template": ""},
+      "recover_button": {"template": ""},
+      "confirm_button": {"template": ""},
+      "close_button": {"template": ""}
+    },
+    "battle_result_template": "battle/ui战斗结果.png",
+    "battle_start_ocr": {
+      "expected": "剩余回合数",
+      "roi": [30, 0, 200, 70]
+    },
+    "battle_timeout_sec": 900,
+    "score_ocr": {
+      "_comment": "战果页本次记录列：计数滚动上涨，读数等两连稳定",
+      "kills": [860, 112, 970, 152],
+      "exp": [860, 505, 970, 548]
+    },
+    "stamp_ocr": {
+      "_comment": "[待实测] 评价印章落点按 f017 滑动画反推（定格帧未捕到）：只认单字，认不出如实报不硬猜",
+      "roi": [700, 540, 1200, 715],
+      "grades": ["特", "优", "良", "可"]
+    },
+    "exp_page_ocr": {
+      "expected": "总经验值",
+      "roi": [300, 45, 600, 120]
+    },
+    "sage_exp_ocr": {
+      "roi": [480, 45, 585, 90]
+    },
+    "total_exp_ocr": {
+      "roi": [430, 78, 585, 120]
+    },
+    "fatigue_column_roi": [285, 100, 435, 710],
+    "fatigue_stop_threshold": 20,
+    "skip_tap": [640, 360]
+  },
   "pumpkin": {
     "team_no": 3,
     "profiles": "profiles",
