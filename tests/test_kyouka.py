@@ -235,6 +235,26 @@ def test_fatigue_gate_stops_green():
     assert stop and not _is_fail(stop[0])
 
 
+@pytest.mark.parametrize("completed", [0, 1, 3])
+def test_expedition_takeover_reports_remaining(completed):
+    """远征接管：把剩余局数存进 _expedition_takeover_remaining 供排班续跑
+    （sortie/raid 同款契约，panel.workflow 靠它按剩余次数接续）。"""
+    cfg = _load_config()
+    device = FakeDevice(cfg, lit=6)
+    agent = _make_agent(cfg, device)
+    agent._expedition_takeover_requested = (
+        lambda: len(agent.depart_calls) >= completed)
+    messages = list(agent.kyouka_stream(max_rounds=3))
+    assert len(agent.depart_calls) == completed
+    if completed < 3:
+        assert agent._expedition_takeover_remaining == 3 - completed
+        assert any("请求接管" in m for m in messages)
+    else:
+        # 跑满没被接管：字段保持未设置（workflow 节点起手会自行清零）
+        assert getattr(agent, "_expedition_takeover_remaining", None) is None
+        assert messages[-1] == "[强化训练] 全部 3 局跑完，收工"
+
+
 def test_old_install_gets_kyouka_keys_with_backup():
     template = _load_config()
     old = json.loads(json.dumps(template))

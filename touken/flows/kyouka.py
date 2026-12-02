@@ -345,6 +345,7 @@ class KyoukaMixin:
         for round_no in range(1, max_rounds + 1):
             if self._expedition_takeover_requested():
                 # 只在已确认上一局结束的边界交接；当前局尚未出发。
+                self._expedition_takeover_remaining = max_rounds - round_no + 1
                 yield f"{_TAG} 🚩 远征排班请求接管：不开新局，安全收工"
                 return
             yield f"{_TAG} ===== 第 {round_no}/{max_rounds} 局（难度{difficulty}）====="
