@@ -129,7 +129,7 @@ const taskIcons: Record<string, string> = {
 
 const selectedInfo = computed(() => scripts.value[selected.value])
 // 常用功能默认清单：后端布局接口不可用时兜底用，顺序与旧版硬编码一致。
-const fallbackHomeOrder = ['daily', 'sortie', 'yosari', 'osaka', 'edocastle', 'hanafuda', 'expedition', 'smith', 'pumpkin', 'raid', 'sugar', 'sakura', 'practice', 'snapshot']
+const fallbackHomeOrder = ['daily', 'sortie', 'yosari', 'kyouka', 'osaka', 'edocastle', 'hanafuda', 'expedition', 'smith', 'pumpkin', 'raid', 'sugar', 'sakura', 'practice', 'snapshot']
 const homeLayoutEntries = ref<HomeLayoutEntry[]>([])
 const homeLayoutLoaded = ref(false)
 const homeHiddenList = ref<string[]>([])
@@ -282,10 +282,10 @@ function openWishlist() {
 const scriptGroups = computed(() => {
   const entries = Object.entries(scripts.value)
   const take = (...keys: string[]) => entries.filter(([key]) => keys.includes(key))
-  const used = new Set(['daily', 'raid', 'pumpkin', 'edocastle', 'hanafuda', 'sortie', 'yosari', 'osaka', 'sakura', 'practice', 'expedition', 'smith', 'sugar', 'snapshot'])
+  const used = new Set(['daily', 'raid', 'pumpkin', 'edocastle', 'hanafuda', 'sortie', 'yosari', 'kyouka', 'osaka', 'sakura', 'practice', 'expedition', 'smith', 'sugar', 'snapshot'])
   return [
     { label: '日常配置', entries: take('daily') },
-    { label: '出阵配置', entries: take('raid', 'pumpkin', 'edocastle', 'hanafuda', 'sortie', 'yosari', 'osaka', 'sakura', 'practice') },
+    { label: '出阵配置', entries: take('raid', 'pumpkin', 'edocastle', 'hanafuda', 'sortie', 'yosari', 'kyouka', 'osaka', 'sakura', 'practice') },
     { label: '后勤配置', entries: take('expedition', 'smith', 'sugar', 'snapshot') },
     { label: '其他配置', entries: entries.filter(([key]) => !used.has(key)) },
   ].filter(group => group.entries.length)
@@ -320,7 +320,7 @@ const stagePlace = computed(() => {
   const script = String(dashboardRun.value.script || '')
   const step = String(dashboardRun.value.step || '')
   if (/(锻刀|手入|刀解|合成|炼糖|根兵糖)/.test(step) || ['forge', 'repair', 'sugar'].includes(script)) return '锻冶工房'
-  if (/(出阵|合战|异去|演练|远征|联队|南瓜|刷花|换队长|派遣|花牌|秘宝)/.test(step) || ['raid', 'pumpkin', 'sortie', 'yosari', 'sakura', 'practice', 'expedition', 'dispatch', 'osaka', 'hanafuda'].includes(script)) return '出阵之路'
+  if (/(出阵|合战|异去|演练|远征|联队|南瓜|刷花|换队长|派遣|花牌|秘宝|强化训练)/.test(step) || ['raid', 'pumpkin', 'sortie', 'yosari', 'kyouka', 'sakura', 'practice', 'expedition', 'dispatch', 'osaka', 'hanafuda'].includes(script)) return '出阵之路'
   return '本丸庭院'
 })
 const stageActive = computed(() => !jpMode && !ledgerMode.value && (running.value || Boolean(dashboardRun.value?.active)))
@@ -350,7 +350,7 @@ function taskIcon(key: string | number) {
 
 function migrateParams(script: string, value: ScriptParams): ScriptParams {
   const migrated = { ...value }
-  if (script === 'daily' && !['none', 'raid', 'pumpkin', 'yosari', 'osaka', 'sortie'].includes(String(migrated.sortie_mode ?? ''))) migrated.sortie_mode = 'none'
+  if (script === 'daily' && !['none', 'raid', 'pumpkin', 'yosari', 'kyouka', 'osaka', 'sortie'].includes(String(migrated.sortie_mode ?? ''))) migrated.sortie_mode = 'none'
   if (script === 'pumpkin' && String(migrated.difficulty ?? '') === '0') migrated.difficulty = '1'
   if (migrated.runs == null) {
     const legacyKey = script === 'raid' ? 'rounds'

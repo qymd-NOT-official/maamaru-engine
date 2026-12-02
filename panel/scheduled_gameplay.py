@@ -7,13 +7,14 @@ from datetime import datetime
 
 from touken import event_timeline as events
 
-SCRIPTS = ("raid", "hanafuda", "osaka", "edocastle", "pumpkin", "sortie", "yosari")
+SCRIPTS = ("raid", "hanafuda", "osaka", "edocastle", "pumpkin", "sortie", "yosari",
+           "kyouka")
 COUNT_KEYS = {"runs", "rounds", "loops", "floors", "max_runs", "refill_run_limit"}
 
 # 建议层（时间表淡影）覆盖的非代币活动玩法：raid/hanafuda 有目标算盘走
-# 自己的口径；sortie 是常驻合战场不算活动。这四个按「日历确认正在开
+# 自己的口径；sortie 是常驻合战场不算活动。这五个按「日历确认正在开
 # + 已保存玩法设置出次数」给建议，确认不了就不开口。
-SUGGESTION_SCRIPTS = ("osaka", "edocastle", "pumpkin", "yosari")
+SUGGESTION_SCRIPTS = ("osaka", "edocastle", "pumpkin", "yosari", "kyouka")
 
 # 异去在 SCRIPT_EVENT_MAP 里按常驻处理（概览页常用功能不收它），但建议
 # 层必须有「日历确认正在开」的证据才对玩家开口：公告候选或知识卡对上
@@ -23,7 +24,7 @@ _YOSARI_EVENT_NAMES = ("异去", "特命调查")
 # 各玩法 builder 的取次数字段口径（与 server 的 _run_count 兼容链一致：
 # 新版统一 "runs"，旧字段兜底；默认值与注册 schema 相同，schema 缺键时
 # 才用得到这里的兜底）。
-_RUN_DEFAULTS = {"osaka": 1, "edocastle": 6, "pumpkin": 4, "yosari": 1}
+_RUN_DEFAULTS = {"osaka": 1, "edocastle": 6, "pumpkin": 4, "yosari": 1, "kyouka": 1}
 _RUN_LEGACY_KEYS = {
     "osaka": ("floors",),
     "edocastle": ("max_runs", "refill_run_limit"),

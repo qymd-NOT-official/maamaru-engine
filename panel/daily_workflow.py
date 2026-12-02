@@ -8,7 +8,9 @@ RECIPE_KEYS = ("recipe_charcoal", "recipe_steel", "recipe_coolant", "recipe_whet
 DAILY_SORTIE_KEYS = {
     "sortie_mode", "team_no", "raid_rounds", "raid_auto_refill",
     "pumpkin_difficulty", "pumpkin_runs", "yosari_map_no", "yosari_runs",
-    "yosari_auto_refill", "osaka_runs", "osaka_select_floor",
+    "yosari_auto_refill", "kyouka_difficulty", "kyouka_runs",
+    "kyouka_auto_refill", "kyouka_stop_on_fatigue", "osaka_runs",
+    "osaka_select_floor",
     "osaka_target_floor", "chapter", "map_no", "loops",
     "retreat_before_boss", "auto_march", "formation_mode", "formation",
     "repair_threshold", "repair_on_injury", "auto_equip", "rotate_captain",

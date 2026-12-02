@@ -408,6 +408,56 @@ class DailyWorkflowTests(unittest.TestCase):
         self.assertEqual((plan2["formation"], plan2["repair_on_injury"]),
                          ("横队阵", "repair_stop"))
 
+    def test_daily_sortie_kyouka_branch_calls_kyouka_stream(self):
+        class Host(DailyMixin):
+            pass
+
+        host = Host()
+        calls = []
+
+        def kyouka_stream(**kwargs):
+            calls.append(kwargs)
+            yield "[强化训练] 全部 2 局跑完，收工"
+
+        host.kyouka_stream = kyouka_stream
+        report = []
+        messages = list(host._sortie_step({"sortie": {
+            "mode": "kyouka", "difficulty": 4, "loops": 2,
+            "auto_refill": True, "stop_on_fatigue": False}}, report))
+        self.assertEqual(calls, [{"difficulty": 4, "max_rounds": 2,
+                                  "auto_refill": True, "stop_on_fatigue": False}])
+        self.assertEqual(report, [("出阵(强化训练)", "✓")])
+        self.assertIn("[强化训练] 全部 2 局跑完，收工", messages)
+
+    def test_daily_sortie_kyouka_branch_marks_failures_red(self):
+        class Host(DailyMixin):
+            pass
+
+        host = Host()
+
+        def kyouka_stream(**kwargs):
+            yield "[强化训练] 部队选择界面没打开，已留图并停止"
+
+        host.kyouka_stream = kyouka_stream
+        report = []
+        list(host._sortie_step({"sortie": {"mode": "kyouka"}}, report))
+        self.assertEqual(report, [("出阵(强化训练)", "✗")])
+
+    def test_daily_sortie_node_kyouka_uses_own_settings(self):
+        agent = _FakeAgent()
+        agent._sortie_step = Mock(return_value=iter(["✓"]))
+        with patch("panel.scheduler.load_config", return_value={"common_plan": []}):
+            self.run_plan([_node("daily_sortie", params={
+                "sortie_mode": "kyouka", "kyouka_difficulty": "2",
+                "kyouka_runs": 4, "kyouka_auto_refill": True,
+                "kyouka_stop_on_fatigue": False})], agent=agent, daily_mode=True)
+        plan = agent._sortie_step.call_args.args[0]["sortie"]
+        self.assertEqual(plan["mode"], "kyouka")
+        self.assertEqual((plan["difficulty"], plan["loops"]), (2, 4))
+        self.assertTrue(plan["auto_refill"])
+        self.assertFalse(plan["stop_on_fatigue"])
+        self.assertNotIn("team_no", plan)
+
     def test_no_sortie_is_reported_as_planned_skip(self):
         agent = _FakeAgent()
         agent._sortie_step = Mock(side_effect=AssertionError("不出阵不能调用玩法"))

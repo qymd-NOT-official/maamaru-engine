@@ -144,6 +144,7 @@ async function launchGame() {
 const runPostKinds: Record<string, { label: string; icon: string; scene: string }> = {
   sortie: { label: '出阵手记', icon: 'sortie.png', scene: 'honmaru_sortie_stage.png' },
   yosari: { label: '异去手记', icon: 'yosari.png', scene: 'honmaru_sortie_stage.png' },
+  kyouka: { label: '强化训练手记', icon: 'request-token.png', scene: 'honmaru_sortie_stage.png' },
   osaka: { label: '大阪城手记', icon: 'digging.png', scene: 'honmaru_sortie_stage.png' },
   edocastle: { label: '江户城手记', icon: 'edocastle.png', scene: 'honmaru_sortie_stage.png' },
   hanafuda: { label: '秘宝之里手记', icon: 'hanafuda.png', scene: 'honmaru_sortie_stage.png' },

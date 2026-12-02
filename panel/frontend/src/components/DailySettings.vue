@@ -79,7 +79,7 @@ async function load() {
     listJumpDraft.value = null
     if (!preset.value) throw new Error('默认日课没有加载出来，请重试')
     const previousActivity = preset.value.daily_ui?.rows.find(row => row.id === 'activity')?.nodes[0]?.type
-      || preset.value.nodes.find(node => ['raid', 'osaka', 'edocastle', 'hanafuda', 'pumpkin'].includes(node.type))?.type
+      || preset.value.nodes.find(node => ['raid', 'osaka', 'edocastle', 'hanafuda', 'pumpkin', 'kyouka'].includes(node.type))?.type
       || String(preset.value.nodes.find(node => node.type === 'daily_sortie')?.params.sortie_mode || '')
     rows.value = dailyRows(preset.value, defs.value, activityOptions.value.map(option => option.script))
     tail.value = clone(preset.value.nodes.filter(n => ['snapshot', 'ledger_sync'].includes(n.type)))

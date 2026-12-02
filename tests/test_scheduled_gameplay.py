@@ -153,6 +153,18 @@ def test_pumpkin_is_schedulable_during_its_event_window():
     assert gp.event_window("pumpkin", cards, [], now + 86400 * 3) is None
 
 
+def test_kyouka_is_schedulable_during_its_event_window():
+    assert "kyouka" in gp.SCRIPTS
+    now = datetime(2026, 11, 27, tzinfo=gp.events._TZ).timestamp()
+    cards = {"对大规模作战强化计划": {"start_date": "2026-11-26",
+                                      "end_date": "2026-12-10"}}
+    window = gp.event_window("kyouka", cards, [], now)
+    assert window and window["end_at"] > now
+    # 收摊后不再开放；没对上名字的日历证据也不开口
+    assert gp.event_window("kyouka", cards, [], now + 86400 * 20) is None
+    assert gp.event_window("kyouka", {}, [], now) is None
+
+
 def test_event_windows_advance_and_permanent_gameplay_stays_available():
     now = datetime(2026, 10, 2, tzinfo=gp.events._TZ).timestamp()
     cards = {"大阪城": {"start_date": "2026-10-01", "end_date": "2026-10-03"}}
@@ -238,6 +250,7 @@ def test_configured_runs_saved_settings_beat_register_defaults():
         assert gp.configured_runs("osaka") == (1, False)
         assert gp.configured_runs("pumpkin") == (4, False)
         assert gp.configured_runs("yosari") == (1, False)
+        assert gp.configured_runs("kyouka") == (1, False)
 
 
 def test_configured_runs_garbage_and_zero_fall_back_to_default():

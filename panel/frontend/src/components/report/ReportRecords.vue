@@ -31,6 +31,7 @@ const eventNames: Record<string, string> = {
   'osaka.floor_completed': '大阪城完成一圈', 'edocastle.run_completed': '江户城完成一圈', 'hanafuda.run_completed': '秘宝之里完成一圈', 'sortie.completed': '出阵完成',
   'sortie.retreated_before_boss': '王点前撤退完成', 'sortie.interrupted': '出阵中断',
   'raid.round_completed': '联队战完成一圈', 'pumpkin.sortie_completed': '南瓜活动出阵完成',
+  'kyouka.round_completed': '强化训练完成一局',
   'pumpkin.board_completed': '南瓜活动完成一块板子', 'pumpkin.token_used': '南瓜活动使用更新令牌',
   'repair.queued': '刀剑进入手入', 'repair.skipped': '跳过手入', 'repair.session_completed': '手入完成',
   'repair.summary': '手入小结',
@@ -86,6 +87,14 @@ function eventDetail(item: any) {
     return `${where} · 确认有掉落，但名字没读出来`
   }
   if (item.event_type === 'raid.round_completed') return `难度 ${p.difficulty ?? '未指定'} · ${Number.isFinite(Number(p.shells)) && Number(p.shells) > 0 ? `带回 ${Number(p.shells).toLocaleString()} 夜光贝` : '完成一圈'}`
+  if (item.event_type === 'kyouka.round_completed') {
+    const difficulty = ({ 1: '初级', 2: '中级', 3: '上级', 4: '特级' } as Record<number, string>)[Number(p.difficulty)] || '难度未指定'
+    const parts = [`${difficulty} · 第 ${p.sequence ?? '？'} 局`]
+    if (p.evaluation) parts.push(`评价${p.evaluation}`)
+    if (Number.isFinite(Number(p.kills))) parts.push(`击破 +${Number(p.kills).toLocaleString()}`)
+    if (Number.isFinite(Number(p.exp))) parts.push(`经验 +${Number(p.exp).toLocaleString()}`)
+    return parts.join(' · ')
+  }
   if (item.event_type === 'pumpkin.sortie_completed') return `第 ${p.sequence ?? '？'} 次出阵`
   if (item.event_type === 'pumpkin.board_completed') return `完成第 ${p.sequence ?? '？'} 块板子`
   if (item.event_type === 'pumpkin.token_used') return `累计使用 ${p.used ?? '？'} 枚`

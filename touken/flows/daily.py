@@ -527,6 +527,20 @@ class DailyMixin:
                     equip_status = _equip_warning_status(msg, equip_status)
                 status = equip_status or ("✓" if ok else "✗")
                 report.append(("出阵(异去)", status))
+            elif mode == "kyouka":
+                ok = True
+                equip_status = None
+                for msg in self.kyouka_stream(
+                        difficulty=sortie_plan.get("difficulty", 3),
+                        max_rounds=sortie_plan.get("loops", 1),
+                        auto_refill=sortie_plan.get("auto_refill", False),
+                        stop_on_fatigue=sortie_plan.get("stop_on_fatigue", True)):
+                    yield msg
+                    if _is_fail(msg):
+                        ok = False
+                    equip_status = _equip_warning_status(msg, equip_status)
+                status = equip_status or ("✓" if ok else "✗")
+                report.append(("出阵(强化训练)", status))
             elif mode == "osaka":
                 ok = True
                 equip_status = None

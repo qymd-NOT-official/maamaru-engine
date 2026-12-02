@@ -591,6 +591,37 @@ export interface EventsCalendar {
 
 // ---- 活动算盘（/api/planning 的 events 字段） ----
 
+// 对大规模作战强化计划 · 练级编队推荐（touken/kyouka_squad.py 的输出契约）
+export interface KyoukaSquadMember {
+  observation_id?: string | null
+  name_zh: string
+  level: number
+  form: string
+  form_label: string
+  type?: string | null
+  rarity?: number | null
+  reason: string
+  warning?: string
+}
+
+export interface KyoukaSquadPlan {
+  difficulty: string
+  status: 'ok' | 'partial' | 'empty'
+  line_note: string
+  estimated_line: boolean
+  main: KyoukaSquadMember[]
+  support: KyoukaSquadMember[]
+  fillers: KyoukaSquadMember[]
+  notes: string[]
+}
+
+export interface KyoukaSquadRecommendation {
+  status: string
+  plans?: Record<string, KyoukaSquadPlan>
+  headline?: string | null
+  message?: string
+}
+
 export interface EventAbacus {
   event: string
   mechanics?: string | null
@@ -633,6 +664,7 @@ export interface EventAbacus {
   seconds_to_end?: number | null
   can_finish?: boolean | null
   free_tickets_remaining?: number | null
+  squad_plan?: KyoukaSquadRecommendation | null
   message: string
 }
 

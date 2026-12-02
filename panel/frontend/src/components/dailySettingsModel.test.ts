@@ -85,6 +85,22 @@ describe('日课分组执行', () => {
   compiled.find(n=>n.type==='yosari')!.params.loops=1
   expect(sortie.nodes[0]?.params.loops).toBe(8)
  })
+ it('旧强化训练参数转换为当期活动节点，难度圈数开关逐项映射', () => {
+  const defs = [...definitions,{type:'kyouka',label:'强化训练',desc:'',category:'battle',params:[
+   {key:'difficulty',type:'select',label:'难度',default:'3'},
+   {key:'runs',type:'number',label:'圈数',default:1},
+   {key:'auto_refill',type:'toggle',label:'自动补充令牌',default:false},
+   {key:'stop_on_fatigue',type:'toggle',label:'疲劳到线收工',default:true},
+  ]}] as WorkflowNodeDef[]
+  const preset: WorkflowPreset = {id:'builtin-daily',name:'日课',nodes:[{type:'daily_sortie',params:{sortie_mode:'kyouka',kyouka_difficulty:'4',kyouka_runs:6,kyouka_auto_refill:true,team_no:'2'}}]}
+  const rows = dailyRows(preset,defs,'kyouka')
+  const activity = rows.find(r=>r.id==='activity')!
+  expect(activity.enabled).toBe(true)
+  expect(activity.nodes[0]?.type).toBe('kyouka')
+  expect(activity.nodes[0]?.params).toMatchObject({difficulty:'4',runs:6,auto_refill:true,stop_on_fatigue:true})
+  expect(rows.some(r=>r.id==='custom')).toBe(false)
+  expect(preset.nodes[0]?.type).toBe('daily_sortie')
+ })
  it('保留取消勾选项目的配置和其他自定义步骤', () => {
   const preset: WorkflowPreset = {id:'builtin-daily',name:'日课',nodes:[{type:'synthesize',params:{}}]}
   const rows = dailyRows(preset,definitions,'raid')

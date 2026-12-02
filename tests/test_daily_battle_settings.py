@@ -39,6 +39,19 @@ class PlanInputsCutTests(unittest.TestCase):
         self.assertFalse(plan["rotate_captain"])
         self.assertEqual(plan["rotate_captain_margin"], 10)
 
+    def test_kyouka_plan_skips_team_and_preset(self):
+        # 强化训练活动限定第一部队出阵：日课出阵安排不带部队号，
+        # 选了预设编队也不往计划上挂（挂了会被套到别的部队去）。
+        with patch("touken.custom_formations.load_formations",
+                   return_value=[{"id": "pf1", "name": "测试队", "target_team": 4}]):
+            plan = server._daily_plan_inputs(
+                {"sortie_mode": "kyouka", "team_no": "preset:pf1"})[2]
+        self.assertEqual(plan, {"mode": "kyouka", "difficulty": 3, "loops": 1,
+                                "auto_refill": False, "stop_on_fatigue": True})
+        self.assertNotIn("team_no", plan)
+        self.assertNotIn("formation_id", plan)
+        self.assertNotIn("formation_error", plan)
+
     def test_osaka_rotation_settings_reach_daily_and_standalone_execution(self):
         from unittest.mock import Mock
         params = {"sortie_mode": "osaka", "rotate_captain": True,

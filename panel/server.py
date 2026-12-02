@@ -483,6 +483,14 @@ def _daily_plan_inputs(params):
                        "auto_equip": _bool(params.get("auto_equip", True)),
                        "rotate_captain": _bool(params.get("rotate_captain", False)),
                        "rotate_captain_margin": _i(params, "rotate_captain_margin", 10)}
+    elif mode == "kyouka":
+        # 强化训练活动限定只有第一部队出阵（游戏机制），没有部队/预设可选；
+        # 战斗全程自动（无行军/阵形/伤势字段），日课只传难度、圈数和两个开关。
+        sortie_plan = {"mode": "kyouka",
+                       "difficulty": _i(params, "kyouka_difficulty", 3),
+                       "loops": _i(params, "kyouka_runs", 1),
+                       "auto_refill": _bool(params.get("kyouka_auto_refill", False)),
+                       "stop_on_fatigue": _bool(params.get("kyouka_stop_on_fatigue", True))}
     elif mode == "sortie":
         # 战斗行为全由日课自己的参数决定，与「配置」页彻底切割
         # （老用户的配置页现状由 _migrate_daily_battle_settings 快照进日课参数）
@@ -516,7 +524,7 @@ def _daily_plan_inputs(params):
                        "rotate_captain_margin": _i(params, "rotate_captain_margin", 10)}
     else:
         sortie_plan = {"mode": "none"}
-    if mode != "none":
+    if mode not in ("none", "kyouka"):
         if sortie_preset:
             sortie_plan["formation_id"] = sortie_preset["id"]
         if sortie_team_error:
@@ -717,6 +725,15 @@ def _build_yosari(agent, config_path, params):
         auto_equip=_bool(params.get("auto_equip", True)),
         rotate_captain=_bool(params.get("rotate_captain", False)),
         rotate_captain_margin=_i(params, "rotate_captain_margin", 10))
+
+
+def _build_kyouka(agent, config_path, params):
+    # 强化训练活动限定第一部队出阵（游戏机制），流程内部固定，这里没有部队字段。
+    yield from agent.kyouka_stream(
+        difficulty=_i(params, "difficulty", 3),
+        max_rounds=_run_count(params, 1),
+        auto_refill=_bool(params.get("auto_refill", False)),
+        stop_on_fatigue=_bool(params.get("stop_on_fatigue", True)))
 
 
 def _build_osaka(agent, config_path, params):
@@ -1007,13 +1024,16 @@ register_script("daily", "一键日课", "",
                                      ["raid", "联队战"],
                                      ["pumpkin", "南瓜大作战"],
                                      ["yosari", "异去"],
+                                     ["kyouka", "强化训练"],
                                      ["osaka", "大阪城挖地"],
                                      ["sortie", "合战场推图"]],
                          "default": "none",
                          "help": "行军、阵形、伤势处理由下方的日课专属字段决定；「配置」页只是单跑该玩法时的设置，两边互不影响。"},
                         {"key": "team_no", "type": "select", "label": "出阵部队",
                          "options": _TEAM_OPTIONS, "default": "3",
-                         "visibleWhen": {"key": "sortie_mode", "not": "none"}},
+                         "visibleWhen": {"key": "sortie_mode",
+                                         "is_any": ["raid", "pumpkin", "yosari",
+                                                    "osaka", "sortie"]}},
                         {"key": "raid_rounds", "type": "number", "label": "出阵次数",
                          "default": 3, "min": 1, "max": 99,
                          "help": "一键日课会使用小判补充手形，跑够本次次数；单跑的补充开关不影响这里。",
@@ -1036,6 +1056,23 @@ register_script("daily", "一键日课", "",
                          "label": "是否自动补充手形？", "default": False,
                          "help": "开启后，手形不足时将自动使用小判补充，直到完成设定的出阵次数。关闭后，手形不足时结束任务，不消耗小判。",
                          "visibleWhen": {"key": "sortie_mode", "is": "yosari"}},
+                        {"key": "kyouka_difficulty", "type": "select", "label": "难度",
+                         "options": [["1", "初级"], ["2", "中级"], ["3", "上级"],
+                                     ["4", "特级"]],
+                         "default": "3",
+                         "help": "对大规模作战强化计划只有第一部队能出阵；评价制模拟战，受伤和刀装回本丸复原。",
+                         "visibleWhen": {"key": "sortie_mode", "is": "kyouka"}},
+                        {"key": "kyouka_runs", "type": "number", "label": "圈数",
+                         "default": 1, "min": 1, "max": 99,
+                         "visibleWhen": {"key": "sortie_mode", "is": "kyouka"}},
+                        {"key": "kyouka_auto_refill", "type": "toggle",
+                         "label": "是否自动补充令牌？", "default": False,
+                         "help": "令牌每日 5:00/17:00 各回 3 张。开启后令牌不足时尝试用小判补充；补充确认页尚未实测校准，认不出补充页时会安全收工、不乱点小判。关闭后令牌用完即收工。",
+                         "visibleWhen": {"key": "sortie_mode", "is": "kyouka"}},
+                        {"key": "kyouka_stop_on_fatigue", "type": "toggle",
+                         "label": "疲劳到线收工", "default": True,
+                         "help": "出阵前读全队疲劳，最低值到线（默认 20）就安全收工；虚拟伤害不碎刀，但疲劳照攒。",
+                         "visibleWhen": {"key": "sortie_mode", "is": "kyouka"}},
                         {"key": "osaka_runs", "type": "number", "label": "出阵次数",
                          "default": 1, "min": 1, "max": 99,
                          "visibleWhen": {"key": "sortie_mode", "is": "osaka"}},
@@ -1201,6 +1238,19 @@ register_script("yosari", "异去", "单跑异去：这里的设置只对本次�
                         _ticket_refill_field(),
                         *_march_and_injury_fields(),
                         ])
+register_script("kyouka", "强化训练", "对大规模作战强化计划：评价制模拟战，只有第一部队出阵，受伤和刀装回本丸复原；这里的设置只对单跑生效，与一键日课/工作流互不影响",
+                _wrap_inventory("强化训练", _build_kyouka),
+                params=[{"key": "difficulty", "type": "select", "label": "难度",
+                         "options": [["1", "初级"], ["2", "中级"], ["3", "上级"],
+                                     ["4", "特级"]],
+                         "default": "3"},
+                        _run_count_field(ticket=True),
+                        {"key": "auto_refill", "type": "toggle",
+                         "label": "是否自动补充令牌？", "default": False,
+                         "help": "令牌每日 5:00/17:00 各回 3 张。开启后令牌不足时尝试用小判补充；补充确认页尚未实测校准，认不出补充页时会安全收工、不乱点小判。关闭后令牌用完即收工。"},
+                        {"key": "stop_on_fatigue", "type": "toggle",
+                         "label": "疲劳到线收工", "default": True,
+                         "help": "出阵前读全队疲劳，最低值到线（默认 20）就安全收工；虚拟伤害不碎刀，但疲劳照攒。"}])
 register_script("osaka", "大阪城挖地", "逐层手动行军；没有自动行军，也不会消耗手形。这里的设置只对单跑生效，与一键日课/工作流互不影响",
                 _wrap_inventory("挖地", _build_osaka),
                 params=[_team_field("3"),
@@ -1587,7 +1637,8 @@ def _wf_node(script, builder, category, snapshot_saved=False, detail=None):
 for _wf_script, _wf_builder in (
         ("practice", _build_practice), ("raid", _build_raid),
         ("edocastle", _build_edocastle), ("sortie", _build_sortie),
-        ("yosari", _build_yosari), ("osaka", _build_osaka),
+        ("yosari", _build_yosari), ("kyouka", _build_kyouka),
+        ("osaka", _build_osaka),
         ("pumpkin", _build_pumpkin), ("sakura", _build_sakura),
         ("hanafuda", _build_hanafuda)):
     _wf_node(_wf_script, _wf_builder, "battle", snapshot_saved=True,
@@ -3091,6 +3142,7 @@ _SCRIPT_FLAVOR = {
     "hanafuda": "正在秘宝之里收集花牌🎴",
     "sortie": "正在出阵打图🗡",
     "yosari": "正在提灯照耀的异去探索🏮",
+    "kyouka": "正在强化训练里刷评价🎖️",
     "osaka": "正在大阪城地下咔咔挖土⛏️",
     "sakura": "正在给刀剑男士刷樱花🌸",
     "practice": "正在演练场挑软柿子捏🥊",

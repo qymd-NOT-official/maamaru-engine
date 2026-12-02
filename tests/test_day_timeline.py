@@ -672,6 +672,7 @@ class DayTimelineGenericActivitySuggestionTests(unittest.TestCase):
             ("edocastle", "江户城潜入调查", {"runs": 8}),
             ("pumpkin", "南瓜大作战", {"runs": 5}),
             ("yosari", None, {"runs": 3}),  # 异走去公告候选找证据
+            ("kyouka", "对大规模作战强化计划", {"runs": 3}),
         ]
         for script, card_name, saved in cases:
             with self.subTest(script=script):

@@ -1,9 +1,9 @@
 import unittest
 from unittest.mock import patch
 
-from panel.server import (_build_daily, _build_edocastle, _build_osaka,
-                          _build_pumpkin, _build_raid, _wrap_inventory,
-                          list_scripts)
+from panel.server import (_build_daily, _build_edocastle, _build_kyouka,
+                          _build_osaka, _build_pumpkin, _build_raid,
+                          _wrap_inventory, list_scripts)
 
 # 面板实际注册的是包装器（开工/收工盘点）；FakeAgent 没有 status_snapshot_stream，
 # 正好验证“无快照能力自动跳过盘点”的兜底路径
@@ -17,6 +17,7 @@ class FakeAgent:
         self.pumpkin_args = None
         self.raid_args = None
         self.yosari_args = None
+        self.kyouka_args = None
         self.osaka_args = None
 
     def daily_stream(self, **kwargs):
@@ -38,6 +39,10 @@ class FakeAgent:
     def yosari_stream(self, **kwargs):
         self.yosari_args = kwargs
         yield "yosari"
+
+    def kyouka_stream(self, **kwargs):
+        self.kyouka_args = kwargs
+        yield "kyouka"
 
     def osaka_stream(self, **kwargs):
         self.osaka_args = kwargs
@@ -181,6 +186,59 @@ class PumpkinPlanTests(unittest.TestCase):
                            if field.get("key") == "sortie_mode")
         self.assertIn("pumpkin", [value for value, _ in daily_modes["options"]])
         self.assertEqual(daily_modes["default"], "none")
+
+    def test_kyouka_script_registration_and_builder(self):
+        fields = list_scripts()["kyouka"]["params"]
+        by_key = {field["key"]: field for field in fields}
+        # 活动限定第一部队出阵，没有部队字段；难度/圈数/补充令牌/疲劳闸
+        self.assertEqual([field["key"] for field in fields],
+                         ["difficulty", "runs", "auto_refill", "stop_on_fatigue"])
+        self.assertEqual(by_key["difficulty"]["options"],
+                         [["1", "初级"], ["2", "中级"], ["3", "上级"], ["4", "特级"]])
+        self.assertEqual(by_key["difficulty"]["default"], "3")
+        self.assertEqual(by_key["runs"]["label"], "出阵次数")
+        self.assertFalse(by_key["auto_refill"]["default"])
+        self.assertTrue(by_key["stop_on_fatigue"]["default"])
+
+        agent = FakeAgent()
+        list(_build_kyouka(agent, None, {
+            "difficulty": "4", "runs": "5",
+            "auto_refill": True, "stop_on_fatigue": False}))
+        self.assertEqual(agent.kyouka_args, {
+            "difficulty": 4, "max_rounds": 5,
+            "auto_refill": True, "stop_on_fatigue": False})
+        # 缺键回落硬默认：上级 1 局、不补票、疲劳到线收工
+        list(_build_kyouka(agent, None, {}))
+        self.assertEqual(agent.kyouka_args, {
+            "difficulty": 3, "max_rounds": 1,
+            "auto_refill": False, "stop_on_fatigue": True})
+
+    def test_daily_kyouka_plan_is_independent(self):
+        agent = FakeAgent()
+        params = {"sortie_mode": "kyouka", "team_no": "2",
+                  "kyouka_difficulty": "2", "kyouka_runs": "6",
+                  "kyouka_auto_refill": True, "kyouka_stop_on_fatigue": False}
+        with patch("panel.server._make_agent", return_value=agent), patch(
+            "panel.server._load_panel_settings", return_value={}
+        ):
+            list(wrap(_build_daily)("config.json", params))
+
+        plan = agent.daily_args["sortie_override"]
+        # 强化训练活动限定第一部队：部队选择和预设编队都不进日课出阵安排
+        self.assertEqual(plan, {"mode": "kyouka", "difficulty": 2, "loops": 6,
+                                "auto_refill": True, "stop_on_fatigue": False})
+        daily_modes = next(field for field in list_scripts()["daily"]["params"]
+                           if field.get("key") == "sortie_mode")
+        self.assertIn("kyouka", [value for value, _ in daily_modes["options"]])
+        daily_fields = {field["key"]: field
+                        for field in list_scripts()["daily"]["params"]}
+        for key in ("kyouka_difficulty", "kyouka_runs",
+                    "kyouka_auto_refill", "kyouka_stop_on_fatigue"):
+            self.assertEqual(daily_fields[key]["visibleWhen"],
+                             {"key": "sortie_mode", "is": "kyouka"}, key)
+        # 部队选择字段对强化训练隐藏（活动限定第一部队）
+        self.assertNotIn("kyouka",
+                         daily_fields["team_no"]["visibleWhen"].get("is_any", []))
 
     def test_daily_forge_times_field_reaches_daily_stream(self):
         agent = FakeAgent()

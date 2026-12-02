@@ -16,7 +16,7 @@ export function makeNode(type: string, defs: WorkflowNodeDef[]): WorkflowNode {
   const def = defs.find(d => d.type === type)
   return {type, params: Object.fromEntries((def?.params || []).filter(f => f.type !== 'note').map(f => [f.key, clone(f.default ?? '')]))}
 }
-const activityTypes = ['raid', 'osaka', 'edocastle', 'hanafuda', 'pumpkin']
+const activityTypes = ['raid', 'osaka', 'edocastle', 'hanafuda', 'pumpkin', 'kyouka']
 function currentActivity(rows: DailyRow[], defs: WorkflowNodeDef[], available: string[]): DailyRow[] {
   const row = rows.find(r => r.id === 'activity')
   if (row && available.length && !available.includes(row.nodes[0]?.type || '')) {
@@ -55,6 +55,7 @@ export function dailyRows(preset: WorkflowPreset, defs: WorkflowNodeDef[], activ
       const node = makeNode(mode, defs)
       node.params = {...node.params, ...clone(oldSortie.params)}
       if (mode === 'yosari') Object.assign(node.params, {map_no: oldSortie.params.yosari_map_no ?? 1, loops: oldSortie.params.yosari_runs ?? 1, auto_refill: oldSortie.params.yosari_auto_refill ?? false})
+      if (mode === 'kyouka') Object.assign(node.params, {difficulty: oldSortie.params.kyouka_difficulty ?? 3, runs: oldSortie.params.kyouka_runs ?? 1, auto_refill: oldSortie.params.kyouka_auto_refill ?? false, stop_on_fatigue: oldSortie.params.kyouka_stop_on_fatigue ?? true})
       if (mode === 'raid') Object.assign(node.params, {runs: oldSortie.params.raid_rounds ?? 3, auto_refill: true})
       if (mode === 'osaka') Object.assign(node.params, {floors: oldSortie.params.osaka_runs ?? 1, select_floor: oldSortie.params.osaka_select_floor ?? false, target_floor: oldSortie.params.osaka_target_floor ?? 81})
       if (mode === 'pumpkin') Object.assign(node.params, {difficulty: oldSortie.params.pumpkin_difficulty ?? 1, runs: oldSortie.params.pumpkin_runs ?? 4, watch: oldSortie.params.pumpkin_watch ?? ''})

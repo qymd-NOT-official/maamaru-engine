@@ -115,6 +115,15 @@ function abacusFor(entry: EventTimelineEntry) {
   return abacusByName.value.get(entry.name)
 }
 
+// 强化计划练级编队推荐：活动开着且盘点新鲜时，advisor 把 squad_plan 挂上活动卡；
+// 主刷难度（headline）那一份摊开来给玩家照抄，没盘点/盘点过旧时只有一句话，不摊名单。
+function squadPlanFor(entry: EventTimelineEntry) {
+  const recommendation = abacusFor(entry)?.squad_plan
+  if (!recommendation || recommendation.status !== 'ok' || !recommendation.headline) return null
+  const plan = recommendation.plans?.[recommendation.headline]
+  return plan ? { headline: recommendation.headline, plan } : null
+}
+
 // 代币档线型活动（花札「玉」、联队战「夜光贝」）：同一套规划卡，文案按 currency 走
 const CURRENCY_MECHANICS = new Set(['hanafuda', 'raid'])
 
@@ -405,6 +414,34 @@ function candidateRange(candidate: EventTimelineCandidate) {
 
               <p v-if="group.key !== 'ended' && !isCurrencyMechanics(entry.budget?.mechanics || '') && eventSummary(entry)" class="event-summary">{{ eventSummary(entry) }}</p>
 
+              <details v-if="group.key === 'ongoing' && squadPlanFor(entry)" class="event-squad-plan">
+                <summary>照这个练：{{ squadPlanFor(entry)!.headline }}编队推荐</summary>
+                <section class="squad-team">
+                  <b>主队 · 第一部队（{{ squadPlanFor(entry)!.plan.main.length }}/6）</b>
+                  <p v-for="member in squadPlanFor(entry)!.plan.main" :key="member.observation_id || member.name_zh">
+                    <strong>{{ member.name_zh }}</strong><span>Lv.{{ member.level }}</span>
+                    <small>{{ member.reason }}</small>
+                    <em v-if="member.warning">{{ member.warning }}</em>
+                  </p>
+                </section>
+                <section v-if="squadPlanFor(entry)!.plan.support.length" class="squad-team">
+                  <b>支援队长 · 二~五部队（{{ squadPlanFor(entry)!.plan.support.length }}/4）</b>
+                  <p v-for="member in squadPlanFor(entry)!.plan.support" :key="member.observation_id || member.name_zh">
+                    <strong>{{ member.name_zh }}</strong><span>Lv.{{ member.level }}</span>
+                    <small>{{ member.reason }}</small>
+                    <em v-if="member.warning">{{ member.warning }}</em>
+                  </p>
+                </section>
+                <section v-if="squadPlanFor(entry)!.plan.fillers.length" class="squad-team">
+                  <b>满级垫刀（保 S 评价，经验零收益）</b>
+                  <p v-for="member in squadPlanFor(entry)!.plan.fillers" :key="member.observation_id || member.name_zh">
+                    <strong>{{ member.name_zh }}</strong><span>Lv.{{ member.level }}</span>
+                    <small>{{ member.reason }}</small>
+                  </p>
+                </section>
+                <p v-for="note in squadPlanFor(entry)!.plan.notes" :key="note" class="squad-note">{{ note }}</p>
+              </details>
+
               <section v-if="group.key === 'ended'" class="event-ended-summary">
                 <p v-if="!entry.summary" class="ended-empty">这期狐之助没跑，没留下数据。</p>
                 <template v-else>
@@ -595,6 +632,15 @@ function candidateRange(candidate: EventTimelineCandidate) {
 .event-range { flex: none; color: var(--ink-dim); font-size: 11px; white-space: nowrap; }
 .event-mobile-moment { display: none; }
 .event-summary { margin: 9px 0 0; color: var(--ink-dim); font-size: 13px; line-height: 1.55; }
+.event-squad-plan { margin-top: 11px; padding: 10px 11px; background: color-mix(in srgb, var(--fox-gold-pale) 62%, var(--paper-card)); border: 1px solid color-mix(in srgb, var(--fox-gold) 38%, var(--paper-line)); border-radius: 8px; }
+.event-squad-plan > summary { color: var(--fox-gold-deep); font-size: 12px; font-weight: 700; cursor: pointer; }
+.event-squad-plan .squad-team { margin-top: 9px; }
+.event-squad-plan .squad-team > b { font-size: 12px; }
+.event-squad-plan .squad-team p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 6px 0 0; font-size: 12px; }
+.event-squad-plan .squad-team p span { color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+.event-squad-plan .squad-team p small { flex-basis: 100%; color: var(--ink-dim); font-size: 11px; line-height: 1.5; }
+.event-squad-plan .squad-team p em { flex-basis: 100%; color: #9f3d28; font-size: 11px; font-style: normal; }
+.event-squad-plan .squad-note { margin: 8px 0 0; color: var(--ink-dim); font-size: 11px; line-height: 1.5; }
 .event-tama-plan { display: grid; gap: 9px; margin-top: 11px; padding: 11px 12px; background: transparent; border-left: 0; border-radius: 8px; }
 .event-tama-plan > header { display: flex; align-items: end; justify-content: space-between; gap: 14px; }
 .event-tama-plan > header span { display: grid; gap: 1px; }

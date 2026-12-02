@@ -82,6 +82,7 @@
   「归属未知」处理，不得猜成某次尝试）
 - `yosari.fragments`（异去一圈末的碎片库存读数与差分）、`yosari.milestone_claimed`
 - `raid.round_completed`
+- `kyouka.round_completed`（强化训练一局收工：难度/局序/评价印章/击破差分/经验/评价特差分，读不出的字段缺省不猜）
 - `pumpkin.sortie_completed`、`pumpkin.board_completed`、`pumpkin.token_used`、`pumpkin.sword_obtained`
 - `forge.started`、`forge.collected`
 - `expedition.dispatched`、`expedition.settled`

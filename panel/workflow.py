@@ -611,13 +611,14 @@ class WorkflowFailed(Exception):
 _COUNT_KEYS = {'raid': ('runs', 'rounds'), 'yosari': ('runs', 'loops'),
                'sortie': ('runs', 'loops'), 'edocastle': ('runs', 'max_runs'),
                'hanafuda': ('runs', 'max_runs'), 'osaka': ('runs', 'floors'),
-               'pumpkin': ('runs', 'max_skips')}
+               'pumpkin': ('runs', 'max_skips'), 'kyouka': ('runs', 'loops')}
 
 
 def _count_keys(node):
     if node['type'] == 'daily_sortie':
         return {'raid': ('raid_rounds',), 'yosari': ('yosari_runs',),
-                'osaka': ('osaka_runs',), 'pumpkin': ('pumpkin_runs',)}.get(node['params'].get('sortie_mode'), ())
+                'osaka': ('osaka_runs',), 'pumpkin': ('pumpkin_runs',),
+                'kyouka': ('kyouka_runs',)}.get(node['params'].get('sortie_mode'), ())
     return _COUNT_KEYS.get(node['type'], ())
 
 

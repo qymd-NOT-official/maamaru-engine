@@ -828,6 +828,7 @@ class TelemetryStore:
         labels = {
             "osaka": "大阪城", "raid": "联队战", "edocastle": "江户城",
             "sortie": "合战场", "yosari": "异去", "pumpkin": "季节活动",
+            "kyouka": "强化训练",
         }
         script = str(script or "").strip()
         if script not in labels:
@@ -914,6 +915,7 @@ class TelemetryStore:
         labels = {
             "osaka": "大阪城", "raid": "联队战", "edocastle": "江户城",
             "sortie": "合战场", "yosari": "异去", "pumpkin": "季节活动",
+            "kyouka": "强化训练",
         }
         return [{
             **dict(row), "activity": labels.get(row["script"], row["script"]),
