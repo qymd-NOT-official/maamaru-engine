@@ -143,10 +143,12 @@ class EventGuideApiTests(unittest.TestCase):
         self.client = TestClient(server.app)
 
     def test_happy_path_returns_all_entries(self):
+        from touken.event_briefing import load_guide
         resp = self.client.get("/api/event-briefing/guide")
         self.assertEqual(resp.status_code, 200)
         entries = resp.json()["entries"]
-        self.assertEqual(len(entries), 40)
+        # 「全量下发」跟攻略库实际条数对齐，不写死数字（库会加新活动）
+        self.assertEqual(len(entries), len(load_guide()["entries"]))
         kinds = {e["kind"] for e in entries}
         self.assertEqual(kinds, {"event", "map"})
         first = entries[0]

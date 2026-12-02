@@ -437,8 +437,9 @@ class GetPlanningTests(unittest.TestCase):
         self.assertEqual(goal["extra_floors"], 345)
         self.assertEqual(planning["koban_per_floor"]["per_floor"], 25)
         # 仓库默认活动卡（江户城）也应出现在算盘里，没实测就保持「还没数」
-        abacus = planning["events"][0]
-        self.assertEqual(abacus["event"], "江户城潜入调查")
+        # （算盘顺序跟 events_meta.json 条目顺序走，新活动登记后会变，按名取）
+        abacus = next(e for e in planning["events"]
+                      if e["event"] == "江户城潜入调查")
         self.assertIsNone(abacus["keys_source"])
         # 预算判定字段由服务端给出；还没数时是 None，不许前端自己拼
         self.assertEqual(abacus["available_now"], 9000)
