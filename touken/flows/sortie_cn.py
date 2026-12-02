@@ -268,8 +268,28 @@ class CnSortieViewMixin:
                 self.record_event("yosari.milestone_claimed")
         return handled
 
-    def _enter_yosari(self, cfg: dict) -> bool:
-        """从默认的“过去”切换到右上角“异去”，并用文字复核。"""
+    def _yosari_closed(self, cfg: dict) -> bool:
+        """官方公告暂时关闭异去的画面探测（2026-11-26 公告模式暂时关闭）。
+
+        只在入口切换失败后调用：文案是公告措辞的种子猜测，
+        未经运行帧实测，拿到真实截图后校准（配置 yosari.closed_ocr）。
+        """
+        closed = cfg.get("closed_ocr", {})
+        if not closed:
+            return False
+        roi = roi_4to4(*closed.get("roi", [200, 100, 1080, 620]))
+        expected = closed.get("expected", [])
+        if isinstance(expected, str):
+            expected = [expected]
+        self.device.screenshot(force=True)
+        return any(self.device.ocr(text, roi) for text in expected)
+
+    def _enter_yosari(self, cfg: dict):
+        """从默认的“过去”切换到右上角“异去”，并用文字复核。
+
+        三态返回：True=已切换；False=真翻车（判红）；
+        "closed"=官方暂时关闭（调用方体面跳过，不判红）。
+        """
         entry = cfg.get("entry", {})
         roi = roi_4to4(*entry.get("verify_roi", [285, 50, 850, 145]))
         expected = entry.get("expected", "归城提灯")
@@ -285,6 +305,8 @@ class CnSortieViewMixin:
             if self.device.ocr(expected, roi):
                 return True
             time.sleep(0.5)
+        if self._yosari_closed(cfg):
+            return "closed"
         return False
 
     def _confirm_yosari_departure(self, cfg: dict, auto_refill: bool = False,

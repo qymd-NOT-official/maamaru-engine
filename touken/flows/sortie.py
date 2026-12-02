@@ -160,9 +160,17 @@ class SortieLoopMixin:
             yield f"[出阵] ⚔️ 第 {loop_no}/{max_loops} 圈：{chapter}章-{map_no}图，部队{team_no}准备上场"
 
             if not map_page_ready:
-                if cfg_key == "yosari" and not self._enter_yosari(cfg):
-                    yield "[异去] 没能从过去切换到异去，停止"
-                    return
+                if cfg_key == "yosari":
+                    entered = self._enter_yosari(cfg)
+                    if entered != True:
+                        if entered == "closed":
+                            # 官方公告暂时关闭异去：体面跳过不判红，
+                            # 游戏重开后自动恢复，不用动配置
+                            yield ("[异去] 官方公告暂时关闭异去，本次跳过；"
+                                   "游戏重开后自动恢复，不用动配置")
+                            return
+                        yield "[异去] 没能从过去切换到异去，停止"
+                        return
 
                 # 每日首次进异去会渐入剧情演出：进场前右下角“决定”按钮还看得见，
                 # 动画一盖上来就被挡住，脚本在动画里乱点会彻底打乱卡死。
