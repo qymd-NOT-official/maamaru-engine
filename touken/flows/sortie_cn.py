@@ -269,15 +269,15 @@ class CnSortieViewMixin:
         return handled
 
     def _yosari_closed(self, cfg: dict) -> bool:
-        """官方公告暂时关闭异去的画面探测（2026-11-26 公告模式暂时关闭）。
+        """官方暂时关闭异去的封锁弹窗探测（标题「异去封锁」/正文
+        「当前通往「异去」的道路已被封锁」，2026-12-02 实机核实）。
 
-        只在入口切换失败后调用：文案是公告措辞的种子猜测，
-        未经运行帧实测，拿到真实截图后校准（配置 yosari.closed_ocr）。
+        只在入口切换失败后调用，命中后由调用方点关闭按钮收掉弹窗。
         """
         closed = cfg.get("closed_ocr", {})
         if not closed:
             return False
-        roi = roi_4to4(*closed.get("roi", [200, 100, 1080, 620]))
+        roi = roi_4to4(*closed.get("roi", [300, 120, 980, 360]))
         expected = closed.get("expected", [])
         if isinstance(expected, str):
             expected = [expected]
@@ -306,6 +306,11 @@ class CnSortieViewMixin:
                 return True
             time.sleep(0.5)
         if self._yosari_closed(cfg):
+            # 点掉封锁弹窗的「关闭」按钮，给后续流程留个干净画面
+            close_target = cfg.get("closed_ocr", {}).get("close_target")
+            if close_target:
+                self._click_point(close_target)
+                time.sleep(1.0)
             return "closed"
         return False
 
