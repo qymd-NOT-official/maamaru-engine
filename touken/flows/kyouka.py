@@ -323,14 +323,28 @@ class KyoukaMixin:
             return
 
         # ========== 2. 进入活动主页 ==========
-        # 点左栏「活动」tab，等横幅 OCR 出现；可能已经在活动主页，那就直接过
+        # 点左栏「活动」tab，等横幅 OCR 出现；可能已经在活动主页，那就直接过。
+        # 热更后首次进活动要下载资源，黑屏转花可能转上一分多钟（2026-12-03
+        # 实测 60s 才落回主页）：转花期间不点屏、不占尝试次数，但也别死等。
         entered = False
         tab = cfg.get("activity_tab", {}).get("ocr", {})
-        for _ in range(8):
+        tries = 0
+        loading_waits = 0
+        max_loading_waits = 60  # 1.5s 一拍 ≈ 90s 耐心，与 NAV 一致
+        while tries < 8:
             self.device.screenshot(force=True)
             if self._kyouka_on_home(cfg):
                 entered = True
                 break
+            probe = getattr(self.device, "looks_like_loading", None)
+            if callable(probe) and probe():
+                loading_waits += 1
+                if loading_waits > max_loading_waits:
+                    break
+                time.sleep(1.5)
+                continue
+            loading_waits = 0
+            tries += 1
             if tab.get("roi") and tab.get("expected"):
                 hit = self.device.ocr(tab["expected"], roi_4to4(*tab["roi"]))
                 if hit:
