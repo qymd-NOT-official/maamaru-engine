@@ -1186,7 +1186,7 @@
     },
     "refill_button": [635, 216],
     "refill_dialog": {
-      "_comment": "[待实测] 令牌补充确认页未录到：anchor/confirm_target/done 补齐前，auto_refill 宁可收工也不点绿+",
+      "_comment": "[待实测] 令牌补充弹窗本体未录到：入口=主页绿+ (635,216) 或确认页令牌行绿+ (627,124)（2026-12-03 运行帧定标）；anchor/confirm_target/done 补齐前，auto_refill 宁可收工也不点绿+",
       "anchor": {"expected": "", "roi": []},
       "confirm_target": null,
       "done": {"expected": "", "roi": []},
@@ -1226,12 +1226,31 @@
     "injury_stamp_roi": [220, 90, 340, 690],
     "injury_status_roi": [0, 90, 570, 690],
     "confirm_ui": {
-      "_comment": "[待实测] 活动出阵确认弹窗未录到，先按通用出阵确认标题",
-      "template": "team/ui出阵确认.png"
+      "_comment": "2026-12-03 运行帧定标：活动专属确认页（是否消耗通行令牌进行出阵？），标题「出阵」OCR + 决定按钮模板双门闩（仿海联）；roi 避开背景部队选择标题残影",
+      "ocr": {
+        "expected": "出阵",
+        "roi": [560, 30, 730, 80],
+        "match_mode": "exact"
+      }
     },
     "confirm_button": {
-      "template": "通用_确定.png",
-      "roi": [536, 565, 742, 637]
+      "_comment": "2026-12-03 运行帧定标：kyouka/ui决定.png 裁自真机运行帧（本帧 1.0，干扰帧 ≤0.44）；roi 限定防出阵主页绿色决定按钮串台",
+      "template": "kyouka/ui决定.png",
+      "roi": [500, 560, 800, 700],
+      "threshold": 0.8
+    },
+    "confirm_tokens": {
+      "_comment": "2026-12-03 运行帧定标：确认页令牌行（y 与主页不同），点决定前复查；读到 0 关窗收工不点决定",
+      "centers_x": [239, 290, 342, 393, 442, 493],
+      "y": [100, 148],
+      "half_width": 16,
+      "orange_min": 50
+    },
+    "confirm_close": {
+      "_comment": "确认页右上 ✕（通用_关闭.png 实测匹配 0.99）",
+      "template": "通用_关闭.png",
+      "roi": [1180, 0, 1280, 70],
+      "threshold": 0.8
     },
     "ticket_recover": {
       "_comment": "[待实测] 令牌不足弹窗未录到：模板留空=不认弹窗，缺票时出阵链安全停；实测后补 popup/recover/confirm/close 四个模板",

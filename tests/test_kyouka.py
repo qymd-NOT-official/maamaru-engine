@@ -24,9 +24,10 @@ def _load_config():
     return json.loads(EXAMPLE.read_text(encoding="utf-8-sig"))
 
 
-def _lit_frame(lit: int, centers, y1=195, y2=240, half=15):
-    """造一张活动主页令牌行帧：前 lit 个图标涂橙（BGR），其余留黑。"""
-    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+def _lit_frame(lit: int, centers, y1=195, y2=240, half=15, frame=None):
+    """往帧上涂令牌行：前 lit 个图标涂橙（BGR），其余留黑。"""
+    if frame is None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
     for cx in centers[:lit]:
         frame[y1:y2, cx - half:cx + half] = (30, 130, 220)
     return frame
@@ -35,15 +36,19 @@ def _lit_frame(lit: int, centers, y1=195, y2=240, half=15):
 class FakeDevice:
     """按 ROI/文字/模板派发的假设备；ocr_all 响应可排队（先 46 后 69）。"""
 
-    def __init__(self, cfg, lit=4, kills_seq=(46, 69), eval_seq=(2, 3),
-                 stamp="特", kills_round=23, sage_exp=575, total_exp=74080,
-                 fatigue=(96, 88, 76, 64, 52, 45)):
+    def __init__(self, cfg, lit=4, confirm_lit=None, kills_seq=(46, 69),
+                 eval_seq=(2, 3), stamp="特", kills_round=23, sage_exp=575,
+                 total_exp=74080, fatigue=(96, 88, 76, 64, 52, 45)):
         self.cfg = cfg
         k = cfg["kyouka"]
-        centers = k["token_icons"]["centers_x"]
-        self.frame = _lit_frame(lit, centers,
-                                *k["token_icons"]["y"],
-                                half=k["token_icons"]["half_width"])
+        icons = k["token_icons"]
+        frame = _lit_frame(lit, icons["centers_x"], *icons["y"],
+                           half=icons["half_width"])
+        # 确认页令牌行与主页 y 不同，亮数可独立构造（confirm_lit）
+        ct = k["confirm_tokens"]
+        self.frame = _lit_frame(lit if confirm_lit is None else confirm_lit,
+                                ct["centers_x"], *ct["y"],
+                                half=ct["half_width"], frame=frame)
         self.clicks = []
         kills_roi = roi_4to4(*k["kills_total_ocr"]["roi"]).to_tuple()
         eval_roi = roi_4to4(*k["eval_total_ocr"]["roi"]).to_tuple()
@@ -106,7 +111,11 @@ def _make_agent(cfg, device, depart_ok=True, depart_msgs=()):
     agent._expedition_takeover_requested = lambda: False
     agent._click_point = Mock()
     agent._wait_for_team_select = lambda *a, **k: True
-    agent._confirm_departure = lambda c: True
+    agent._confirm_departure = Mock(return_value=True)
+    # 确认页双门闩与关窗按钮的识别在 BattleMixin 上，单测按页在屏上 stub
+    agent._match_departure_prompt = lambda c: Point(643, 54)
+    agent._match_template_config = (
+        lambda item: Point(1254, 25) if item.get("template") else None)
     agent.record_event = Mock()
     depart_calls = []
 
@@ -223,6 +232,61 @@ def test_injury_block_red():
     assert any("出阵安全检查没通过" in m and _is_fail(m) for m in messages)
     # 出阵链之后不得再点确认/等战斗
     assert not any("出发，进入战斗" in m for m in messages)
+
+
+def test_confirm_page_zero_tokens_close_and_finish_green():
+    """确认页复查令牌为 0（主页读数与页内不一致时信页内）：
+    不点决定，点 ✕ 关窗收工，不判红。"""
+    cfg = _load_config()
+    device = FakeDevice(cfg, lit=4, confirm_lit=0)
+    agent = _make_agent(cfg, device)
+    messages = list(agent.kyouka_stream(max_rounds=1))
+    agent._confirm_departure.assert_not_called()
+    assert any("确认页令牌已空" in m and "已关窗" in m for m in messages)
+    assert not any("出发，进入战斗" in m for m in messages)
+    assert (1254, 25) in device.clicks, "关窗没点在 ✕ 上"
+    assert not any(_is_fail(m) for m in messages), [
+        m for m in messages if _is_fail(m)]
+
+
+def test_confirm_page_zero_tokens_close_missing_still_green():
+    """确认页令牌 0 且关窗按钮认不出：不点决定，如实请用户手动关，不判红。"""
+    cfg = _load_config()
+    device = FakeDevice(cfg, lit=4, confirm_lit=0)
+    agent = _make_agent(cfg, device)
+    agent._match_template_config = lambda item: None
+    messages = list(agent.kyouka_stream(max_rounds=1))
+    agent._confirm_departure.assert_not_called()
+    assert any("确认页令牌已空" in m and "请手动关一下" in m
+               for m in messages)
+    assert not any(_is_fail(m) for m in messages), [
+        m for m in messages if _is_fail(m)]
+
+
+def test_confirm_page_tokens_reported_before_decide():
+    """确认页令牌读数随出阵播报（2026-12-03 运行帧定标的页内复查）。"""
+    cfg = _load_config()
+    device = FakeDevice(cfg, lit=4, confirm_lit=5)
+    agent = _make_agent(cfg, device)
+    messages = list(agent.kyouka_stream(max_rounds=1))
+    agent._confirm_departure.assert_called_once()
+    assert any("确认页令牌 5 张，点决定" in m for m in messages)
+    assert not any(_is_fail(m) for m in messages), [
+        m for m in messages if _is_fail(m)]
+
+
+def test_confirm_missing_but_battle_opens():
+    """确认页认不到但战斗已开打（无二次确认兜底）：继续盯战斗跑完全程。"""
+    cfg = _load_config()
+    device = FakeDevice(cfg, lit=4)
+    agent = _make_agent(cfg, device)
+    agent._match_departure_prompt = lambda c: None
+    messages = list(agent.kyouka_stream(max_rounds=1))
+    agent._confirm_departure.assert_not_called()
+    assert any("战斗已开打" in m for m in messages)
+    assert messages[-1] == "[强化训练] 全部 1 局跑完，收工"
+    assert not any(_is_fail(m) for m in messages), [
+        m for m in messages if _is_fail(m)]
 
 
 def test_fatigue_gate_stops_green():

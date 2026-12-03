@@ -17,6 +17,8 @@
   - 令牌（出阵手形）上限 6 张、每日 5:00/17:00 各回 3 张：默认不自动小判
     补充，令牌耗尽 = 正常收工（不判红）；auto_refill 的补充确认页坐标
     未实测，配置占位不齐时宁可收工也不乱点
+  - 出阵确认是活动专属页（标题「出阵」+ 决定，2026-12-03 运行帧定标）：
+    点决定前复查页内令牌，读到 0 就关窗收工，绝不带着 0 票点决定
   - 评价印章只认单字（特/优/良/可），认不出就如实说，不硬猜
   - 战斗中（剩余回合数倒数）绝不点屏，只等「战斗结果」横幅
 """
@@ -68,14 +70,16 @@ class KyoukaMixin:
 
     # ---------- 活动主页读数 ----------
 
-    def _kyouka_count_lit_tokens(self, cfg: dict):
-        """数活动主页令牌行的亮图标数（亮的=可用）。读不出返回 None。
+    def _kyouka_count_lit_tokens(self, cfg: dict, icons_key: str = "token_icons"):
+        """数令牌行的亮图标数（亮的=可用）。读不出返回 None。
 
         亮图标是橙色（R 明显大于 B），灰图标接近底色；按配置的中心点
         逐个小块数橙色像素。像素判别基于 ADB 帧校准，运行帧待验——
         判 0 宁可偏严（顶多少打一局），不误放。
+        icons_key：活动主页读 token_icons，出阵确认页读 confirm_tokens
+        （两处令牌行 y 坐标不同，2026-12-03 运行帧定标）。
         """
-        icons = cfg.get("token_icons", {})
+        icons = cfg.get(icons_key, {})
         centers = icons.get("centers_x") or []
         if not centers:
             return None
@@ -409,11 +413,37 @@ class KyoukaMixin:
                     yield f"{_TAG} 出阵安全检查没通过，本次停止"
                 return
 
-            # 3.5 出阵二次确认；本活动可能压根没有确认弹窗直接开打（待实测），
-            #     确认认不到时先看战斗信号再判失败
-            if self._confirm_departure(cfg):
+            # 3.5 专属确认页（标题「出阵」OCR + 决定按钮模板双门闩，
+            #     2026-12-03 运行帧定标）。认出后先复查页内令牌再点决定：
+            #     票 0 点决定会弹什么没实测过，宁可关窗收工也不乱点；
+            #     确认页认不到时保留「无确认直接开打」的战斗信号兜底
+            confirm_seen = False
+            for _ in range(10):
+                self.device.screenshot(force=True)
+                if self._match_departure_prompt(cfg):
+                    confirm_seen = True
+                    break
+                time.sleep(0.5)
+            if confirm_seen:
+                lit_here = self._kyouka_count_lit_tokens(
+                    cfg, icons_key="confirm_tokens")
+                if lit_here == 0:
+                    close = self._match_template_config(
+                        cfg.get("confirm_close", {}))
+                    if close:
+                        self.device.click(close)
+                        time.sleep(1.0)
+                        yield (f"{_TAG} 确认页令牌已空，没点决定，已关窗，"
+                               f"本次打了 {done} 局，收工")
+                    else:
+                        yield (f"{_TAG} 确认页令牌已空，没点决定；关窗按钮"
+                               "没认出，请手动关一下，收工")
+                    return
+                if lit_here is not None:
+                    yield f"{_TAG} 确认页令牌 {lit_here} 张，点决定"
+            if confirm_seen and self._confirm_departure(cfg):
                 yield f"{_TAG} 出发，进入战斗"
-            elif self._kyouka_wait_battle_open(cfg):
+            elif not confirm_seen and self._kyouka_wait_battle_open(cfg):
                 yield (f"{_TAG} 确认弹窗没认到，但战斗已开打"
                        "（本活动可能无二次确认，待实测），继续盯战斗")
             else:
