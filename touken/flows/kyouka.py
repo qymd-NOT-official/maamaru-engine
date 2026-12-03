@@ -20,7 +20,9 @@
   - 出阵确认是活动专属页（标题「出阵」+ 决定，2026-12-03 运行帧定标）：
     点决定前复查页内令牌，读到 0 就关窗收工，绝不带着 0 票点决定
   - 评价印章只认单字（特/优/良/可），认不出就如实说，不硬猜
-  - 战斗中（剩余回合数倒数）绝不点屏，只等「战斗结果」横幅
+  - 战斗中（剩余回合数倒数）原则上不点屏，只等「战斗结果」横幅；
+    唯一例外是教学气泡暂停战斗：画面连续静止约 24s 点一次安全区
+    唤醒（2026-12-03 实测「支援攻击发动了」气泡冻住战斗 294s）
 """
 
 import re
@@ -191,17 +193,23 @@ class KyoukaMixin:
             cfg.get("battle_result_template", "battle/ui战斗结果.png")))
 
     def _kyouka_wait_battle_result(self, cfg: dict):
-        """出阵后等「战斗结果」横幅：本活动全程自动战斗，只观察不点屏。"""
+        """出阵后等「战斗结果」横幅：本活动全程自动战斗，只观察不点屏。
+        例外：首次触发教学气泡（支援攻击/阵太鼓）会暂停战斗等点击才继续
+        （2026-12-03 实测冻住 294s），画面连续静止约 24s 就点一次安全区
+        唤醒，最多唤醒 6 次，再冻就认栽留图安全停。"""
         template = cfg.get("battle_result_template", "battle/ui战斗结果.png")
         timeout = int(cfg.get("battle_timeout_sec", 900))
         start = time.time()
+        prev = None
+        frozen = 0
+        wakeups = 0
         for i in range(timeout):
             if i % 15 == 0:
                 yield f"{_TAG} 战斗进行中（已等 {int(time.time() - start)}s）..."
                 peek = getattr(self, "quick_peek", None)
                 if callable(peek):
                     peek(tag="kyouka")
-            self.device.screenshot(force=True)
+            frame = self.device.screenshot(force=True)
             net = yield from self.recover_network_stream()
             if net is None:
                 yield f"{_TAG} ⚠️ 断网恢复失败，战斗等待安全停止"
@@ -212,6 +220,25 @@ class KyoukaMixin:
                 return False
             if self.device.template_match(template):
                 return True
+            if frame is not None:
+                import numpy as np
+                small = frame[::16, ::16].astype(np.int16)
+                if prev is not None and prev.shape == small.shape:
+                    frozen = frozen + 1 if float(np.abs(small - prev).mean()) < 3.0 else 0
+                else:
+                    frozen = 0
+                prev = small
+                if frozen >= 24:
+                    if wakeups >= 6:
+                        yield (f"{_TAG} ⚠️ 战斗画面长时间静止，唤醒多次无效，"
+                               "强制停，你去看看卡哪了")
+                        self._save_kyouka_failure_frame("battle_frozen")
+                        return False
+                    self._click_point(cfg.get("skip_tap", [640, 360]))
+                    wakeups += 1
+                    frozen = 0
+                    yield (f"{_TAG} 战斗画面静止，点一下唤醒教学气泡"
+                           f"（第 {wakeups} 次）")
             time.sleep(1.0)
         yield f"{_TAG} ⚠️ 等战斗结果超时，强制停，你去看看卡哪了"
         self._save_kyouka_failure_frame("battle_timeout")
