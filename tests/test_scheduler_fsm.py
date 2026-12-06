@@ -396,15 +396,18 @@ class TakeoverFlagTests(unittest.TestCase):
             s.clear_takeover_flag()  # 没旗也不许炸
 
     def test_raid_loop_top_honors_takeover_flag(self):
-        agent = Mock()
+        agent = RaidMixin()
+        agent.device = Mock()
+        agent.navigate_to_stream = Mock(return_value=iter(()))
+        agent.set_progress = Mock()
+        agent._expedition_takeover_requested = Mock(return_value=True)
+        agent._click_point = Mock()
         agent.config = {"raid": {"ui_title": {"template": "x"},
                                  "activity_entry": {"template": "y"}},
                         "team_select": {"teams": {"3": {}}}}
-        agent.navigate_to_stream.return_value = iter([])
         agent.current_location = "出阵"
         agent.device.template_match.return_value = True
-        agent._expedition_takeover_requested.return_value = True
-        messages = list(RaidMixin.raid_stream(agent, max_rounds=3, team_no=3))
+        messages = list(agent.raid_stream(max_rounds=3, team_no=3))
         hit = [m for m in messages if "🚩 远征排班请求接管" in m]
         self.assertEqual(len(hit), 1)
         self.assertFalse(_is_fail(hit[0]), hit[0])

@@ -1636,8 +1636,21 @@ def _raid_loop_cfg(extra=None):
 
 
 class RaidDepartureSafetyTests(unittest.TestCase):
+    def make_agent(self):
+        agent = RaidMixin()
+        agent.device = Mock()
+        for name in ("navigate_to_stream", "_expedition_takeover_requested",
+                     "_find_deploy_button", "_wait_for_team_select", "_click_point",
+                     "_save_raid_failure_frame", "set_progress", "_safe_depart_stream",
+                     "_confirm_departure", "_raid_auto_march_stream",
+                     "_use_fish_basket3_stream", "battle_loop_stream", "_read_shells_total",
+                     "record_event", "_click_depart"):
+            setattr(agent, name, Mock())
+        agent._read_shells_total.return_value = None
+        return agent
+
     def test_missing_team_screen_stops_instead_of_trying_next_round(self):
-        agent = Mock()
+        agent = self.make_agent()
         agent.config = {
             "raid": {"ui_title": {"template": "raid-title"},
                      "activity_entry": {"template": "entry"},
@@ -1653,15 +1666,15 @@ class RaidDepartureSafetyTests(unittest.TestCase):
         agent._wait_for_team_select.return_value = False
 
         with patch("touken.flows.raid.time.sleep"):
-            messages = list(RaidMixin.raid_stream(
-                agent, max_rounds=3, team_no=3, auto_march=False))
+            messages = list(agent.raid_stream(
+                max_rounds=3, team_no=3, auto_march=False))
         agent._save_raid_failure_frame.assert_called_once_with(
             "team_select_missing")
         self.assertEqual(agent._find_deploy_button.call_count, 1)
         self.assertFalse(any("全部圈数跑完" in msg for msg in messages))
 
     def test_lulian_keeps_triple_click_and_skips_hailian_march(self):
-        agent = Mock()
+        agent = self.make_agent()
         agent.config = {
             "raid": {
                 "ui_title": {"template": "raid-title"},
@@ -1695,7 +1708,7 @@ class RaidDepartureSafetyTests(unittest.TestCase):
         agent._battle_loop_result = (True, 1)
         agent._read_shells_total.return_value = None
         with patch("touken.flows.raid.time.sleep"):
-            list(RaidMixin.raid_stream(agent, max_rounds=1, team_no=3))
+            list(agent.raid_stream(max_rounds=1, team_no=3))
         self.assertIsNone(
             agent._safe_depart_stream.call_args.kwargs["prepare_team_stream"])
         agent._raid_auto_march_stream.assert_not_called()
@@ -1726,7 +1739,7 @@ class RaidDepartureSafetyTests(unittest.TestCase):
         self.assertEqual(_ocr_int(device, [0, 0, 100, 100]), 3000)
 
     def test_raid_stops_when_shared_departure_gate_rejects(self):
-        agent = Mock()
+        agent = self.make_agent()
         agent.config = {
             "raid": {"ui_title": {"template": "raid-title"},
                      "activity_entry": {"template": "entry"},
@@ -1747,8 +1760,8 @@ class RaidDepartureSafetyTests(unittest.TestCase):
 
         agent._safe_depart_stream.side_effect = blocked
         with patch("touken.flows.raid.time.sleep"):
-            messages = list(RaidMixin.raid_stream(
-                agent, max_rounds=1, team_no=3, auto_march=False))
+            messages = list(agent.raid_stream(
+                max_rounds=1, team_no=3, auto_march=False))
         self.assertIn("伤势门闩停", messages)
         agent._safe_depart_stream.assert_called_once()
         agent._confirm_departure.assert_not_called()

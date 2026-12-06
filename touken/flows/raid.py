@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-上层业务：联队战（限时活动，专用流程，别抄去别的地方）
+国服联队战画面适配，以及国服联队战、南瓜共用的战斗观察。
 
 流程（教材 + 旧 raid.json 思路）：
   本丸 → 目录 → 出阵 → 活动 → 联队战界面 → 选难度（固定坐标）
@@ -27,6 +27,7 @@ from datetime import datetime
 
 from ..device_adapter import roi_4to4
 from ..runtime_paths import DEBUG_DIR
+from .raid_loop import RaidLoopMixin
 
 
 def _ocr_int(device, roi_raw) -> int | None:
@@ -50,8 +51,8 @@ def _departure_config(cfg: dict, variant: str, config: dict) -> dict:
     return departure
 
 
-class RaidMixin:
-    """联队战流程。依赖宿主类的 navigate_to_stream、_click_point。"""
+class RaidMixin(RaidLoopMixin):
+    """组合国服界面操作与公共联队战流程。"""
 
     def _save_raid_failure_frame(self, reason: str):
         """停在未知界面时留下运行帧，供事后定位。"""
@@ -64,60 +65,13 @@ class RaidMixin:
             pass
         return None
 
-    def raid_stream(self, max_rounds: int = 1, team_no: int = None,
-                    use_triple: bool = True, max_buys: int = None,
-                    difficulty_no: int = 4, auto_buy_ticket: bool = None,
-                    auto_march: bool = None, rotate_captain: bool = None,
-                    rotate_captain_margin: int = None):
-        """
-        流式跑联队战
-
-        Args:
-            max_rounds: 跑几圈（一圈 = 选难度到回到联队战界面）
-            team_no: 部队编号，默认读配置 raid.team_no
-            use_triple: 是否在确认弹窗勾三倍枡/三倍鱼笼（已勾选会跳过，
-                        游戏有记忆）
-            max_buys: 本次最多小判买几次手形（加班模式用），
-                      不给就读配置 raid.max_buys_per_run
-            auto_march: 每圈出阵前挂自动行军委托（海联新功能），挂不上就
-                        回退手动打法；默认开
-            rotate_captain: 每圈出阵前是否把疲劳最低的队员换到队长位
-            rotate_captain_margin: 最低疲劳与现队长相差多少才换
-
-        Yields:
-            str: 执行状态消息
-        """
-        cfg = self.config.get("raid", {})
-        if not cfg:
-            yield "[RAID] 未配置联队战"
-            return
-        if max_buys is not None:
-            cfg = dict(cfg)
-            cfg["max_buys_per_run"] = max_buys
-        if auto_buy_ticket is not None:
-            cfg = dict(cfg)
-            cfg["auto_buy_ticket"] = bool(auto_buy_ticket)
-
-        team_no = team_no or cfg.get("team_no", 3)
+    def _raid_team_error(self, team_no: int) -> str | None:
         teams = self.config.get("team_select", {}).get("teams", {})
         if str(team_no) not in teams:
-            yield f"[RAID] 配置里没有部队{team_no}的坐标"
-            return
+            return f"[RAID] 配置里没有部队{team_no}的坐标"
+        return None
 
-        if auto_march is None:
-            auto_march = True
-        if rotate_captain is None:
-            rotate_captain = bool(cfg.get("rotate_captain", False))
-        if rotate_captain_margin is None:
-            rotate_captain_margin = int(cfg.get("rotate_captain_margin", 10))
-        # 委托配置缺块（老安装没补到键）就当没开，流程照旧手动打
-        march_cfg = cfg.get("auto_march") if auto_march else None
-
-        self._raid_takeover_remaining = None
-        self._raid_points_after = None
-        self._ticket_buys = 0  # 本次运行的小判买票计数
-
-        # ========== 1. 导航到出阵 ==========
+    def _raid_enter_stream(self, cfg: dict):
         yield "[RAID] 正在导航到出阵..."
         for nav_msg in self.navigate_to_stream("出阵"):
             yield nav_msg
@@ -125,7 +79,6 @@ class RaidMixin:
             yield "[RAID] 到达出阵失败"
             return
 
-        # ========== 2. 进入联队战界面 ==========
         # 点"活动"按钮，等联队战标题出现（可能已经在联队战界面，那就直接过）。
         # 陆联/海联横幅不一样，两个模板都认；认到哪个就上报哪个变体。
         ui_title_variants = [("lulian", cfg["ui_title"]["template"])]
@@ -151,140 +104,71 @@ class RaidMixin:
             yield "[RAID] 进不去联队战界面（活动结束了？）"
             return
         yield "[RAID] 到达联队战界面"
-        self.set_progress(f"raid:{entered}")
-        if entered != "hailian":
-            march_cfg = None
+        return entered
 
-        # ========== 3. 逐圈跑 ==========
-        for round_no in range(1, max_rounds + 1):
-            if self._expedition_takeover_requested():
-                # 只在已确认上一圈结束的边界交接；当前圈尚未出发。
-                self._raid_takeover_remaining = max_rounds - round_no + 1
-                yield "[RAID] 🚩 远征排班请求接管：不开新圈，安全收工"
+    def _raid_open_team_stream(self, cfg: dict, difficulty_no: int):
+        targets = cfg.get("difficulty_targets", {})
+        target = targets.get(str(difficulty_no))
+        if target is None and difficulty_no == 4:
+            target = cfg.get("difficulty_target")
+        if target is None:
+            yield f"[RAID] 联队战{difficulty_no}图坐标尚未配置，本次不出阵"
+            return
+        self._click_point(target)
+        time.sleep(0.8)
+
+        # 3.2 点"部队选择"，OCR 验证标题
+        deploy = self._find_deploy_button(cfg)
+        if not deploy:
+            self._save_raid_failure_frame("deploy_missing")
+            yield "[RAID] 找不到部队选择按钮，已留图并停止"
+            return
+        self.device.click(deploy)
+        time.sleep(1.5)
+
+        if not self._wait_for_team_select(cfg, attempts=10):
+            self._save_raid_failure_frame("team_select_missing")
+            yield "[RAID] 部队选择界面没打开，已留图并停止"
+            return
+        return True
+
+    def _raid_departure_config_stream(self, cfg: dict, variant: str):
+        departure_cfg = _departure_config(cfg, variant, self.config)
+        if variant == "hailian":
+            if (not cfg.get("confirm_ui_hailian", {}).get("ocr")
+                    or not cfg.get("confirm_button_hailian", {}).get("template")):
+                yield "[RAID] 海联确认弹窗配置不全，本次不出阵"
                 return
-            yield f"[RAID] ===== 第 {round_no}/{max_rounds} 圈 ====="
-
-            # 3.1 选难度。旧配置只有图4坐标；其他图未标定时安全停止。
-            #     夜光贝在本圈出发前先读一次家底（回到主界面再读一次算差分）。
-            shells_before = self._read_shells_total(cfg)
-            self._raid_points_after = time.time()
-            targets = cfg.get("difficulty_targets", {})
-            target = targets.get(str(difficulty_no))
-            if target is None and difficulty_no == 4:
-                target = cfg.get("difficulty_target")
-            if target is None:
-                yield f"[RAID] 联队战{difficulty_no}图坐标尚未配置，本次不出阵"
+            if not departure_cfg["ticket_recover"]:
+                yield "[RAID] 海联补票配置缺失，本次不出阵，请重启程序补齐配置"
                 return
-            self._click_point(target)
-            time.sleep(0.8)
+        return departure_cfg
 
-            # 3.2 点"部队选择"，OCR 验证标题
-            deploy = self._find_deploy_button(cfg)
-            if not deploy:
-                self._save_raid_failure_frame("deploy_missing")
-                yield "[RAID] 找不到部队选择按钮，已留图并停止"
-                return
-            self.device.click(deploy)
-            time.sleep(1.5)
+    def _raid_march_config(self, cfg: dict, variant: str) -> dict | None:
+        # 老配置可能没有委托设置，此时照旧手动打。
+        return cfg.get("auto_march") if variant == "hailian" else None
 
-            if not self._wait_for_team_select(cfg, attempts=10):
-                self._save_raid_failure_frame("team_select_missing")
-                yield "[RAID] 部队选择界面没打开，已留图并停止"
-                return
-
-            # 3.3 统一出阵链：选队、伤势、刀装、补票和重伤拦截都在这里。
-            # 海联使用自己的确认标题和按钮；标题认错时安全链不会放行。
-            departure_cfg = _departure_config(cfg, entered, self.config)
-            if entered == "hailian":
-                if (not cfg.get("confirm_ui_hailian", {}).get("ocr")
-                        or not cfg.get("confirm_button_hailian", {}).get("template")):
-                    yield "[RAID] 海联确认弹窗配置不全，本次不出阵"
-                    return
-                if not departure_cfg["ticket_recover"]:
-                    yield "[RAID] 海联补票配置缺失，本次不出阵，请重启程序补齐配置"
-                    return
-            delegated = {"enabled": False}
-
-            def prepare_team():
-                if march_cfg:
-                    delegated["enabled"] = bool(
-                        (yield from self._raid_auto_march_stream(march_cfg)))
-                    if not delegated["enabled"]:
-                        yield "[RAID] 本圈回退手动打法"
-
-            refill_state = {"used": False}
-            max_buys_allowed = int(cfg.get("max_buys_per_run", 10))
-            allow_refill = (bool(cfg.get("auto_buy_ticket", False))
-                            and self._ticket_buys < max_buys_allowed)
-            ok, _ = yield from self._safe_depart_stream(
-                departure_cfg, team_no, "[RAID]", repair_threshold="heavy",
-                auto_refill=allow_refill,
-                rotate_captain=rotate_captain,
-                rotate_captain_margin=rotate_captain_margin,
-                prepare_team_stream=prepare_team if march_cfg else None,
-                refill_state=refill_state)
-            if refill_state["used"]:
-                self._ticket_buys += 1
-            if not ok:
-                yield "[RAID] 出阵安全检查没通过，本次停止"
-                return
-
-            # 3.6 活动专用道具确认；有道具才勾，没有就直接确认出阵。
-            popup_variant = entered
-            if use_triple:
-                fish3 = cfg.get("fish_basket3")
-                if fish3 and popup_variant == "hailian":
-                    for tri_msg in self._use_fish_basket3_stream(fish3):
-                        yield tri_msg
-                elif popup_variant == "lulian":
-                    tri = cfg["triple"]
-                    check_roi = roi_4to4(*tri["check_roi"])
-                    self.device.screenshot(force=True)
-                    if self.device.template_match(tri["check_template"], check_roi):
-                        yield "[RAID] 三倍枡已勾选，跳过"
-                    else:
-                        self._click_point(tri["click"])
-                        time.sleep(0.3)
-                        yield "[RAID] 已勾三倍枡"
-
-            if not self._confirm_departure(departure_cfg):
-                self._save_raid_failure_frame("confirm_missing")
-                yield "[RAID] 找不到出阵确认，已留图并停止"
-                return
-            yield "[RAID] 出发，进入战斗循环"
-
-            # 3.7 战斗循环：委托全自动（靠冷静期+横幅判圈结束）或手动
-            #     OCR"战斗"连点，回联队战界面 = 一圈完
-            if delegated["enabled"]:
-                for battle_msg in self.battle_loop_stream(
-                        need_battle=False, max_iter=1200):
-                    yield battle_msg
+    def _raid_use_triple_stream(self, cfg: dict, variant: str):
+        fish3 = cfg.get("fish_basket3")
+        if fish3 and variant == "hailian":
+            yield from self._use_fish_basket3_stream(fish3)
+        elif variant == "lulian":
+            tri = cfg["triple"]
+            check_roi = roi_4to4(*tri["check_roi"])
+            self.device.screenshot(force=True)
+            if self.device.template_match(tri["check_template"], check_roi):
+                yield "[RAID] 三倍枡已勾选，跳过"
             else:
-                for battle_msg in self.battle_loop_stream():
-                    yield battle_msg
-            round_done, battles = self._battle_loop_result
+                self._click_point(tri["click"])
+                time.sleep(0.3)
+                yield "[RAID] 已勾三倍枡"
 
-            if round_done:
-                if hasattr(self, "record_event"):
-                    payload = {"difficulty": difficulty_no,
-                               "sequence": round_no,
-                               "battle_taps": battles,
-                               "triple": bool(use_triple)}
-                    shells_after = self._read_shells_total(cfg)
-                    if shells_after is not None:
-                        payload["shells_total"] = shells_after
-                        if shells_before is not None:
-                            gained = shells_after - shells_before
-                            if 0 <= gained <= 100_000:
-                                payload["shells"] = gained
-                    self.record_event("raid.round_completed", **payload)
-                yield f"[RAID] 第 {round_no} 圈结束"
-            else:
-                yield f"[RAID] ⚠️ 战斗循环超过安全上限，强制停（打了 {battles} 场），你去看看卡哪了"
-                return
-
-        yield "[RAID] 全部圈数跑完，收工"
-        return
+    def _raid_watch_round_stream(self, delegated: bool):
+        if delegated:
+            yield from self.battle_loop_stream(need_battle=False, max_iter=1200)
+        else:
+            yield from self.battle_loop_stream()
+        return self._battle_loop_result
 
     # ---------- 海联确认弹窗 / 鱼笼 / 委托 / 夜光贝 ----------
 
