@@ -2,7 +2,6 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { api } from '../../api'
 import type { EventBriefingResponse, EventGuideEntry } from '../../types'
-import PanelHeader from '../PanelHeader.vue'
 import {
   BATTLE_OPTIONS,
   BONUS_VERDICT_META,
@@ -137,9 +136,8 @@ async function saveFormation(apply: boolean) {
 
 <template>
   <section class="briefing-panel">
-    <PanelHeader variant="section" title="活动开幕参谋" />
-
     <form class="briefing-form" @submit.prevent="generate">
+      <h2>活动开幕参谋</h2>
       <div class="briefing-setup">
         <label class="guide-pick">活动或地图
           <select v-model="guidePick" :disabled="guideFailed || !guideEntries.length" @change="applyGuide">
@@ -227,41 +225,21 @@ async function saveFormation(apply: boolean) {
     <p v-if="error" class="briefing-error" role="alert">{{ error }}</p>
 
     <div v-if="briefing" class="briefing-result">
-      <p class="briefing-summary">{{ briefing.summary }}</p>
-
-      <details v-if="briefing.warnings.length" class="briefing-warnings" aria-label="伤势与疲劳警示">
-        <summary>伤势与疲劳提醒（{{ briefing.warnings.length }}）</summary>
-        <ul>
-          <li v-for="warning in briefing.warnings" :key="warning">{{ warning }}</li>
-        </ul>
-      </details>
-
-      <section v-if="briefing.bonus.length" class="briefing-card" aria-label="加成刀评级">
-        <h4>加成刀评级</h4>
-        <ul class="briefing-bonus-list">
-          <li v-for="item in briefing.bonus" :key="item.name" :class="['briefing-verdict', BONUS_VERDICT_META[item.verdict].tone]">
-            <header>
-              <strong>{{ item.name }}</strong>
-              <em>{{ BONUS_VERDICT_META[item.verdict].label }}</em>
-              <small v-if="item.level != null">{{ item.level }} 级<template v-if="item.form === 'kiwame'"> · 极</template></small>
-            </header>
-            <p>{{ item.reason }}</p>
-          </li>
-        </ul>
-      </section>
-
-      <section class="briefing-card" aria-label="编队候选">
-        <h4>编队候选 <small>{{ briefing.formation.template_note }}</small></h4>
-        <p class="briefing-wanted">优先刀种：{{ briefing.formation.wanted_types.join('、') }}</p>
+      <section class="briefing-card briefing-formation" aria-label="编队候选">
+        <header class="briefing-formation-head">
+          <h3>编队候选</h3>
+          <p class="briefing-summary" role="status">{{ briefing.summary }}</p>
+          <p class="briefing-note">{{ briefing.formation.template_note }}</p>
+        </header>
+        <p class="briefing-wanted">优先刀种 {{ briefing.formation.wanted_types.join('、') }}</p>
         <ol v-if="briefing.formation.candidates.length" class="briefing-candidates">
           <li v-for="(candidate, index) in briefing.formation.candidates" :key="`${candidate.name}-${candidate.level}-${index}`">
-            <strong>{{ candidate.name }}</strong>
-            <span class="briefing-tags">
-              <i>{{ candidate.type }}</i>
-              <i>{{ candidate.level }} 级</i>
-              <i>{{ formLabel(candidate.form) }}</i>
-              <i :class="{ tired: candidate.fatigue != null && candidate.fatigue < 20 }">{{ fatigueLabel(candidate.fatigue) }}</i>
-              <i v-if="candidate.injury" class="injured">{{ candidate.injury }}</i>
+            <span class="briefing-sword">
+              <strong>{{ candidate.name }}</strong>
+              <small>{{ candidate.type }} · {{ formLabel(candidate.form) }} · {{ candidate.level }} 级</small>
+            </span>
+            <span class="briefing-state" :class="{ tired: candidate.fatigue != null && candidate.fatigue < 20, injured: candidate.injury }">
+              {{ candidate.injury ? `${candidate.injury} · ` : '' }}{{ fatigueLabel(candidate.fatigue) }}
             </span>
           </li>
         </ol>
@@ -281,8 +259,29 @@ async function saveFormation(apply: boolean) {
         <p v-if="briefing.formation.train_note" class="briefing-train">{{ briefing.formation.train_note }}</p>
       </section>
 
+      <details v-if="briefing.warnings.length" class="briefing-warnings" aria-label="伤势与疲劳警示">
+        <summary>伤势与疲劳提醒（{{ briefing.warnings.length }}）</summary>
+        <ul>
+          <li v-for="warning in briefing.warnings" :key="warning">{{ warning }}</li>
+        </ul>
+      </details>
+
+      <section v-if="briefing.bonus.length" class="briefing-card" aria-label="加成刀评级">
+        <h3>加成刀评级</h3>
+        <ul class="briefing-bonus-list">
+          <li v-for="item in briefing.bonus" :key="item.name" :class="['briefing-verdict', BONUS_VERDICT_META[item.verdict].tone]">
+            <header>
+              <strong>{{ item.name }}</strong>
+              <em>{{ BONUS_VERDICT_META[item.verdict].label }}</em>
+              <small v-if="item.level != null">{{ item.level }} 级<template v-if="item.form === 'kiwame'"> · 极</template></small>
+            </header>
+            <p>{{ item.reason }}</p>
+          </li>
+        </ul>
+      </section>
+
       <section v-if="briefing.troops.length" class="briefing-card" aria-label="刀装决策">
-        <h4>刀装决策</h4>
+        <h3>刀装决策</h3>
         <table class="briefing-troops">
           <thead><tr><th>刀</th><th>刀种</th><th>刀装</th><th>为什么</th></tr></thead>
           <tbody>
@@ -297,7 +296,7 @@ async function saveFormation(apply: boolean) {
       </section>
 
       <section v-if="briefing.flower.length" class="briefing-card" aria-label="控花提示">
-        <h4>控花提示</h4>
+        <h3>控花提示</h3>
         <ul class="briefing-flower">
           <li v-for="tip in briefing.flower" :key="tip">{{ tip }}</li>
         </ul>
@@ -307,25 +306,56 @@ async function saveFormation(apply: boolean) {
 </template>
 
 <style scoped>
-.briefing-panel { display: grid; gap: 10px; }
-.guide-pick { display: grid; gap: 5px; color: var(--ink-dim); font-size: 12px; }
-.guide-pick select { width: 100%; }
+.briefing-panel {
+  --briefing-rule: color-mix(in srgb, var(--paper-line) 72%, transparent);
+  --briefing-tint: color-mix(in srgb, var(--fox-gold) 10%, var(--paper-card));
+  display: grid;
+  gap: 12px;
+}
 .guide-caveat { color: var(--fox-gold-deep); font-size: 11px; font-weight: 400; }
 .guide-caveat-line { margin: 0; padding: 6px 10px; color: var(--fox-gold-deep); background: color-mix(in srgb, #f4e8cf 75%, var(--paper-card)); border: 1px solid #d9bd84; border-radius: 8px; font-size: 12px; }
-.guide-tips { padding: 10px 14px; background: color-mix(in srgb, #eef3e6 60%, var(--paper-card)); border: 1px solid var(--paper-line); border-radius: 10px; }
-.guide-tips summary { color: var(--ink-dim); font-size: 13px; font-weight: 700; cursor: pointer; }
+.guide-tips { padding: 6px 4px; }
+.guide-tips summary { color: var(--ink); font-size: 13px; font-weight: 650; cursor: pointer; }
 .guide-tips summary small { margin-left: 6px; }
 .guide-tips ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 5px; color: var(--ink-dim); font-size: 13px; }
 .briefing-bonus-hint { margin: 6px 0 0; padding: 6px 10px; color: var(--fox-gold-deep); background: color-mix(in srgb, #f4e8cf 75%, var(--paper-card)); border: 1px solid #d9bd84; border-radius: 8px; font-size: 12px; }
-.briefing-form { display: grid; gap: 12px; padding: 16px 18px; background: var(--paper-card); border: 1px solid var(--paper-line); border-radius: 12px; }
-.briefing-setup { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; }
-.briefing-settings { border-top: 1px solid var(--paper-line); padding-top: 10px; }
+.briefing-form, .briefing-card {
+  padding: clamp(16px, 2.6vw, 28px);
+  background: var(--paper-card);
+  border: 1px solid var(--briefing-rule);
+  border-radius: var(--r-lg, 14px);
+}
+.briefing-form { display: grid; gap: 16px; }
+.briefing-form h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(20px, 2.6vw, 27px);
+  line-height: 1.3;
+}
+.briefing-setup { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px; }
+.briefing-settings { border-top: 1px solid var(--briefing-rule); padding-top: 12px; }
 .briefing-settings summary, .briefing-warnings summary { cursor: pointer; font-weight: 700; font-size: 13px; }
 .briefing-settings[open] summary { margin-bottom: 12px; }
 .briefing-settings .briefing-bonus { margin-top: 12px; }
 .briefing-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.briefing-form label { display: grid; gap: 5px; color: var(--ink-dim); font-size: 12px; }
-.briefing-form input, .briefing-form select { width: 100%; min-width: 0; }
+.briefing-form label { display: grid; gap: 6px; color: var(--ink-dim); font-size: 12px; }
+.briefing-panel :is(select, input:not([type='checkbox'])) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 7px 11px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--paper-panel) 45%, var(--paper-card));
+  border: 1px solid var(--paper-line);
+  border-radius: 7px;
+  font-size: 13px;
+}
+.briefing-setup button, .briefing-formation-actions button { min-height: 40px; }
+.briefing-panel :is(select, input, button, summary):focus-visible {
+  outline: 2px solid var(--fox-gold-deep);
+  outline-offset: 3px;
+}
 .briefing-spear { display: flex !important; align-items: center; gap: 8px !important; align-self: end; padding-bottom: 6px; }
 .briefing-spear input { width: auto; }
 .briefing-spear span { color: var(--ink); font-size: 13px; }
@@ -334,42 +364,65 @@ async function saveFormation(apply: boolean) {
 .briefing-chip { padding: 3px 10px; color: var(--fox-gold-deep); background: color-mix(in srgb, #f4e8cf 75%, var(--paper-card)); border: 1px solid #d9bd84; border-radius: 999px; font-size: 12px; cursor: pointer; }
 .briefing-bonus-empty { margin: 8px 0 0; color: var(--ink-dim); font-size: 12px; }
 .briefing-error { margin: 0; padding: 10px 12px; color: #9f3d28; background: #f9e6df; border: 1px solid #d6a394; border-radius: 10px; }
-.briefing-result { display: grid; gap: 10px; }
-.briefing-summary { margin: 0; padding: 14px 16px; font-size: clamp(17px, 2.2vw, 22px); font-weight: 700; background: var(--paper-card); border: 1px solid var(--paper-line); border-left: 5px solid var(--fox-gold); border-radius: 12px; }
-.briefing-warnings { padding: 12px 14px; color: #8f2f1c; background: color-mix(in srgb, #f4dfd7 78%, var(--paper-card)); border: 1px solid #cf8f7f; border-left: 5px solid #b0492e; border-radius: 12px; }
+.briefing-result { display: grid; gap: 12px; }
+.briefing-formation {
+  background: linear-gradient(180deg, var(--briefing-tint), var(--paper-card) 155px);
+}
+.briefing-formation-head { display: grid; gap: 6px; }
+.briefing-summary { margin: 0; font-size: clamp(16px, 2.2vw, 21px); font-weight: 700; line-height: 1.45; }
+.briefing-note { margin: 0; color: var(--ink-dim); font-size: 13px; line-height: 1.6; }
+.briefing-warnings { padding: 8px 4px; color: #8f2f1c; }
 .briefing-warnings ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; }
-.briefing-card { padding: 14px 16px; background: var(--paper-card); border: 1px solid var(--paper-line); border-radius: 12px; }
-.briefing-card h4 { margin: 0 0 8px; font-size: 15px; }
-.briefing-card h4 small { margin-left: 8px; color: var(--ink-dim); font-size: 12px; font-weight: 400; }
-.briefing-wanted { margin: 0 0 8px; color: var(--fox-gold-deep); font-size: 12px; }
-.briefing-candidates { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; counter-reset: candidate; }
-.briefing-candidates li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border: 1px solid var(--paper-line); border-radius: 9px; }
-.briefing-candidates li::before { counter-increment: candidate; content: counter(candidate); flex: none; width: 20px; height: 20px; display: grid; place-items: center; color: var(--ink-dim); background: var(--paper-card); border: 1px solid var(--paper-line); border-radius: 50%; font-size: 11px; }
-.briefing-candidates strong { margin-right: auto; }
-.briefing-tags { display: flex; flex-wrap: wrap; gap: 4px; }
-.briefing-tags i { padding: 1px 7px; color: var(--ink-dim); background: var(--paper-card); border: 1px solid var(--paper-line); border-radius: 999px; font-size: 10px; font-style: normal; white-space: nowrap; }
-.briefing-tags i.tired { color: #9f3d28; background: color-mix(in srgb, #f4dfd7 70%, var(--paper-card)); border-color: #d8a195; }
-.briefing-tags i.injured { color: #8f2f1c; background: color-mix(in srgb, #f4dfd7 78%, var(--paper-card)); border-color: #cf8f7f; font-weight: 700; }
+.briefing-card h3 { margin: 0 0 8px; font-size: 16px; }
+.briefing-formation-head h3 { margin: 0; }
+.briefing-wanted { margin: 12px 0 0; color: var(--ink-dim); font-size: 12px; }
+.briefing-candidates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: clamp(16px, 4vw, 44px);
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.briefing-candidates li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--briefing-rule);
+}
+.briefing-sword { display: grid; min-width: 0; gap: 3px; }
+.briefing-sword strong { color: var(--ink); font-size: 14px; overflow-wrap: anywhere; }
+.briefing-sword small { color: var(--ink-dim); font-size: 12px; }
+.briefing-state {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 999px;
+  color: var(--ink-dim);
+  background: color-mix(in srgb, var(--paper-panel) 72%, var(--paper-card));
+  font-size: 11px;
+}
+.briefing-state:is(.tired, .injured) {
+  color: #9f3d28;
+  background: color-mix(in srgb, #f4dfd7 70%, var(--paper-card));
+}
 .briefing-empty { margin: 0; color: var(--ink-dim); font-size: 12px; }
 .briefing-formation-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--paper-line); }
 .briefing-formation-actions label { display: grid; gap: 4px; color: var(--ink-dim); font-size: 12px; }
 .briefing-formation-actions select { min-width: 96px; }
 .briefing-formation-notice { margin: 8px 0 0; padding: 8px 10px; color: #426b36; background: color-mix(in srgb, #dcebd6 72%, var(--paper-card)); border: 1px solid #a8c59c; border-radius: 8px; font-size: 12px; }
 .briefing-formation-notice.failed { color: #9f3d28; background: color-mix(in srgb, #f4dfd7 70%, var(--paper-card)); border-color: #d8a195; }
-.briefing-train { margin: 10px 0 0; padding: 8px 10px; color: #426b36; background: color-mix(in srgb, #dcebd6 72%, var(--paper-card)); border: 1px solid #a8c59c; border-radius: 8px; font-size: 12px; }
+.briefing-train { margin: 12px 0 0; color: var(--ink-dim); font-size: 12px; line-height: 1.6; }
 .briefing-bonus-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
-.briefing-verdict { padding: 8px 10px; border: 1px solid var(--paper-line); border-left-width: 4px; border-radius: 9px; }
+.briefing-verdict { padding: 8px 0; border-top: 1px solid var(--briefing-rule); }
 .briefing-verdict header { display: flex; align-items: baseline; gap: 8px; }
 .briefing-verdict em { padding: 1px 8px; border: 1px solid var(--paper-line); border-radius: 999px; font-size: 11px; font-style: normal; }
 .briefing-verdict small { color: var(--ink-dim); font-size: 11px; }
 .briefing-verdict p { margin: 4px 0 0; color: var(--ink-dim); font-size: 12px; }
-.briefing-verdict.good { border-left-color: #5b813f; }
 .briefing-verdict.good em { color: #426b36; background: color-mix(in srgb, #dcebd6 72%, var(--paper-card)); border-color: #a8c59c; }
-.briefing-verdict.warn { border-left-color: var(--fox-gold); }
 .briefing-verdict.warn em { color: var(--fox-gold-deep); background: color-mix(in srgb, #f4e8cf 75%, var(--paper-card)); border-color: #d9bd84; }
-.briefing-verdict.bad { border-left-color: #b0492e; }
 .briefing-verdict.bad em { color: #9f3d28; background: color-mix(in srgb, #f4dfd7 70%, var(--paper-card)); border-color: #d8a195; }
-.briefing-verdict.dim { border-left-color: var(--paper-line); opacity: 0.92; }
 .briefing-troops { width: 100%; border-collapse: collapse; font-size: 13px; }
 .briefing-troops th, .briefing-troops td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--paper-line); }
 .briefing-troops th { color: var(--ink-dim); font-size: 11px; font-weight: 400; }
@@ -377,11 +430,11 @@ async function saveFormation(apply: boolean) {
 .briefing-flower { margin: 0; padding-left: 18px; display: grid; gap: 5px; color: var(--ink-dim); font-size: 13px; }
 @media (max-width: 700px) {
   .briefing-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .briefing-candidates li { align-items: flex-start; flex-direction: column; gap: 5px; }
-  .briefing-candidates li::before { display: none; }
+  .briefing-candidates { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 520px) {
-  .briefing-form { padding: 14px; }
+  .briefing-setup { grid-template-columns: minmax(0, 1fr); }
+  .briefing-setup button { justify-self: start; }
   .briefing-fields { grid-template-columns: 1fr; }
 }
 </style>
