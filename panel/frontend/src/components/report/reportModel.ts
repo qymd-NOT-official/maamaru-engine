@@ -134,7 +134,7 @@ export function eventTime(ts: number): string {
 
 export const scriptNames: Record<string, string> = {
   osaka: '大阪城', edocastle: '江户城潜入调查', sortie: '合战场', yosari: '异去', raid: '联队战',
-  pumpkin: '南瓜大作战', daily: '一键日课', kyouka: '强化训练',
+  pumpkin: '南瓜大作战', daily: '一键日课', kyouka: '强化训练', hyakki: '百鬼夜行',
   expedition: '远征', dispatch: '派遣远征', practice: '演练', smith: '锻刀', repair: '手入',
   sakura: '刷花', sugar: '炼糖', rotate_captain: '换队长', scheduler: '排班',
   inbox_supplies: '收杂物箱', inbox_scan: '收件箱体检', snapshot: '库存盘点', workflow: '自定义工作流',
@@ -171,10 +171,10 @@ export function elapsedTime(seconds: number | null): string {
   return hours ? `${hours}小时${rest ? `${rest}分` : ''}` : `${rest}分钟`
 }
 
-export function loopTime(seconds: number | null): string {
+export function loopTime(seconds: number | null, unit = '圈'): string {
   if (!seconds) return '圈速积累中'
   const value = Math.round(seconds)
-  return `${Math.floor(value / 60)}分${String(value % 60).padStart(2, '0')}秒/圈`
+  return `${Math.floor(value / 60)}分${String(value % 60).padStart(2, '0')}秒/${unit}`
 }
 
 export function runTitle(run: any): string {
@@ -185,7 +185,8 @@ export function runTitle(run: any): string {
   if (run.script === 'osaka' && run.selected_floor != null) {
     return loops > 0 ? `大阪城 ${run.selected_floor}F · ${loops} 圈` : `大阪城 ${run.selected_floor}F`
   }
-  return loops > 0 ? `${name} · ${loops} 圈` : name
+  const unit = run.script === 'hyakki' ? '局' : '圈'
+  return loops > 0 ? `${name} · ${loops} ${unit}` : name
 }
 
 export function runStatusLabel(run: any): string {

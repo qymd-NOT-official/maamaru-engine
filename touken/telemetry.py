@@ -89,6 +89,8 @@ def _loop_pace_key(event_type: str, payload: dict):
         return ("edocastle", payload.get("difficulty"))
     if event_type == "hanafuda.run_completed":
         return ("hanafuda", payload.get("difficulty"))
+    if event_type == "hyakki.round_completed":
+        return ("hyakki", payload.get("route"), payload.get("enemy"))
     return (event_type,)
 
 
@@ -1832,7 +1834,7 @@ class TelemetryStore:
         loop_events = [e for e in events if e["event_type"] in {
             "osaka.floor_completed", "sortie.completed", "raid.round_completed",
             "pumpkin.sortie_completed", "sortie.retreated_before_boss",
-            "edocastle.run_completed", "hanafuda.run_completed",
+            "edocastle.run_completed", "hanafuda.run_completed", "hyakki.round_completed",
         }]
         osaka = [e for e in loop_events if e["event_type"] == "osaka.floor_completed"]
         pace_keys = {_loop_pace_key(e["event_type"], e["payload"])

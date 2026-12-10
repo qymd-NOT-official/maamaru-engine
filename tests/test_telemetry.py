@@ -226,6 +226,24 @@ class TelemetryStoreTests(unittest.TestCase):
         self.assertEqual(result["loops"], 2)
         self.assertEqual(result["average_loop_seconds"], 300)
 
+    def test_hyakki_run_summary_counts_rounds_and_distinguishes_difficulty(self):
+        self.store.start_run("run-1", "hyakki")
+        with patch.dict(os.environ, {"MAAMARU_SCRIPT": "hyakki"}):
+            for sequence in (1, 2):
+                self.store.record_event("hyakki.round_completed", {
+                    "route": "低", "enemy": "丙", "sequence": sequence,
+                })
+            result = self.store.run_summary("run-1")
+            self.assertEqual(result["loops"], 2)
+            self.assertTrue(result["loop_pace_unified"])
+
+            self.store.record_event("hyakki.round_completed", {
+                "route": "低", "enemy": "乙", "sequence": 3,
+            })
+        result = self.store.run_summary("run-1")
+        self.assertEqual(result["loops"], 3)
+        self.assertFalse(result["loop_pace_unified"])
+
     def test_mixed_gameplay_run_pace_marked_not_unified(self):
         # 混合 workflow（异去+秘宝之里）：任务级平均混入玩法切换时间，
         # 必须标记成"非统一口径"，前端不许把它当圈速展示

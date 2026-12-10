@@ -31,7 +31,7 @@ const eventNames: Record<string, string> = {
   'osaka.floor_completed': '大阪城完成一圈', 'edocastle.run_completed': '江户城完成一圈', 'hanafuda.run_completed': '秘宝之里完成一圈', 'sortie.completed': '出阵完成',
   'sortie.retreated_before_boss': '王点前撤退完成', 'sortie.interrupted': '出阵中断',
   'raid.round_completed': '联队战完成一圈', 'pumpkin.sortie_completed': '南瓜活动出阵完成',
-  'kyouka.round_completed': '强化训练完成一局',
+  'kyouka.round_completed': '强化训练完成一局', 'hyakki.round_completed': '百鬼夜行',
   'pumpkin.board_completed': '南瓜活动完成一块板子', 'pumpkin.token_used': '南瓜活动使用更新令牌',
   'repair.queued': '刀剑进入手入', 'repair.skipped': '跳过手入', 'repair.session_completed': '手入完成',
   'repair.summary': '手入小结',
@@ -87,6 +87,14 @@ function eventDetail(item: any) {
     return `${where} · 确认有掉落，但名字没读出来`
   }
   if (item.event_type === 'raid.round_completed') return `难度 ${p.difficulty ?? '未指定'} · ${Number.isFinite(Number(p.shells)) && Number(p.shells) > 0 ? `带回 ${Number(p.shells).toLocaleString()} 夜光贝` : '完成一圈'}`
+  if (item.event_type === 'hyakki.round_completed') {
+    const parts = [`${p.route ? `${p.route}难度` : '难度未记录'}${p.enemy ? ` · ${p.enemy}` : ''}`]
+    if (p.sequence != null) parts.push(`第 ${p.sequence} 局`)
+    if (p.evaluation) parts.push(`评价${p.evaluation}`)
+    if (Number.isFinite(p.kills)) parts.push(`击破 ${p.kills.toLocaleString()}`)
+    if (Number.isFinite(p.exp)) parts.push(`经验 +${p.exp.toLocaleString()}`)
+    return parts.join(' · ')
+  }
   if (item.event_type === 'kyouka.round_completed') {
     const difficulty = ({ 1: '初级', 2: '中级', 3: '上级', 4: '特级' } as Record<number, string>)[Number(p.difficulty)] || '难度未指定'
     const parts = [`${difficulty} · 第 ${p.sequence ?? '？'} 局`]
@@ -157,6 +165,7 @@ function activityTitle(item: any) {
   if (item.event_type === 'osaka.floor_completed') return `大阪城完成 ${count} 圈`
   if (item.event_type === 'edocastle.run_completed') return `江户城完成 ${count} 圈`
   if (item.event_type === 'hanafuda.run_completed') return `秘宝之里完成 ${count} 圈`
+  if (item.event_type === 'hyakki.round_completed') return count > 1 ? `百鬼夜行 · ${count} 局` : '百鬼夜行'
   if (item.event_type === 'raid.round_completed') return item.payload?.sequence != null ? `联队战 · 第 ${item.payload.sequence} 圈` : '联队战完成一圈'
   if (item.event_type === 'practice.result') return `完成演练 ${count} 场`
   if (item.event_type === 'forge.collected') {
@@ -197,6 +206,17 @@ function activityDetail(item: any) {
     const known = items.filter((entry: any) => entry.payload?.tama != null)
     const tama = known.reduce((total: number, entry: any) => total + Number(entry.payload.tama || 0), 0)
     return `难度·${hanafudaDifficulty(p.difficulty)} · 部队${p.team_no ?? '未指定'} · ${known.length === items.length ? `共带回 ${tama.toLocaleString()} 个玉` : `${known.length}/${items.length} 圈读到玉数，共 ${tama.toLocaleString()} 个`}`
+  }
+  if (item.event_type === 'hyakki.round_completed' && items.length > 1) {
+    const parts = [p.route ? `${p.route}难度` : '难度未记录']
+    if (p.enemy) parts.push(p.enemy)
+    for (const [key, label] of [['kills', '合计击破 '], ['exp', '合计经验 +']]) {
+      const values = items.map((entry: any) => entry.payload?.[key])
+      if (values.every(Number.isFinite)) {
+        parts.push(label + values.reduce((sum: number, value: number) => sum + value, 0).toLocaleString())
+      }
+    }
+    return parts.join(' · ')
   }
   if (item.event_type === 'practice.result') {
     const wins = items.filter((entry: any) => isWin(entry.payload)).length
@@ -345,6 +365,7 @@ function activityGroupKey(item: any) {
   if (item.event_type === 'osaka.floor_completed') return `${prefix}:osaka:${p.selected_floor}`
   if (item.event_type === 'edocastle.run_completed') return `${prefix}:edocastle`
   if (item.event_type === 'raid.round_completed') return `${prefix}:raid:${p.sequence ?? item.id}`
+  if (item.event_type === 'hyakki.round_completed') return `${prefix}:hyakki:${p.route}:${p.enemy}`
   if (item.event_type === 'sword.obtained') return `${prefix}:sword:${p.serial_id ?? item.id}`
   if (item.event_type === 'practice.result') return `${prefix}:practice`
   if (item.event_type.startsWith('task_rewards.')) return `${prefix}:${item.event_type}`
@@ -437,7 +458,8 @@ function runActivities(run: any) {
         || (item.event_type === 'ticket.refilled' && receipt.payload.label.endsWith('补充手形'))
         || (item.event_type === 'ticket.refilled' && receipt.payload.label === '补充活动手形')))
 
-  )).sort((a, b) => b.ts - a.ts)
+  )).flatMap(item => item.event_type === 'hyakki.round_completed' ? item.items : [item])
+    .sort((a, b) => b.ts - a.ts)
 }
 function runRepairTotal(run: any) {
   const activityTotal = runActivities(run).filter(item => item.event_type === 'repair.summary')
@@ -541,7 +563,7 @@ watch(() => props.selectedDate, () => { timelineLimit.value = 20 })
         <template #marker="slotProps"><span class="record-marker" :class="slotProps.item.kind">{{ slotProps.item.kind === 'run' ? '🦊' : slotProps.item.kind === 'manual' ? '你' : '·' }}</span></template>
         <template #content="slotProps">
           <details v-if="slotProps.item.kind === 'run'" :id="`run-${slotProps.item.run.run_id}`" :key="recordKey(slotProps.item)" class="record-run" :class="{ 'record-run-highlight': slotProps.item.run.run_id === highlightRunId }" :open="slotProps.item.run.run_id === highlightRunId">
-            <summary><span><b>{{ runTitle(slotProps.item.run) }}</b><small>{{ runStatusLabel(slotProps.item.run) }} · {{ elapsedTime(runElapsedSeconds(slotProps.item.run)) }}<template v-if="slotProps.item.run.average_loop_seconds && slotProps.item.run.loop_pace_unified !== false"> · {{ loopTime(slotProps.item.run.average_loop_seconds) }}</template></small></span><em>{{ attributedStats(slotProps.item.run) || deltaStats(slotProps.item.run) || '查看详情' }}</em></summary>
+            <summary><span><b>{{ runTitle(slotProps.item.run) }}</b><small>{{ runStatusLabel(slotProps.item.run) }} · {{ elapsedTime(runElapsedSeconds(slotProps.item.run)) }}<template v-if="slotProps.item.run.average_loop_seconds && slotProps.item.run.loop_pace_unified !== false"> · {{ loopTime(slotProps.item.run.average_loop_seconds, slotProps.item.run.script === 'hyakki' ? '局' : '圈') }}</template></small></span><em>{{ attributedStats(slotProps.item.run) || deltaStats(slotProps.item.run) || '查看详情' }}</em></summary>
             <div class="run-evidence">
               <p v-if="Number(slotProps.item.run.loops) > 0 && !hasUpkeep(slotProps.item.run)" class="run-upkeep-quiet">本轮无额外养护消耗</p>
               <div v-if="hasUpkeep(slotProps.item.run)" class="run-upkeep" aria-label="本轮养护"><span v-if="runRepairTotal(slotProps.item.run)">🩹 手入 <b>{{ runRepairTotal(slotProps.item.run) }}</b> 振</span><span v-if="runSpeedupTotal(slotProps.item.run)">⚡ 加速符 <b>{{ runSpeedupTotal(slotProps.item.run) }}</b> 枚</span><span v-if="runEquipmentTotal(slotProps.item.run)">🛡️ 补刀装 <b>{{ runEquipmentTotal(slotProps.item.run) }}</b> 次</span></div>

@@ -348,15 +348,16 @@ class ScriptRunner:
         else:
             place = {
                 "sortie": "合战场", "yosari": "异去", "raid": "联队战",
-                "kyouka": "强化训练",
+                "kyouka": "强化训练", "hyakki": "百鬼夜行",
                 "pumpkin": "南瓜大作战", "hanafuda": "秘宝之里", "daily": "一键日课",
             }.get(script, "本次出阵")
-        parts = [f"{place} {summary['loops']} 圈"]
+        unit = "局" if script == "hyakki" else "圈"
+        parts = [f"{place} {summary['loops']} {unit}"]
         average = summary.get("average_loop_seconds")
         if average:
             minutes, seconds = divmod(int(round(average)), 60)
-            parts.append(f"平均 {minutes}分{seconds:02d}秒/圈")
-            parts.append(f"照这个速度 6 小时约 {summary['estimated_6h_loops']} 圈")
+            parts.append(f"平均 {minutes}分{seconds:02d}秒/{unit}")
+            parts.append(f"照这个速度 6 小时约 {summary['estimated_6h_loops']} {unit}")
         parts.append(f"手入 {summary.get('repair_sessions', 0)} 次")
         parts.append(f"加速符 {summary.get('speedups', 0)} 枚")
         parts.append(f"补刀装 {summary.get('equipment_restores', 0)} 次")
