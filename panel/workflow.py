@@ -575,8 +575,10 @@ def _finale(report, payload):
         yield f"  {name}: {status}"
     fails = [n for n, s in report
              if str(s).lstrip().startswith(("✗", "⚠"))]
-    yield ("[工作流] 全部跑完"
-           + (f"，但有翻车项: {'、'.join(fails)}" if fails else "，全绿"))
+    skipped = [n for n, s in report if str(s).lstrip().startswith(_SKIPPED_PREFIX)]
+    suffix = f"，但有翻车项: {'、'.join(fails)}" if fails else (
+        f"，已跳过：{'、'.join(skipped)}" if skipped else "，全绿")
+    yield f"[工作流] 全部跑完{suffix}"
     if payload is None:
         yield "[工作流] 成绩单落盘失败（不影响跑）"
     try:

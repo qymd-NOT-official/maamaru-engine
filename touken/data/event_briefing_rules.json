@@ -78,12 +78,24 @@
   "formation_templates": {
     "day": {"types": ["太刀", "大太刀"], "note": "日战用太刀大太刀"},
     "night_indoor": {"types": ["短刀", "胁差", "打刀"], "note": "夜战、室内战用短刀胁差打刀"},
-    "mixed": {"types": ["大太刀", "短刀"], "note": "日夜混战：2 大太 + 4 短"},
+    "mixed": {"types": ["大太刀", "短刀"], "slots": {"大太刀": 2, "短刀": 4}, "note": "日夜混战优先 2 大太刀＋4 短刀"},
     "train": {
       "escort_types": ["短刀"],
       "kiwame_tanto_universal": true,
       "note": "练级队：极短万能带练（五带一/四带二/三带三，按副本难度和极短练度递减）；七星剑不放队长，带 3 金铳蹭 1~2 次誉",
       "naginata_min_level": 70
+    }
+  },
+  "event_profiles": {
+    "百鬼夜行": {
+      "types": ["短刀", "胁差", "打刀", "太刀", "大太刀"],
+      "preferred_type": "短刀",
+      "kiwame_priority_level": 70,
+      "note": "第一部队建议满编 6 振。优先选疲劳正常、练度够的短刀，高难偏向极化刀。",
+      "flower": [
+        "连续迎击会积累疲劳。队员疲劳过低时，可在面板开启收工保护。",
+        "连刷时可开启自动换队长，让疲劳较低的队员轮到队长位。"
+      ]
     }
   },
   "type_tier": {

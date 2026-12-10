@@ -1647,6 +1647,7 @@ register_script("jp-expedition-collect", "日服收远征",
 # 由 server 注入 NODE_REGISTRY，避免循环依赖。
 from touken.flows.report_judge import (  # noqa: E402
     _equip_warning_status,
+    _hyakki_report_status,
     _practice_report_status,
 )
 from . import workflow as _workflow  # noqa: E402
@@ -1680,6 +1681,7 @@ for _wf_script, _wf_builder in (
              detail=[_equip_warning_status])
 # 演练专项判分（打了却一场没赢不算绿）照旧补上
 _workflow.NODE_REGISTRY["practice"]["detail"].append(_practice_report_status)
+_workflow.NODE_REGISTRY["hyakki"]["detail"].append(_hyakki_report_status)
 _wf_node("forge", _build_forge, "chore")
 _wf_node("repair", _build_repair, "chore")
 def _build_workflow_expedition(agent, config_path, params):

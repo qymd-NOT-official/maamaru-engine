@@ -66,6 +66,15 @@ def _equip_warning_status(msg: str, current=None):
     return "⚠ 刀装未满，已取消出阵并跳过"
 
 
+def _hyakki_report_status(msg: str, current=None):
+    stop = re.fullmatch(r"\[百鬼夜行\] (通行令牌用完了|疲劳到线)，本次打了 (\d+) 局，收工", msg)
+    if stop and (not current or _is_success_status(current)):
+        reason, rounds = stop.groups()
+        mark = "⏭" if rounds == "0" else "✓"
+        return f"{mark} {reason}，实际出阵 {rounds} 局"
+    return current
+
+
 def _shop_report_status(msg: str, current=None):
     if "今日暖心礼包已售罄" in msg:
         return "✓ 此前已领取（售罄）"

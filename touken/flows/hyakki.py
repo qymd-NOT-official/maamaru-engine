@@ -150,6 +150,7 @@ class HyakkiMixin(KyoukaMixin):
             if stop_on_fatigue and not (yield from self._kyouka_fatigue_gate(
                 cfg, int(cfg.get("fatigue_stop_threshold", 20))
             )):
+                yield f"{_TAG} 疲劳到线，本次打了 {index} 局，收工"
                 return
             ok, _ = yield from self._safe_depart_stream(
                 cfg, 1, _TAG, repair_threshold="heavy",

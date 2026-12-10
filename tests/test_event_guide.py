@@ -32,13 +32,13 @@ class EventGuideSchemaTests(unittest.TestCase):
         self.assertIsInstance(guide, dict)
         self.assertIsInstance(guide["entries"], list)
 
-    def test_counts_9_events_32_maps(self):
+    def test_counts_11_event_presets_32_maps(self):
         entries = _entries()
         events = [e for e in entries if e["kind"] == "event"]
         maps = [e for e in entries if e["kind"] == "map"]
-        self.assertEqual(len(events), 9)
+        self.assertEqual(len(events), 11)
         self.assertEqual(len(maps), 32)
-        self.assertEqual(len(entries), 41)
+        self.assertEqual(len(entries), 43)
 
     def test_ids_unique(self):
         ids = [e["id"] for e in _entries()]

@@ -89,6 +89,30 @@ class FormationTests(unittest.TestCase):
         briefing = event_briefing.build_briefing(_event(), _roster())
         self.assertIn("五带一", briefing["formation"]["train_note"])
 
+    def test_mixed_team_fills_the_displayed_recipe_when_roster_supports_it(self):
+        roster = [{"name": f"短{i}", "type": "短刀", "level": 99} for i in range(6)]
+        roster += [{"name": f"大{i}", "type": "大太刀", "level": 90} for i in range(2)]
+        actual = event_briefing.build_briefing(_event(battle="mixed"), roster)["formation"]
+        self.assertEqual([r["type"] for r in actual["candidates"]], ["大太刀"] * 2 + ["短刀"] * 4)
+        fallback = event_briefing.build_briefing(_event(battle="mixed"), roster[:6])["formation"]
+        self.assertIn("按实际刀种补位", fallback["template_note"])
+
+    def test_hyakki_presets_prioritize_stamina_for_low_and_kiwame_for_high(self):
+        guide = {entry["id"]: entry for entry in event_briefing.load_guide()["entries"]}
+        roster = [{"name": f"初{i}", "type": "短刀", "level": 99, "fatigue": 100}
+                  for i in range(6)]
+        roster += [{"name": f"极{i}", "type": "短刀", "level": 99, "fatigue": 80, "form": "kiwame"}
+                   for i in range(6)]
+        roster.append({"name": "疲劳极短", "type": "短刀", "level": 99,
+                       "fatigue": 19, "form": "kiwame"})
+        low = event_briefing.build_briefing(guide["hyakki-low-c"], roster)
+        high = event_briefing.build_briefing(guide["hyakki-high-strong-c"], roster)
+        self.assertEqual({r["form"] for r in low["formation"]["candidates"]}, {"normal"})
+        self.assertEqual({r["form"] for r in high["formation"]["candidates"]}, {"kiwame"})
+        self.assertNotIn("疲劳极短", {r["name"] for r in high["formation"]["candidates"]})
+        self.assertIn("建议平均等级 99", high["summary"])
+        self.assertNotIn("地图点数", " ".join(high["flower"]))
+
 
 class TroopTests(unittest.TestCase):
     def test_flower_needing_sword_gets_archers(self):

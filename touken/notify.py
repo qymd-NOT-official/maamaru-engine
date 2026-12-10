@@ -75,15 +75,21 @@ def notify_daily_report(payload: dict) -> bool:
         payload: {"finished_at": ..., "all_green": bool, "steps": [{name,status}]}
     """
     all_green = payload.get("all_green", False)
-    fails = [s["name"] for s in payload.get("steps", [])
+    steps = payload.get("steps", [])
+    fails = [s["name"] for s in steps
              if not str(s.get("status", "")).startswith(("✓", "⏭"))]
     lines = [f"跑完时间：{payload.get('finished_at', '?')}"]
     if all_green:
-        lines.append("全部步骤 ✓，本丸今天也是模范员工。")
+        skipped = [s for s in steps if str(s.get("status", "")).startswith("⏭")]
+        if skipped:
+            lines.append("日课已收工。")
+            lines.extend(f"  {s['name']}: {s['status']}" for s in skipped)
+        else:
+            lines.append("全部步骤 ✓，本丸今天也是模范员工。")
     else:
         lines.append(f"翻车 {len(fails)} 项：{'、'.join(fails)}")
         lines.append("")
-        for s in payload.get("steps", []):
+        for s in steps:
             lines.append(f"  {s['name']}: {s['status']}")
     return notify(
         "\n".join(lines),

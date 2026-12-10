@@ -105,10 +105,10 @@ const caretakerBrief = computed(() => {
 
   const dailyReport = reportBelongsToRun(data.value?.latest_report, latest)
     ? data.value.latest_report : null
+  const steps: Array<{ name: string; status: string }> = dailyReport?.steps || []
   if (dailyReport && !dailyReport.all_green) {
-    const failed = (dailyReport.steps || [])
-      .filter((step: any) => !String(step.status || '').trimStart().startsWith('✓'))
-      .map((step: any) => step.name)
+    const failed = steps.filter(step => !/^[✓⏭]/u.test(step.status.trimStart()))
+      .map(step => step.name)
     return {
       tone: 'alert', title: '刚才日课有翻车项',
       detail: failed.length ? `需要看一眼：${failed.join('、')}。` : '成绩单没有全绿，具体记录可以去账房查看。',
@@ -123,7 +123,10 @@ const caretakerBrief = computed(() => {
         .reduce((sum, item) => sum + Number(item.payload?.keys || 0), 0)
       if (keys) detail = `${runTitle(latest)}，带回 ${keys.toLocaleString()} 把钥匙。`
     } else if (dailyReport?.all_green) {
-      detail = `一键日课已经全部跑完，${dailyReport.steps?.length || 0} 项全绿。`
+      const skipped = steps.filter(step => step.status.trimStart().startsWith('⏭'))
+      detail = skipped.length
+        ? `一键日课已收工，已跳过：${skipped.map(step => step.name).join('、')}。`
+        : `一键日课已经全部跑完，${steps.length} 项全绿。`
     }
     return { tone: 'calm', title: '本丸无事，刚刚顺利收工', detail }
   }

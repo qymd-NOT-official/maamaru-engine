@@ -62,6 +62,33 @@ def test_empty_wallet_stops_when_refill_is_disabled(agent):
     agent._click_point.assert_not_called()
 
 
+def test_daily_report_marks_no_tickets_as_skipped(agent):
+    from panel import server
+
+    agent._hyakki_tokens = Mock(return_value=0)
+    stream = server._workflow._run_node(
+        server._workflow.NODE_REGISTRY["hyakki"], agent, {"runs": 1}, "unused")
+    with pytest.raises(StopIteration) as finished:
+        while True:
+            next(stream)
+    assert finished.value.value == (True, "⏭ 通行令牌用完了，实际出阵 0 局")
+
+
+def test_daily_notification_mentions_skipped_hyakki(monkeypatch):
+    from touken import notify
+
+    send = Mock(return_value=True)
+    monkeypatch.setattr(notify, "notify", send)
+    assert notify.notify_daily_report({
+        "all_green": True,
+        "steps": [{"name": "签到", "status": "✓"},
+                  {"name": "百鬼夜行", "status": "⏭ 通行令牌用完了，实际出阵 0 局"}],
+    })
+    text = send.call_args.args[0]
+    assert "百鬼夜行: ⏭" in text
+    assert "全部步骤 ✓" not in text
+
+
 def test_auto_refill_buys_as_needed_until_requested_rounds_finish(agent):
     def successful_step(result):
         yield from ()

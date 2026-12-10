@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from pathlib import Path
 
 _RULES_PATH = Path(__file__).resolve().parent / "data" / "event_briefing_rules.json"
@@ -146,7 +147,7 @@ def _judge_bonus_sword(name: str, owned: dict | None, event: dict) -> dict:
 # ── 编队建议 ──
 
 
-def _suggest_formation(event: dict, roster: list[dict], rules: dict) -> dict:
+def _suggest_formation(event: dict, roster: list[dict], rules: dict, profile: dict) -> dict:
     templates = rules["formation_templates"]
     battle = event["battle"]
     if battle == "day":
@@ -156,17 +157,46 @@ def _suggest_formation(event: dict, roster: list[dict], rules: dict) -> dict:
     else:  # night / indoor
         template = templates["night_indoor"]
 
-    wanted = template["types"]
+    wanted = profile.get("types", template["types"])
     # 无伤或轻伤才进编队候选；中伤以上直接不建议上阵
     candidates = [r for r in roster
                   if r["type"] in wanted and INJURY_ORDER.get(r["injury"], 0) <= 1]
-    candidates.sort(key=lambda r: (-r["level"], r["name"]))
+    recommended = event["recommended_level"]
+    if profile:
+        candidates = [r for r in candidates if r["fatigue"] is None or r["fatigue"] >= 20]
+        prefer_kiwame = (recommended or 0) >= profile["kiwame_priority_level"]
+        preferred_type = profile["preferred_type"]
+        candidates.sort(key=lambda r: (
+            recommended is not None and r["level"] < recommended,
+            prefer_kiwame and r["form"] != "kiwame",
+            r["type"] != preferred_type,
+            -(r["fatigue"] if r["fatigue"] is not None else -1),
+            -r["level"],
+            r["name"],
+        ))
+    else:
+        candidates.sort(key=lambda r: (-r["level"], r["name"]))
+    # 同名刀只占一个位置，保留该刀在本次排序中最靠前的一振。
+    unique = {}
+    for sword in candidates:
+        unique.setdefault(sword["name"], sword)
+    candidates = list(unique.values())
+    slots = template.get("slots", {}) if not profile else {}
+    if slots:
+        preferred = [r for kind, count in slots.items()
+                     for r in [s for s in candidates if s["type"] == kind][:count]]
+        candidates = preferred + [r for r in candidates if r not in preferred]
+    candidates = candidates[:6]
+
+    note = profile.get("note", template["note"])
+    if slots and Counter(r["type"] for r in candidates) != slots:
+        note = f"{note}。刀帐可用候选按实际刀种补位。"
 
     kiwame_tanto = [r for r in roster if r["type"] == "短刀" and r["form"] == "kiwame"]
     line = {
-        "template_note": template["note"],
-        "wanted_types": wanted,
-        "candidates": candidates[:6],
+        "template_note": note,
+        "wanted_types": [profile["preferred_type"]] if profile else wanted,
+        "candidates": candidates,
         "train_note": None,
     }
     if kiwame_tanto and rules["formation_templates"]["train"]["kiwame_tanto_universal"]:
@@ -248,6 +278,8 @@ def build_briefing(event: dict, roster: list[dict], *,
     rules = rules or load_rules()
     event = _validate_event(event)
     roster = _normalize_roster(roster)
+    profile = next((profile for name, profile in rules.get("event_profiles", {}).items()
+                    if name in event["name"]), {})
 
     by_name = {}
     for sword in roster:
@@ -255,15 +287,20 @@ def build_briefing(event: dict, roster: list[dict], *,
 
     bonus = [_judge_bonus_sword(name, by_name.get(name), event)
              for name in event["bonus_swords"]]
-    formation = _suggest_formation(event, roster, rules)
+    formation = _suggest_formation(event, roster, rules, profile)
     troops = _suggest_troops(formation["candidates"] or roster, rules,
                              enemy_fast_spear=enemy_fast_spear)
-    flower = _suggest_flower(event, rules)
+    flower = profile.get("flower") or _suggest_flower(event, rules)
     warnings = _warnings(roster)
 
     carry = sum(1 for b in bonus if b["verdict"] in ("carry", "free"))
     missing = sum(1 for b in bonus if b["verdict"] == "missing")
-    if not event["bonus_swords"]:
+    if profile and event["recommended_level"] is not None:
+        picked = formation["candidates"]
+        average = (f"，候选平均 {sum(r['level'] for r in picked) / len(picked):.1f} 级"
+                   if picked else "")
+        head = f"建议平均等级 {event['recommended_level']}，已选 {len(picked)} 振{average}。"
+    elif not event["bonus_swords"]:
         head = f"「{event['name']}」本期没填加成刀，编队按战场类型走。"
     elif missing == len(bonus):
         head = f"「{event['name']}」的加成刀你一把都没有，安心灵活编队。"

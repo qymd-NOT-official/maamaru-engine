@@ -1,10 +1,11 @@
 {
-  "_description": "活动参谋的攻略库：9 个轮替活动 + 32 张常驻合战场图的参数与要点，面板「活动参谋」表单顶部的「选活动/地图」下拉从这里取数回填。confidence（high/medium/low）与 sources 是透明性设计，前端据 confidence 给存疑字段标「待考」；null 值如实保留，表示研究员没查到可靠来源，不许脑补填上。改数据改这张表，不动代码；条目出处见每条 sources。",
+  "_description": "活动参谋的攻略库：轮替活动档位与常驻合战场图的参数和要点。面板根据 confidence 标注待考资料；null 表示资料未核实，条目出处见 sources。",
   "_schema_version": 1,
   "sources": [
     ".tmp/guide_events.json（2026-11-23 研究员整理：8 个轮替活动）",
     ".tmp/guide_maps.json（2026-11-23 研究员整理：32 张常驻合战场图）",
     "2026-11-26 新增「对大规模作战强化计划」条目：国服官方公告 cv54045768/cv54155959 + 日服wiki核实",
+    "2026-12-11 新增百鬼夜行两档：国服运行截图核对建议等级",
     "每条目 sources 字段为最终出处（官方攻略/BWiki/wikiwiki/玩家实测等）"
   ],
   "entries": [
@@ -252,6 +253,50 @@
         "http://www.zzhc56.com/news/12608.html （文久土佐藩：刀剑及刀装真实伤害、限5人、部队驻留机制）",
         "https://touken.youzu.com/notice/7017998.html （国服官网公告：特命调查文久土佐藩2023-07再开，证实国服开过）",
         "https://gamerch.com/tohken/510315 （JP交叉：天保江户七福賽/勝栗/抜け道の鍵道具细节）"
+      ]
+    },
+    {
+      "id": "hyakki-low-c",
+      "kind": "event",
+      "name": "百鬼夜行 · 低难度丙",
+      "aliases": ["对百鬼夜行迎击作战"],
+      "damage": "virtual",
+      "battle": "mixed",
+      "map_points": null,
+      "recommended_level": 20,
+      "bonus_swords": [],
+      "bonus_rule": null,
+      "enemy_fast_spear": false,
+      "tips": [
+        "2026-12-11 国服运行画面：低难度普通敌人丙显示部队平均等级 20 以上。",
+        "第一部队满编 6 振有机会触发连击，其余部队的队长可能发动支援。"
+      ],
+      "confidence": "high",
+      "sources": [
+        "2026-12-11 国服实机：疑似平安京战场 → 低难度迎击路线 → 重伤夜行部队丙",
+        "https://wiki.biligame.com/djlw/对百鬼夜行迎击作战"
+      ]
+    },
+    {
+      "id": "hyakki-high-strong-c",
+      "kind": "event",
+      "name": "百鬼夜行 · 高难度丙（强敌）",
+      "aliases": [],
+      "damage": "virtual",
+      "battle": "mixed",
+      "map_points": null,
+      "recommended_level": 99,
+      "bonus_swords": [],
+      "bonus_rule": null,
+      "enemy_fast_spear": false,
+      "tips": [
+        "2026-12-11 国服运行画面：高难度路线出现强力敌人时，丙档显示部队平均等级 99 以上。",
+        "编队时优先看极化和实际疲劳；国服实测六振满级极短拿过评价特。"
+      ],
+      "confidence": "high",
+      "sources": [
+        "2026-12-11 国服实机：疑似平安京战场 → 高难度迎击路线 → 强夜行部队丙",
+        "https://wiki.biligame.com/djlw/对百鬼夜行迎击作战"
       ]
     },
     {

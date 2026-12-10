@@ -35,6 +35,7 @@ const briefing = ref<EventBriefingResponse | null>(null)
 const guideEntries = ref<EventGuideEntry[]>([])
 const guideFailed = ref(false)
 const guidePick = ref('')
+const settingsOpen = ref(false)
 
 const guideGroups = computed(() => splitGuideEntries(guideEntries.value))
 const selectedGuideEntry = computed(() =>
@@ -65,6 +66,8 @@ watch(form, value => saveBriefingForm(value), { deep: true })
 
 function applyGuide() {
   const entry = selectedGuideEntry.value
+  briefing.value = null
+  settingsOpen.value = !entry
   if (!entry) return
   // 一次性回填：之后手动怎么改都不会被顶掉，再选别的条目才重填
   form.value = autofillFromGuide(form.value, entry)
@@ -83,6 +86,7 @@ function addBonusSword() {
 async function generate() {
   error.value = ''
   if (!form.value.name.trim()) {
+    settingsOpen.value = true
     error.value = '活动得有个名字，参谋才知道给谁出主意。'
     return
   }
@@ -113,7 +117,7 @@ async function saveFormation(apply: boolean) {
   formationNoticeFailed.value = false
   try {
     const saved = await api.saveBriefingFormation(
-      formationSaveBody(briefing.value, form.value.name, presetTeam.value))
+      formationSaveBody(briefing.value, briefing.value.event.name, presetTeam.value))
     const presetName = saved.formation.name
     const stored = `${saved.overwritten ? '已覆盖同名预设' : '已存好'}「${presetName}」（覆盖${presetTeamLabel.value}）`
     if (!apply) {
@@ -133,78 +137,81 @@ async function saveFormation(apply: boolean) {
 
 <template>
   <section class="briefing-panel">
-    <PanelHeader variant="section" title="活动开幕参谋" subtitle="喂一期活动参数，对着刀帐出编队 / 刀装 / 控花简报" />
+    <PanelHeader variant="section" title="活动开幕参谋" />
 
     <form class="briefing-form" @submit.prevent="generate">
-      <label class="guide-pick">选活动/地图（选了自动回填，每格都能再改）
-        <select v-model="guidePick" :disabled="guideFailed || !guideEntries.length" @change="applyGuide">
-          <option value="">{{ guideFailed ? '攻略库没加载出来，手动填照旧能用' : '手动填写，或挑一份攻略……' }}</option>
-          <optgroup label="轮替活动">
-            <option v-for="entry in guideGroups.events" :key="entry.id" :value="entry.id">{{ entry.name }}</option>
-          </optgroup>
-          <optgroup label="常驻合战场">
-            <option v-for="entry in guideGroups.maps" :key="entry.id" :value="entry.id">{{ entry.name }}</option>
-          </optgroup>
-        </select>
-      </label>
+      <div class="briefing-setup">
+        <label class="guide-pick">活动或地图
+          <select v-model="guidePick" :disabled="guideFailed || !guideEntries.length" @change="applyGuide">
+            <option value="">{{ guideFailed ? '攻略库没加载出来，手动填照旧能用' : '手动填写，或挑一份攻略……' }}</option>
+            <optgroup label="轮替活动">
+              <option v-for="entry in guideGroups.events" :key="entry.id" :value="entry.id">{{ entry.name }}</option>
+            </optgroup>
+            <optgroup label="常驻合战场">
+              <option v-for="entry in guideGroups.maps" :key="entry.id" :value="entry.id">{{ entry.name }}</option>
+            </optgroup>
+          </select>
+        </label>
+        <button type="submit" class="primary" :disabled="generating">{{ generating ? '正在翻刀帐…' : '生成编队建议' }}</button>
+      </div>
       <p v-if="guideCaveat" class="guide-caveat-line">这条攻略的部分数据还在考证中，回填后请对着游戏公告再核一眼。</p>
 
-      <div class="briefing-fields">
-        <label>活动名
-          <input v-model="form.name" maxlength="40" required placeholder="比如：战力扩充计划">
-          <small v-if="guideCaveat" class="guide-caveat">{{ GUIDE_CAVEAT_LABEL }}</small>
-        </label>
-        <label>伤害类型
-          <select v-model="form.damage">
-            <option v-for="option in DAMAGE_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
-          </select>
-          <small v-if="guideCaveat" class="guide-caveat">{{ GUIDE_CAVEAT_LABEL }}</small>
-        </label>
-        <label>战场类型
-          <select v-model="form.battle">
-            <option v-for="option in BATTLE_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
-          </select>
-          <small v-if="guideCaveat" class="guide-caveat">{{ GUIDE_CAVEAT_LABEL }}</small>
-        </label>
-        <label>地图点数
-          <input v-model="form.mapPoints" inputmode="numeric" placeholder="不知道就空着（1~99）">
-          <small v-if="guideCaveat" class="guide-caveat">{{ GUIDE_CAVEAT_LABEL }}</small>
-        </label>
-        <label>建议等级
-          <input v-model="form.recommendedLevel" inputmode="numeric" placeholder="不知道就空着（1~99）">
-          <small v-if="guideCaveat" class="guide-caveat">{{ GUIDE_CAVEAT_LABEL }}</small>
-        </label>
-        <label class="briefing-spear">
-          <input v-model="form.enemyFastSpear" type="checkbox">
-          <span>敌方有高速枪（短刀优先铳兵）</span>
-          <small v-if="guideCaveat" class="guide-caveat">{{ GUIDE_CAVEAT_LABEL }}</small>
-        </label>
-      </div>
-
-      <div class="briefing-bonus">
-        <label>加成刀（多选，名单来自刀剑图鉴）
-          <select v-model="pick" :disabled="!availableSwordOptions.length" @change="addBonusSword">
-            <option value="" disabled>{{ swordOptionsFailed ? '刀名清单没加载出来，刷新页签再试' : '选一把加进来' }}</option>
-            <option v-for="option in availableSwordOptions" :key="option.name" :value="option.name">{{ option.name }}（{{ option.type }}）</option>
-          </select>
-        </label>
-        <p v-if="selectedGuideEntry?.bonus_rule" class="briefing-bonus-hint">加成提示：{{ selectedGuideEntry.bonus_rule }}</p>
-        <div v-if="form.bonusSwords.length" class="briefing-chips">
-          <button
-            v-for="name in form.bonusSwords"
-            :key="name"
-            type="button"
-            class="briefing-chip"
-            :title="`把 ${name} 从加成刀拿掉`"
-            @click="form.bonusSwords = form.bonusSwords.filter(item => item !== name)"
-          >{{ name }} ×</button>
+      <details class="briefing-settings" :open="settingsOpen" @toggle="settingsOpen = ($event.target as HTMLDetailsElement).open">
+        <summary>调整条件</summary>
+        <div class="briefing-fields">
+          <label>活动名
+            <input v-model="form.name" maxlength="40" placeholder="比如：战力扩充计划">
+            <small v-if="guideCaveat" class="guide-caveat">{{ GUIDE_CAVEAT_LABEL }}</small>
+          </label>
+          <label>伤害类型
+            <select v-model="form.damage">
+              <option v-for="option in DAMAGE_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
+            </select>
+            <small v-if="guideCaveat" class="guide-caveat">{{ GUIDE_CAVEAT_LABEL }}</small>
+          </label>
+          <label>战场类型
+            <select v-model="form.battle">
+              <option v-for="option in BATTLE_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
+            </select>
+            <small v-if="guideCaveat" class="guide-caveat">{{ GUIDE_CAVEAT_LABEL }}</small>
+          </label>
+          <label>地图点数
+            <input v-model="form.mapPoints" inputmode="numeric" placeholder="不知道就空着（1~99）">
+            <small v-if="guideCaveat" class="guide-caveat">{{ GUIDE_CAVEAT_LABEL }}</small>
+          </label>
+          <label>建议等级
+            <input v-model="form.recommendedLevel" inputmode="numeric" placeholder="不知道就空着（1~99）">
+            <small v-if="guideCaveat" class="guide-caveat">{{ GUIDE_CAVEAT_LABEL }}</small>
+          </label>
+          <label class="briefing-spear">
+            <input v-model="form.enemyFastSpear" type="checkbox">
+            <span>敌方有高速枪（短刀优先铳兵）</span>
+            <small v-if="guideCaveat" class="guide-caveat">{{ GUIDE_CAVEAT_LABEL }}</small>
+          </label>
         </div>
-        <p v-else class="briefing-bonus-empty">没填加成刀也行，编队按战场类型走。</p>
-      </div>
 
-      <div class="briefing-actions">
-        <button type="submit" class="primary" :disabled="generating">{{ generating ? '参谋翻阅刀帐中……' : '生成简报' }}</button>
-      </div>
+        <div class="briefing-bonus">
+          <label>加成刀（多选，名单来自刀剑图鉴）
+            <select v-model="pick" :disabled="!availableSwordOptions.length" @change="addBonusSword">
+              <option value="" disabled>{{ swordOptionsFailed ? '刀名清单没加载出来，刷新页签再试' : '选一把加进来' }}</option>
+              <option v-for="option in availableSwordOptions" :key="option.name" :value="option.name">{{ option.name }}（{{ option.type }}）</option>
+            </select>
+          </label>
+          <p v-if="selectedGuideEntry?.bonus_rule" class="briefing-bonus-hint">加成提示：{{ selectedGuideEntry.bonus_rule }}</p>
+          <div v-if="form.bonusSwords.length" class="briefing-chips">
+            <button
+              v-for="name in form.bonusSwords"
+              :key="name"
+              type="button"
+              class="briefing-chip"
+              :title="`把 ${name} 从加成刀拿掉`"
+              @click="form.bonusSwords = form.bonusSwords.filter(item => item !== name)"
+            >{{ name }} ×</button>
+          </div>
+          <p v-else class="briefing-bonus-empty">没填加成刀也行，编队按战场类型走。</p>
+        </div>
+
+      </details>
     </form>
 
     <details v-if="selectedGuideEntry?.tips.length" class="guide-tips">
@@ -222,12 +229,12 @@ async function saveFormation(apply: boolean) {
     <div v-if="briefing" class="briefing-result">
       <p class="briefing-summary">{{ briefing.summary }}</p>
 
-      <section v-if="briefing.warnings.length" class="briefing-warnings" aria-label="伤势与疲劳警示">
-        <h4>⚠ 先处理这些，别硬上阵</h4>
+      <details v-if="briefing.warnings.length" class="briefing-warnings" aria-label="伤势与疲劳警示">
+        <summary>伤势与疲劳提醒（{{ briefing.warnings.length }}）</summary>
         <ul>
           <li v-for="warning in briefing.warnings" :key="warning">{{ warning }}</li>
         </ul>
-      </section>
+      </details>
 
       <section v-if="briefing.bonus.length" class="briefing-card" aria-label="加成刀评级">
         <h4>加成刀评级</h4>
@@ -311,6 +318,11 @@ async function saveFormation(apply: boolean) {
 .guide-tips ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 5px; color: var(--ink-dim); font-size: 13px; }
 .briefing-bonus-hint { margin: 6px 0 0; padding: 6px 10px; color: var(--fox-gold-deep); background: color-mix(in srgb, #f4e8cf 75%, var(--paper-card)); border: 1px solid #d9bd84; border-radius: 8px; font-size: 12px; }
 .briefing-form { display: grid; gap: 12px; padding: 16px 18px; background: var(--paper-card); border: 1px solid var(--paper-line); border-radius: 12px; }
+.briefing-setup { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; }
+.briefing-settings { border-top: 1px solid var(--paper-line); padding-top: 10px; }
+.briefing-settings summary, .briefing-warnings summary { cursor: pointer; font-weight: 700; font-size: 13px; }
+.briefing-settings[open] summary { margin-bottom: 12px; }
+.briefing-settings .briefing-bonus { margin-top: 12px; }
 .briefing-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .briefing-form label { display: grid; gap: 5px; color: var(--ink-dim); font-size: 12px; }
 .briefing-form input, .briefing-form select { width: 100%; min-width: 0; }
@@ -321,13 +333,11 @@ async function saveFormation(apply: boolean) {
 .briefing-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .briefing-chip { padding: 3px 10px; color: var(--fox-gold-deep); background: color-mix(in srgb, #f4e8cf 75%, var(--paper-card)); border: 1px solid #d9bd84; border-radius: 999px; font-size: 12px; cursor: pointer; }
 .briefing-bonus-empty { margin: 8px 0 0; color: var(--ink-dim); font-size: 12px; }
-.briefing-actions { display: flex; gap: 8px; }
 .briefing-error { margin: 0; padding: 10px 12px; color: #9f3d28; background: #f9e6df; border: 1px solid #d6a394; border-radius: 10px; }
 .briefing-result { display: grid; gap: 10px; }
 .briefing-summary { margin: 0; padding: 14px 16px; font-size: clamp(17px, 2.2vw, 22px); font-weight: 700; background: var(--paper-card); border: 1px solid var(--paper-line); border-left: 5px solid var(--fox-gold); border-radius: 12px; }
 .briefing-warnings { padding: 12px 14px; color: #8f2f1c; background: color-mix(in srgb, #f4dfd7 78%, var(--paper-card)); border: 1px solid #cf8f7f; border-left: 5px solid #b0492e; border-radius: 12px; }
-.briefing-warnings h4 { margin: 0 0 6px; font-size: 14px; }
-.briefing-warnings ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; font-weight: 700; }
+.briefing-warnings ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; }
 .briefing-card { padding: 14px 16px; background: var(--paper-card); border: 1px solid var(--paper-line); border-radius: 12px; }
 .briefing-card h4 { margin: 0 0 8px; font-size: 15px; }
 .briefing-card h4 small { margin-left: 8px; color: var(--ink-dim); font-size: 12px; font-weight: 400; }
