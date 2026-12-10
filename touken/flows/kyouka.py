@@ -59,11 +59,11 @@ class KyoukaMixin:
     _click_point、_safe_depart_stream、_confirm_departure、
     recover_network_stream。"""
 
-    def _save_kyouka_failure_frame(self, reason: str):
+    def _save_kyouka_failure_frame(self, reason: str, *, activity_id="kyouka"):
         """停在未知界面时留下运行帧，供事后定位。"""
         try:
             DEBUG_DIR.mkdir(parents=True, exist_ok=True)
-            path = DEBUG_DIR / f"kyouka_{reason}_{datetime.now():%Y%m%d_%H%M%S}.png"
+            path = DEBUG_DIR / f"{activity_id}_{reason}_{datetime.now():%Y%m%d_%H%M%S}.png"
             if self.device.save_screenshot(str(path), force=True):
                 return path
         except Exception:
@@ -167,17 +167,18 @@ class KyoukaMixin:
         如实记一句继续。
         """
         column = cfg.get("fatigue_column_roi", [285, 100, 435, 710])
+        tag = cfg.get("log_tag", _TAG)
         tokens = self.device.ocr_all(roi_4to4(*column))
         values = _fatigue_values(tokens)
         if not values:
-            yield f"{_TAG} 全队疲劳没读清，本局不拦，继续出阵"
+            yield f"{tag} 全队疲劳没读清，本局不拦，继续出阵"
             return True
         lowest = min(values)
         if lowest < threshold:
-            yield (f"{_TAG} 部队疲劳最低 {lowest}/100，到停止线 "
+            yield (f"{tag} 部队疲劳最低 {lowest}/100，到停止线 "
                    f"{threshold} 了，已达到停止条件，收工")
             return False
-        yield f"{_TAG} 全队疲劳最低 {lowest}/100，在线内，放行"
+        yield f"{tag} 全队疲劳最低 {lowest}/100，在线内，放行"
         return True
 
     # ---------- 战斗等待与结算 ----------
@@ -198,6 +199,7 @@ class KyoukaMixin:
         （2026-12-03 实测冻住 294s），画面连续静止约 24s 就点一次安全区
         唤醒，最多唤醒 6 次，再冻就认栽留图安全停。"""
         template = cfg.get("battle_result_template", "battle/ui战斗结果.png")
+        tag = cfg.get("log_tag", _TAG)
         timeout = int(cfg.get("battle_timeout_sec", 900))
         start = time.time()
         prev = None
@@ -205,17 +207,17 @@ class KyoukaMixin:
         wakeups = 0
         for i in range(timeout):
             if i % 15 == 0:
-                yield f"{_TAG} 战斗进行中（已等 {int(time.time() - start)}s）..."
+                yield f"{tag} 战斗进行中（已等 {int(time.time() - start)}s）..."
                 peek = getattr(self, "quick_peek", None)
                 if callable(peek):
-                    peek(tag="kyouka")
+                    peek(tag=cfg.get("activity_id", "kyouka"))
             frame = self.device.screenshot(force=True)
             net = yield from self.recover_network_stream()
             if net is None:
-                yield f"{_TAG} ⚠️ 断网恢复失败，战斗等待安全停止"
+                yield f"{tag} ⚠️ 断网恢复失败，战斗等待安全停止"
                 return False
             if net == "home":
-                yield (f"{_TAG} ⚠️ 断网恢复后落在本丸，这局打到哪不明，"
+                yield (f"{tag} ⚠️ 断网恢复后落在本丸，这局打到哪不明，"
                        "安全停止")
                 return False
             if self.device.template_match(template):
@@ -230,18 +232,20 @@ class KyoukaMixin:
                 prev = small
                 if frozen >= 24:
                     if wakeups >= 6:
-                        yield (f"{_TAG} ⚠️ 战斗画面长时间静止，唤醒多次无效，"
+                        yield (f"{tag} ⚠️ 战斗画面长时间静止，唤醒多次无效，"
                                "强制停，你去看看卡哪了")
-                        self._save_kyouka_failure_frame("battle_frozen")
+                        self._save_kyouka_failure_frame(
+                            "battle_frozen", activity_id=cfg.get("activity_id", "kyouka"))
                         return False
                     self._click_point(cfg.get("skip_tap", [640, 360]))
                     wakeups += 1
                     frozen = 0
-                    yield (f"{_TAG} 战斗画面静止，点一下唤醒教学气泡"
+                    yield (f"{tag} 战斗画面静止，点一下唤醒教学气泡"
                            f"（第 {wakeups} 次）")
             time.sleep(1.0)
-        yield f"{_TAG} ⚠️ 等战斗结果超时，强制停，你去看看卡哪了"
-        self._save_kyouka_failure_frame("battle_timeout")
+        yield f"{tag} ⚠️ 等战斗结果超时，强制停，你去看看卡哪了"
+        self._save_kyouka_failure_frame(
+            "battle_timeout", activity_id=cfg.get("activity_id", "kyouka"))
         return False
 
     def _kyouka_read_result(self, cfg: dict):
@@ -277,13 +281,13 @@ class KyoukaMixin:
             time.sleep(1.0)
         return kills, stamp
 
-    def _kyouka_tap_until(self, cfg: dict, check, tries: int = 12) -> bool:
+    def _kyouka_tap_until(self, cfg: dict, check, tries: int = 12, *, can_tap=None) -> bool:
         """点安全区翻页/跳黑屏转场，直到锚点出现。"""
         for i in range(tries):
-            self.device.screenshot(force=True)
+            frame = self.device.screenshot(force=True)
             if check():
                 return True
-            if i % 2 == 1:
+            if i % 2 == 1 and (can_tap is None or (frame is not None and can_tap())):
                 self._click_point(cfg.get("skip_tap", [640, 360]))
             time.sleep(1.0)
         self.device.screenshot(force=True)
@@ -302,6 +306,33 @@ class KyoukaMixin:
             return False
         return bool(self.device.ocr(banner.get("expected", "对大规模战强化计划"),
                                     roi_4to4(*banner["roi"])))
+
+    def _wait_for_activity_home(self, cfg: dict) -> bool:
+        """找活动横幅，必要时点左栏「活动」；热更下载期间等转花。"""
+        tab = cfg.get("activity_tab", {}).get("ocr", {})
+        tries = 0
+        loading_waits = 0
+        while tries < 8:
+            self.device.screenshot(force=True)
+            if self._kyouka_on_home(cfg):
+                return True
+            probe = getattr(self.device, "looks_like_loading", None)
+            if callable(probe) and probe():
+                loading_waits += 1
+                if loading_waits > 60:
+                    break
+                time.sleep(1.5)
+                continue
+            loading_waits = 0
+            tries += 1
+            if tab.get("roi") and tab.get("expected"):
+                hit = self.device.ocr(tab["expected"], roi_4to4(*tab["roi"]))
+                if hit:
+                    self.device.click(hit)
+                    time.sleep(2.0)
+                    continue
+            time.sleep(1.0)
+        return False
 
     # ---------- 主流程 ----------
 
@@ -349,37 +380,7 @@ class KyoukaMixin:
             yield f"{_TAG} 到达出阵失败"
             return
 
-        # ========== 2. 进入活动主页 ==========
-        # 点左栏「活动」tab，等横幅 OCR 出现；可能已经在活动主页，那就直接过。
-        # 热更后首次进活动要下载资源，黑屏转花可能转上一分多钟（2026-12-03
-        # 实测 60s 才落回主页）：转花期间不点屏、不占尝试次数，但也别死等。
-        entered = False
-        tab = cfg.get("activity_tab", {}).get("ocr", {})
-        tries = 0
-        loading_waits = 0
-        max_loading_waits = 60  # 1.5s 一拍 ≈ 90s 耐心，与 NAV 一致
-        while tries < 8:
-            self.device.screenshot(force=True)
-            if self._kyouka_on_home(cfg):
-                entered = True
-                break
-            probe = getattr(self.device, "looks_like_loading", None)
-            if callable(probe) and probe():
-                loading_waits += 1
-                if loading_waits > max_loading_waits:
-                    break
-                time.sleep(1.5)
-                continue
-            loading_waits = 0
-            tries += 1
-            if tab.get("roi") and tab.get("expected"):
-                hit = self.device.ocr(tab["expected"], roi_4to4(*tab["roi"]))
-                if hit:
-                    self.device.click(hit)
-                    time.sleep(2.0)
-                    continue
-            time.sleep(1.0)
-        if not entered:
+        if not self._wait_for_activity_home(cfg):
             yield f"{_TAG} 没能进入活动主页（活动结束了？），停止"
             return
         yield f"{_TAG} 到达活动主页"

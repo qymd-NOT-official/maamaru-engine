@@ -28,7 +28,7 @@ from .script_runner import _SCRIPTS
 # 默认清单 = 旧版前端 App.vue 硬编码 homeScriptOrder，后端自持一份。
 # 注意只管照抄，不保证每个 key 都注册了（比如 smith）——
 # 解析时不认识的 key 静默丢弃。
-DEFAULT_ORDER = ["daily", "sortie", "yosari", "kyouka", "osaka", "edocastle",
+DEFAULT_ORDER = ["daily", "sortie", "yosari", "hyakki", "kyouka", "osaka", "edocastle",
                  "hanafuda", "expedition", "smith", "pumpkin", "raid", "sugar",
                  "sakura", "practice", "snapshot"]
 

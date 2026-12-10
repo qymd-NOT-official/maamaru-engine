@@ -1,0 +1,160 @@
+"""国服「对百鬼夜行迎击作战」的迎击选择与刷局流程。"""
+
+import time
+
+from ..device_adapter import roi_4to4
+from ..flow_control import FlowAborted
+from .kyouka import KyoukaMixin
+from .raid import _ocr_int
+
+_TAG = "[百鬼夜行]"
+_CHOICE_HEADER = (925, 273, 1272, 313)
+_ROUTE_CARDS = {"高": (1066, 383), "中": (1066, 509), "低": (1066, 635)}
+_ENEMY_CARDS = {"甲": (1066, 635), "乙": (1066, 509), "丙": (1066, 383)}
+_KILLS_ROI = (145, 202, 265, 234)
+
+
+class HyakkiMixin(KyoukaMixin):
+    def _hyakki_route_page(self):
+        return self.device.ocr("出阵的防卫线", roi_4to4(*_CHOICE_HEADER))
+
+    def _hyakki_enemy_page(self):
+        return self.device.ocr("迎击的敌人部队", roi_4to4(*_CHOICE_HEADER))
+
+    def _hyakki_wait_page(self, check, attempts=10):
+        for _ in range(attempts):
+            if self.device.screenshot(force=True) is not None and check():
+                return True
+            time.sleep(0.5)
+        return False
+
+    def hyakki_stream(self, route="低", enemy="丙", max_rounds=1, stop_on_fatigue=True):
+        if route not in _ROUTE_CARDS or enemy not in _ENEMY_CARDS:
+            raise FlowAborted("百鬼夜行的迎击路线或敌人档位无效")
+        shared = self.config.get("kyouka", {})
+        if not shared.get("confirm_ui") or not shared.get("confirm_button"):
+            raise FlowAborted("百鬼夜行缺少安全出阵配置")
+        cfg = {
+            **shared,
+            "activity_id": "hyakki",
+            "log_tag": _TAG,
+            "banner_ocr": {"expected": "对百鬼夜行迎击作战", "roi": [413, 63, 805, 126]},
+            # 疑似平安京的令牌行，取自 2026-12-11 MuMu 运行帧。
+            "token_icons": {
+                "centers_x": [145, 190, 235, 280, 325, 370],
+                "y": [63, 99],
+                "half_width": 15,
+                "orange_min": 45,
+            },
+        }
+
+        def selected_route():
+            return self._hyakki_enemy_page() and self.device.ocr(
+                f"{route}难度", roi_4to4(510, 198, 735, 238))
+
+        def on_result():
+            return self.device.template_match(
+                cfg.get("battle_result_template", "battle/ui战斗结果.png"))
+
+        if self.device.screenshot(force=True) is None:
+            raise FlowAborted("获取百鬼夜行画面失败")
+        if self._hyakki_enemy_page():
+            self._click_point((35, 25))
+            if not self._hyakki_wait_page(self._hyakki_route_page):
+                raise FlowAborted("百鬼夜行返回迎击路线失败")
+        elif not self._hyakki_route_page():
+            if not self._kyouka_on_home(cfg):
+                yield from self.navigate_to_stream("出阵")
+                if self.current_location != "出阵" or not self._wait_for_activity_home(cfg):
+                    raise FlowAborted("没找到百鬼夜行活动首页")
+            if not self.device.ocr("作战参加", roi_4to4(1132, 593, 1270, 688)):
+                raise FlowAborted("没找到「作战参加」")
+            self._click_point((1200, 638))
+            if not self._hyakki_wait_page(self._hyakki_route_page):
+                self._save_kyouka_failure_frame("route_missing", activity_id="hyakki")
+                raise FlowAborted("没打开迎击路线，已留图")
+
+        self.set_progress("hyakki")
+        for index in range(max_rounds):
+            if self._expedition_takeover_requested():
+                self._expedition_takeover_remaining = max_rounds - index
+                yield f"{_TAG} 远征排班请求接管，不开新局，收工"
+                return
+            tokens = self._kyouka_count_lit_tokens(cfg)
+            if tokens == 0:
+                yield f"{_TAG} 通行令牌用完了，本次打了 {index} 局，收工"
+                return
+            if tokens is None:
+                raise FlowAborted("没读到通行令牌")
+            if not self._hyakki_route_page():
+                raise FlowAborted("迎击路线页面已变化")
+            before = _ocr_int(self.device, _KILLS_ROI)
+            yield f"{_TAG} 第 {index + 1}/{max_rounds} 局，{route}难度 · {enemy}，剩 {tokens} 张令牌"
+            self._click_point(_ROUTE_CARDS[route])
+            if not self._hyakki_wait_page(selected_route):
+                self._save_kyouka_failure_frame("enemy_missing", activity_id="hyakki")
+                raise FlowAborted("没找到指定路线的敌人选择页，已留图")
+            # 实测普通与强敌均从上到下排列为丙、乙、甲。
+            # 标题先出现，敌人卡片随后才可点击。
+            time.sleep(0.8)
+            self._click_point(_ENEMY_CARDS[enemy])
+            team_open = self._wait_for_team_select(cfg, attempts=5)
+            if not team_open and selected_route():
+                self._click_point(_ENEMY_CARDS[enemy])
+                team_open = self._wait_for_team_select(cfg)
+            if not team_open:
+                self._save_kyouka_failure_frame("team_missing", activity_id="hyakki")
+                raise FlowAborted("没打开部队选择，已留图")
+            if stop_on_fatigue and not (yield from self._kyouka_fatigue_gate(
+                cfg, int(cfg.get("fatigue_stop_threshold", 20))
+            )):
+                return
+            ok, _ = yield from self._safe_depart_stream(
+                cfg, 1, _TAG, repair_threshold="heavy", auto_refill=False)
+            if not ok:
+                raise FlowAborted("出阵安全检查没通过")
+            if not self._hyakki_wait_page(lambda: self._match_departure_prompt(cfg)):
+                self._save_kyouka_failure_frame("confirm_missing", activity_id="hyakki")
+                raise FlowAborted("没认到出阵确认页，已留图")
+            remaining = self._kyouka_count_lit_tokens(cfg, "confirm_tokens")
+            if remaining is None:
+                raise FlowAborted("出阵确认页的令牌数量没读清")
+            if remaining == 0:
+                close = self._match_template_config(cfg.get("confirm_close", {}))
+                if not close or not self.device.click(close):
+                    raise FlowAborted("令牌用完了，关闭出阵确认页失败")
+                yield f"{_TAG} 通行令牌用完了，本次打了 {index} 局，收工"
+                return
+            if not self._confirm_departure(cfg):
+                raise FlowAborted("出阵确认失败")
+            if not (yield from self._kyouka_wait_battle_result(cfg)):
+                raise FlowAborted("战斗未能结算")
+
+            # 战果页「击破敌人」对应得分。实际击破数用回到路线页后的差分。
+            _, stamp = self._kyouka_read_result(cfg)
+            if not self._kyouka_tap_until(
+                cfg, lambda: self._kyouka_on_exp_page(cfg), can_tap=on_result
+            ):
+                self._save_kyouka_failure_frame("exp_missing", activity_id="hyakki")
+                raise FlowAborted("没等到经验结算，已留图")
+            exp_roi = cfg.get("total_exp_ocr", {}).get("roi")
+            exp = _ocr_int(self.device, exp_roi) if exp_roi else None
+            if not self._kyouka_tap_until(cfg, self._hyakki_route_page, can_tap=on_result):
+                self._save_kyouka_failure_frame("return_missing", activity_id="hyakki")
+                raise FlowAborted("结算后没回到迎击路线，已留图")
+            after = _ocr_int(self.device, _KILLS_ROI)
+            payload = {"route": route, "enemy": enemy, "sequence": index + 1}
+            parts = []
+            if stamp:
+                payload["evaluation"] = stamp
+                parts.append(f"评价{stamp}")
+            if before is not None and after is not None and 0 <= after - before <= 60:
+                payload["kills"] = after - before
+                parts.append(f"击破 +{after - before}")
+            if exp is not None and 0 <= exp <= 10_000_000:
+                payload["exp"] = exp
+                parts.append(f"经验 +{exp}")
+            self.record_event("hyakki.round_completed", **payload)
+            detail = f"（{'，'.join(parts)}）" if parts else ""
+            yield f"{_TAG} ✓ 第 {index + 1} 局收工{detail}"
+        yield f"{_TAG} 全部 {max_rounds} 局跑完，收工"

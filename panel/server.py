@@ -736,6 +736,19 @@ def _build_kyouka(agent, config_path, params):
         stop_on_fatigue=_bool(params.get("stop_on_fatigue", True)))
 
 
+def _build_hyakki(agent, config_path, params):
+    from touken.flow_control import FlowAborted
+    try:
+        yield from agent.hyakki_stream(
+            route=params.get("route", "低"),
+            enemy=params.get("enemy", "丙"),
+            max_rounds=_run_count(params, 1),
+            stop_on_fatigue=_bool(params.get("stop_on_fatigue", True)))
+    except FlowAborted:
+        agent._preserve_game_scene = True
+        raise
+
+
 def _build_osaka(agent, config_path, params):
     team_no = yield from _team_with_preset_stream(agent, params)
     if team_no is None:
@@ -1251,6 +1264,18 @@ register_script("kyouka", "强化训练", "对大规模作战强化计划：评�
                         {"key": "stop_on_fatigue", "type": "toggle",
                          "label": "疲劳到线收工", "default": True,
                          "help": "出阵前读全队疲劳，最低值到线（默认 20）就安全收工；虚拟伤害不碎刀，但疲劳照攒。"}])
+register_script("hyakki", "百鬼夜行", "第一部队出阵，使用现有通行令牌，令牌用完即收工。",
+                _wrap_inventory("百鬼夜行", _build_hyakki),
+                params=[{"key": "route", "type": "select", "label": "迎击路线",
+                         "options": [["高", "高难度"], ["中", "中难度"], ["低", "低难度"]],
+                         "default": "低"},
+                        {"key": "enemy", "type": "select", "label": "敌人档位",
+                         "options": [["甲", "甲"], ["乙", "乙"], ["丙", "丙"]],
+                         "default": "丙",
+                         "help": "对应游戏里的部队名称后缀。强力敌人出现时仍按该档位选择。"},
+                        {**_run_count_field(), "label": "出阵局数"},
+                        {"key": "stop_on_fatigue", "type": "toggle",
+                         "label": "疲劳到线收工", "default": True}])
 register_script("osaka", "大阪城挖地", "逐层手动行军；没有自动行军，也不会消耗手形。这里的设置只对单跑生效，与一键日课/工作流互不影响",
                 _wrap_inventory("挖地", _build_osaka),
                 params=[_team_field("3"),
@@ -3143,6 +3168,7 @@ _SCRIPT_FLAVOR = {
     "sortie": "正在出阵打图🗡",
     "yosari": "正在提灯照耀的异去探索🏮",
     "kyouka": "正在强化训练里刷评价🎖️",
+    "hyakki": "正在疑似平安京迎击敌人",
     "osaka": "正在大阪城地下咔咔挖土⛏️",
     "sakura": "正在给刀剑男士刷樱花🌸",
     "practice": "正在演练场挑软柿子捏🥊",
