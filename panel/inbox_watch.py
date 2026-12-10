@@ -8,31 +8,70 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime
 
-from touken.runtime_paths import STATUS_DIR
+from touken.runtime_paths import CONFIG_DIR, PANEL_CONFIG_PATH, STATUS_DIR, _write_json
 
 INBOX_TTL_DAYS = 30          # 官方规则：邮件发送至收件箱 30 天后过期消失
 THRESHOLDS = (3, 1)          # 剩 3 天、剩 1 天各喊一次
 _LIST_CAP = 8                # 一条消息最多点名的邮件数，再多折叠成「等 N 封」
 
 STATE_PATH = STATUS_DIR / "inbox_watch.json"
+PREFERENCES_PATH = CONFIG_DIR / "inbox_watch.json"
+SCAN_OUTPUT_PREFIX = "@@MAAMARU_INBOX_SCAN@@"
+_DEFAULTS = {"enabled": True, "time": "12:10", "qq": True, "ntfy": True}
 _TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+
+def _valid_time(value) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", value))
+
+
+def load_preferences() -> dict:
+    """新面板设置优先；没保存过时兼容旧 panel.json 的开关和钟点。"""
+    try:
+        raw = json.loads(PREFERENCES_PATH.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        try:
+            legacy = json.loads(PANEL_CONFIG_PATH.read_text(encoding="utf-8")).get("inbox_watch", {})
+            hour, minute = int(legacy.get("hour", 12)), int(legacy.get("minute", 10))
+            raw = {"enabled": legacy.get("enabled", True), "time": f"{hour:02d}:{minute:02d}"}
+        except (OSError, ValueError, TypeError, AttributeError):
+            raw = {}
+    except (OSError, ValueError):
+        raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    settings = {key: raw[key] if type(raw.get(key)) is bool else _DEFAULTS[key]
+                for key in ("enabled", "qq", "ntfy")}
+    settings["time"] = raw["time"] if _valid_time(raw.get("time")) else _DEFAULTS["time"]
+    return settings
+
+
+def save_preferences(raw) -> dict:
+    if not isinstance(raw, dict) or any(type(raw.get(key)) is not bool
+                                       for key in ("enabled", "qq", "ntfy")):
+        raise ValueError("请检查自动体检和推送开关")
+    if not _valid_time(raw.get("time")):
+        raise ValueError("请选择有效的检查时间")
+    settings = {key: raw[key] for key in _DEFAULTS}
+    _write_json(PREFERENCES_PATH, settings)
+    return settings
 
 
 def load_state(path=STATE_PATH) -> dict:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
         return {}
 
 
 def _save_state(state: dict, path=STATE_PATH) -> None:
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(state, ensure_ascii=False, indent=2),
-                        encoding="utf-8")
+        _write_json(path, state)
     except Exception as exc:
         print(f"[收件箱体检] 状态写入失败（不影响提醒）: {exc}", flush=True)
 
@@ -135,26 +174,35 @@ def process_scan(mails: list[dict], now: float | None = None,
     reminded = {k: v for k, v in reminded.items() if k in live_ids}
 
     due = due_reminders(mails, now, reminded)
+    preferences = load_preferences()
+    push_enabled = send and (preferences["qq"] or preferences["ntfy"])
     for threshold in sorted(due):
         group = due[threshold]
         qq, ntfy = _messages(threshold, group)
-        yield f"[收件箱体检] {ntfy}，已提醒主君"
-        if send:
+        delivered = False
+        if push_enabled:
             try:
                 from .broadcaster import get_broadcaster
                 bc = get_broadcaster()
                 if bc:
-                    bc.announce(qq, ntfy_text=ntfy, title="Maamaru Inbox",
-                                tags="warning", priority="high" if threshold <= 1 else "default")
+                    delivered = bc.announce(qq if preferences["qq"] else None,
+                                            ntfy_text=ntfy if preferences["ntfy"] else None,
+                                            title="Maamaru Inbox", tags="warning",
+                                            priority="high" if threshold <= 1 else "default")
             except Exception as exc:
                 print(f"[收件箱体检] 提醒发送失败: {exc}", flush=True)
+        if not delivered:
+            detail = "推送关闭，仅记录" if not push_enabled else "未送达，下次检查时可重试"
+            yield f"[收件箱体检] {ntfy}（{detail}）"
+            continue
+        yield f"[收件箱体检] {ntfy}，已推送"
         for mail in group:
             seen = reminded.setdefault(str(mail["mailbox_id"]), [])
             for t in THRESHOLDS:
                 if t >= threshold and t not in seen:
                     seen.append(t)
     if not due:
-        yield "[收件箱体检] 没有临期邮件，收件箱很健康"
+        yield "[收件箱体检] 没有需要新提醒的临期邮件"
 
     state = {"scanned_at": now, "pending_count": len(mails),
              "mails": [{**m, "days_left": (round(left, 1) if (left := days_left(m, now)) is not None else None)}

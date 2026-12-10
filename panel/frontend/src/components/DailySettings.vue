@@ -56,7 +56,7 @@ const activityOptions = computed(() => (props.timeline.gameplay_options || []).f
 const enabledCount = computed(() => rows.value.filter(r => r.enabled).length)
 function definition(type: string) { return defs.value.find(d => d.type === type) }
 const activeHasParameters = computed(() => activeRow.value?.nodes.some(node => node.type === 'dismantle' || !!definition(node.type)?.params.length))
-const simpleDescription = computed(() => ({signin: '签到加领取万屋的暖心礼包。', naihanka: '开工后安排内番，已经安排过时自动跳过。', rewards: '领取已完成任务的奖励。', inbox: '领取杂物箱里的物品。', sugar: '日课收工前执行炼糖。'}[activeRow.value?.id || ''] || '无需额外设置，开工后会按顺序处理。'))
+const simpleDescription = computed(() => ({signin: '签到加领取万屋的暖心礼包。', naihanka: '开工后安排内番，已经安排过时自动跳过。', rewards: '领取已完成任务的奖励。', inbox: '领取杂物箱里的物品。', scan: '查看待领邮件的到期时间。提醒渠道在「设置 → 收件箱体检」选择。', sugar: '日课收工前执行炼糖。'}[activeRow.value?.id || ''] || '无需额外设置，开工后会按顺序处理。'))
 function valueFor(node: WorkflowNode, key: string) { return node.params[key] ?? definition(node.type)?.params.find(f => f.key === key)?.default }
 function summary(row: DailyRow) {
   return row.nodes.map(node => {

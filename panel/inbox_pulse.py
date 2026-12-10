@@ -7,18 +7,14 @@
     「收件箱体检」run（自己会开游戏进本丸，翻完一封不领）。
     runner 忙着就下分钟再试，宽限 3 小时，过了就等明天。
 
-开关与钟点写在 panel_config.json（都可省，默认开启）：
-  "inbox_watch": {"enabled": true, "hour": 12, "minute": 10}
+开关与钟点由面板设置保存，未保存时兼容旧 panel.json。
 日课里跑过体检也算数（同一份状态文件），不会一天翻两次收件箱。
 """
 from __future__ import annotations
 
-import json
 import threading
 import time
 from datetime import datetime, timedelta
-
-from touken.runtime_paths import PANEL_CONFIG_PATH
 
 from . import event_reminder, inbox_watch
 
@@ -29,10 +25,9 @@ _TICK_SECONDS = 60
 
 
 def _cfg() -> dict:
-    try:
-        return json.loads(PANEL_CONFIG_PATH.read_text(encoding="utf-8")).get("inbox_watch", {})
-    except Exception:
-        return {}
+    settings = inbox_watch.load_preferences()
+    hour, minute = map(int, settings["time"].split(":"))
+    return {"enabled": settings["enabled"], "hour": hour, "minute": minute}
 
 
 def maybe_autoscan(config_path: str, runner, now: float | None = None) -> str:

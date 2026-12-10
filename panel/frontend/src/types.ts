@@ -570,6 +570,19 @@ export interface DailyReport {
   degraded: string[]
 }
 
+export interface InboxWatchSettings {
+  enabled: boolean
+  time: string
+  qq: boolean
+  ntfy: boolean
+}
+
+export interface InboxWatchStatus {
+  settings: InboxWatchSettings
+  scanned_at: number | null
+  pending_count: number | null
+}
+
 // ---- 活动日历 /api/events ----
 
 export interface EventAnnouncement {

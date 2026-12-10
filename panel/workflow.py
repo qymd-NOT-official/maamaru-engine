@@ -279,12 +279,15 @@ def _run_inbox_scan(agent, params, config_path):
     mails = yield from agent.inbox_scan_stream()
     if mails is None:
         return
-    from .inbox_watch import process_scan
-    yield from process_scan(mails)
+    from .inbox_watch import SCAN_OUTPUT_PREFIX, process_scan
+    if os.environ.get("MAAMARU_WORKER") == "1":
+        yield SCAN_OUTPUT_PREFIX + json.dumps(mails, ensure_ascii=False)
+    else:
+        yield from process_scan(mails)
 
 
 _node("inbox_scan", "收件箱体检",
-      "只读翻一遍待领邮件，快到期的 QQ/手机提醒，一封不领",
+      "查看待领邮件的到期时间。提醒渠道在「设置 → 收件箱体检」选择。",
       "chore", _run_inbox_scan)
 _stream_node("task_rewards", "领任务奖励", "任务页一键领取日常/周常/月常奖励",
              "chore", "claim_task_rewards_stream")
@@ -568,7 +571,7 @@ def _run_node(defn: dict, agent, params: dict, config_path: str):
     return ok, detail
 
 
-def _finale(report, payload):
+def _finale(report, payload, *, notify_report=True):
     """成绩单文本 + ntfy 推送（与日课同款出口）。"""
     yield "========== 工作流成绩单 =========="
     for name, status in report:
@@ -581,6 +584,8 @@ def _finale(report, payload):
     yield f"[工作流] 全部跑完{suffix}"
     if payload is None:
         yield "[工作流] 成绩单落盘失败（不影响跑）"
+    if not notify_report:
+        return
     try:
         from touken.notify import notify_daily_report, notify_destination
         destination = notify_destination()
@@ -641,7 +646,7 @@ def _pause_for_expedition(agent, plan, index, report, remaining=None):
 
 
 def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
-                 resume=None, defer_wait=False, defer_expedition=False):
+                 resume=None, defer_wait=False, defer_expedition=False, notify_report=True):
     """
     流式跑一条工作流。
 
@@ -705,7 +710,7 @@ def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
             yield "【工作流】模拟器没就绪，后面也没法跑，停下"
             report.extend(_skipped_entries(plan[start:]))
             payload = _flush_report(report, finished=True)
-            yield from _finale(report, payload)
+            yield from _finale(report, payload, notify_report=notify_report)
             return False
 
     yield "【工作流】正在连接游戏（创建 Agent）..."
@@ -858,7 +863,7 @@ def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
             yield f"【工作流】⚠️ 收尾导航/Peek 失败（不影响成绩单）: {exc}"
 
     payload = _flush_report(report, finished=True)
-    yield from _finale(report, payload)
+    yield from _finale(report, payload, notify_report=notify_report)
     if after == "sleep" and completed and game_closed:
         def sleep_only(agent, params, config_path):
             yield from agent.logout_stream(kill_game=False, close_emulator=False, sleep_pc=True)

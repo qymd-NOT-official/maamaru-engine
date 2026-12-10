@@ -23,6 +23,7 @@ import uuid
 from pathlib import Path
 from typing import Callable, Generator
 
+from . import inbox_watch
 from .log_store import get_store
 
 
@@ -269,9 +270,17 @@ class ScriptRunner:
                         print(note, flush=True)
                     continue
                 self._last_output = time.time()
-                store.append(run_id, script_name, msg)
-                self._emit(run_id, script_name, msg)
-                print(msg, flush=True)
+                messages = [msg]
+                if msg.startswith(inbox_watch.SCAN_OUTPUT_PREFIX):
+                    try:
+                        mails = json.loads(msg[len(inbox_watch.SCAN_OUTPUT_PREFIX):])
+                        messages = list(inbox_watch.process_scan(mails))
+                    except Exception as exc:
+                        messages = [f"[收件箱体检] 处理检查结果失败: {exc}"]
+                for message in messages:
+                    store.append(run_id, script_name, message)
+                    self._emit(run_id, script_name, message)
+                    print(message, flush=True)
         except Exception as exc:
             err = f"[面板] 收子进程输出时出错: {exc}"
             store.append(run_id, script_name, err)

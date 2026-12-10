@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api } from '../api'
+import type { InboxWatchStatus } from '../types'
 import { startJpBrowser } from '../jpListener'
 import QQStatus from './QQStatus.vue'
 import PanelHeader from './PanelHeader.vue'
+import ParamField from './ParamField.vue'
 import SideNavItem from './SideNavItem.vue'
 import PixelControl from './PixelControl.vue'
 import { applyCompanion, companion, companionOptions } from '../companion'
@@ -12,7 +14,7 @@ import { applyScenery, sceneryOptions } from '../scenery'
 const emit = defineEmits<{ scroll: [event: Event] }>()
 const props = defineProps<{ server?: string }>()
 const isJp = computed(() => props.server === 'jp')
-const selected = ref<'broadcast' | 'appearance' | 'emulator' | 'connection'>(isJp.value ? 'appearance' : 'broadcast')
+const selected = ref<'broadcast' | 'inbox' | 'appearance' | 'emulator' | 'connection'>(isJp.value ? 'appearance' : 'broadcast')
 const loaded = ref(false)
 const connecting = ref(false)
 const probe = ref<Awaited<ReturnType<typeof api.jpBrowserProbe>> | null>(null)
@@ -54,6 +56,20 @@ const emu = ref<any>(null)
 const ready = computed(() => loaded.value && (isJp.value || !!(bot.value && emu.value)))
 const telegramToken = ref('')
 const message = ref('')
+const inbox = ref<InboxWatchStatus | null>(null)
+const inboxBusy = ref(false)
+function setInboxSwitch(key: 'enabled' | 'qq' | 'ntfy', value: unknown) {
+  if (inbox.value) inbox.value.settings[key] = value === true
+}
+async function openInbox() {
+  selected.value = 'inbox'
+  message.value = ''
+  if (inbox.value) return
+  inboxBusy.value = true
+  try { inbox.value = await api.inboxWatch() }
+  catch (error) { message.value = error instanceof Error ? error.message : '收件箱设置读取失败' }
+  finally { inboxBusy.value = false }
+}
 const backdrop = ref('#c4c6b5')
 const scenery = ref('spring')
 const backdropPresets = [
@@ -96,6 +112,11 @@ async function save() {
       return
     } else if (selected.value === 'emulator') {
       await api.saveEmulatorConfig({ adb_address: emu.value.adb_address, performance_mode: emu.value.performance_mode })
+    } else if (selected.value === 'inbox') {
+      if (!inbox.value) return
+      inboxBusy.value = true
+      const result = await api.saveInboxWatch(inbox.value.settings)
+      inbox.value.settings = result.settings
     } else {
       await api.saveBotConfig({
         enabled: bot.value.telegram.enabled || bot.value.qq.enabled,
@@ -108,6 +129,7 @@ async function save() {
     }
     message.value = '设置已保存'
   } catch (e) { message.value = e instanceof Error && e.message ? e.message : '保存失败，请检查面板连接' }
+  finally { inboxBusy.value = false }
 }
 onMounted(async () => {
   try { await load() } catch { message.value = '设置读取失败，请重试' }
@@ -125,8 +147,8 @@ const qqBroadcastEnabled = computed({
 <template>
   <p v-if="!ready && message" role="alert">{{ message }} <button @click="load">重试</button></p>
   <section v-if="ready" class="system-panel" @scroll="emit('scroll', $event)">
-    <PanelHeader variant="page" title="系统设置"  :subtitle="isJp ? '外观与连接' : '播报、外观与连接'"><template #actions><button v-if="selected !== 'connection'" class="primary" @click="save">保存设置</button></template></PanelHeader>
-    <div class="system-layout"><nav class="system-nav"><template v-if="ready"><SideNavItem v-if="!isJp" :active="selected === 'broadcast'" @click="selected = 'broadcast'">播报</SideNavItem><SideNavItem :active="selected === 'appearance'" @click="selected = 'appearance'">外观</SideNavItem><SideNavItem v-if="!isJp" :active="selected === 'emulator'" @click="selected = 'emulator'">模拟器</SideNavItem><SideNavItem v-if="isJp" :active="selected === 'connection'" @click="selected = 'connection'">连接</SideNavItem></template></nav>
+    <PanelHeader variant="page" title="系统设置" :subtitle="isJp ? '外观与连接' : '播报、外观与连接'"><template #actions><button v-if="selected !== 'connection'" class="primary" :disabled="selected === 'inbox' && (inboxBusy || !inbox)" @click="save">保存设置</button></template></PanelHeader>
+    <div class="system-layout"><nav class="system-nav"><template v-if="ready"><SideNavItem v-if="!isJp" :active="selected === 'broadcast'" @click="selected = 'broadcast'">播报</SideNavItem><SideNavItem v-if="!isJp" :active="selected === 'inbox'" @click="openInbox">收件箱体检</SideNavItem><SideNavItem :active="selected === 'appearance'" @click="selected = 'appearance'">外观</SideNavItem><SideNavItem v-if="!isJp" :active="selected === 'emulator'" @click="selected = 'emulator'">模拟器</SideNavItem><SideNavItem v-if="isJp" :active="selected === 'connection'" @click="selected = 'connection'">连接</SideNavItem></template></nav>
       <div class="system-form" :class="`${selected}-form`">
         <template v-if="selected === 'appearance'"><h3>景趣</h3><label>舞台景趣<PixelControl v-model="scenery" as="select" @update:model-value="value => applyScenery(String(value))"><option v-for="option in sceneryOptions" :key="option.value" :value="option.value">{{ option.label }}</option><option value="random">随机景趣</option></PixelControl></label><p>选择后立刻预览，点「保存设置」记住选择。随机景趣每次打开面板选一张，使用期间保持不变。</p><h3>舞台小人</h3><label>刀剑男士<PixelControl :model-value="companion" as="select" @update:model-value="value => applyCompanion(String(value))"><option v-for="option in companionOptions" :key="option.value" :value="option.value">{{ option.label }}</option></PixelControl></label><p>选择后立刻上岗，点「保存设置」记住选择。小狐狸会继续陪着他。</p><h3>庭院背景色</h3><div class="swatch-row"><button v-for="preset in backdropPresets" :key="preset.value" type="button" class="swatch" :class="{ active: backdrop === preset.value }" :style="{ background: preset.value }" :title="preset.name" :aria-label="preset.name" @click="pickBackdrop(preset.value)"></button><label class="swatch-custom"><input v-model="backdrop" type="color" @input="pickBackdrop(backdrop)" />自定义</label></div><p>点色块立刻试穿，点「保存设置」让它记住。和纸、像素两个主题共用这块背景。</p></template>
         <template v-else-if="selected === 'emulator'"><h3>模拟器</h3><label>ADB 地址<PixelControl v-model="emu.adb_address" :placeholder="emu.default_address" /></label><p>留空表示自动探测；手动填写后脚本会固定连接这个地址。MuMu 多开时端口是 16384 + 32 × 实例号（例如二号实例是 16416）。改动在下次运行脚本时生效。</p>
@@ -158,6 +180,33 @@ const qqBroadcastEnabled = computed({
           <details v-if="clickProbe?.steps?.length"><summary>查看测试步骤与耗时</summary><p v-for="(step, index) in clickProbe.steps" :key="index">{{ step.stage }}：{{ step.seconds }} 秒</p></details>
           <p>截图只在标定时显示，不写入磁盘。画面变化不自动判为进入结成，测试结束后请亲自核对。关闭麻麻露后测试不会继续。</p>
         </template>
+        <template v-else-if="selected === 'inbox'">
+          <h3>收件箱体检</h3>
+          <p class="inbox-intro">查看游戏收件箱里待领邮件的到期时间。检查时只翻看，邮件仍由你领取。</p>
+          <template v-if="inbox">
+            <p v-if="inbox.scanned_at != null">上次检查 {{ new Date(inbox.scanned_at * 1000).toLocaleString('zh-CN') }}<template v-if="inbox.pending_count != null"> · 当时有 {{ inbox.pending_count }} 封待领</template></p>
+            <p v-else>还没有检查记录。</p>
+            <div class="inbox-controls">
+              <fieldset :disabled="inboxBusy">
+                <legend>每天自动检查</legend>
+                <ParamField :field="{ key: 'enabled', type: 'toggle', label: '定时检查' }"
+                  :model-value="inbox.settings.enabled" @update:model-value="setInboxSwitch('enabled', $event)" />
+                <label>检查时间<input v-model="inbox.settings.time" type="time" :disabled="!inbox.settings.enabled" /></label>
+                <p>按电脑时间运行，必要时会打开游戏。关闭后仍可手动检查；日课里的体检在「一键日课」单独勾选。</p>
+              </fieldset>
+              <fieldset :disabled="inboxBusy">
+                <legend>临期提醒</legend>
+                <ParamField :field="{ key: 'qq', type: 'toggle', label: 'QQ 提醒' }"
+                  :model-value="inbox.settings.qq" @update:model-value="setInboxSwitch('qq', $event)" />
+                <ParamField :field="{ key: 'ntfy', type: 'toggle', label: 'ntfy 手机推送' }"
+                  :model-value="inbox.settings.ntfy" @update:model-value="setInboxSwitch('ntfy', $event)" />
+                <p>邮件剩 3 天和剩 1 天时各提醒一次，沿用「播报」里启用的渠道。两个开关都关时只记日志。</p>
+              </fieldset>
+            </div>
+          </template>
+          <p v-else-if="inboxBusy" role="status">正在读取收件箱设置…</p>
+          <button v-else class="secondary" @click="openInbox">重新读取</button>
+        </template>
         <template v-else><h3>运行播报</h3>
           <label class="check-label"><input v-model="qqBroadcastEnabled" type="checkbox" />QQ 播报</label>
           <div v-if="qqBroadcastEnabled" class="broadcast-channel-settings"><QQStatus /><label>协议端<PixelControl v-model="bot.qq.provider" as="select"><option value="napcat">NapCat</option><option value="snowluma">SnowLuma</option><option value="custom">其他 OneBot 实现</option></PixelControl></label><label>消息接口<PixelControl v-model="bot.qq.snowluma_http" /></label><label>管理页<PixelControl v-model="bot.qq.snowluma_gui_http" /></label><label>接收播报的 QQ<PixelControl :model-value="(bot.qq.admin_qq || []).join(', ')" @update:model-value="bot.qq.admin_qq = $event" /></label><p>QQ 配置修改后需要重启まあ丸。</p></div>
@@ -176,7 +225,15 @@ const qqBroadcastEnabled = computed({
 .system-panel .system-layout { height: 100%; }
 .broadcast-channel-settings { margin: -2px 0 16px 18px; padding: 16px 18px; background: var(--paper-panel); border-left: 3px solid var(--fox-gold); }
 .broadcast-channel-settings > p { margin: 8px 0 0; color: var(--ink-dim); font-size: 12px; }
+.system-panel .inbox-form > p.inbox-intro { padding: 0; border: 0; background: none; }
+.inbox-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-block: 18px; }
+.inbox-controls fieldset { min-width: 0; margin: 0; padding: 12px 16px 16px; border: 1px solid var(--paper-line); border-radius: var(--r-sm); }
+.inbox-controls legend { padding-inline: 5px; font-weight: 700; }
+.inbox-controls p { margin: 6px 0 0; color: var(--ink-dim); font-size: 13px; line-height: 1.55; }
+.inbox-controls input[type='time'] { max-width: 150px; }
 @media (max-width: 720px) {
   .broadcast-channel-settings { margin-left: 0; padding: 14px; }
+  .inbox-controls { grid-template-columns: minmax(0, 1fr); }
+  .system-nav :deep(button) { min-width: max-content; white-space: nowrap; }
 }
 </style>

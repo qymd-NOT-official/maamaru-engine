@@ -104,35 +104,38 @@ class Broadcaster:
 
     # ── 出口 ──
 
-    def _send_qq(self, text: str):
+    def _send_qq(self, text: str) -> bool:
         """狐之助版，私聊所有管理员。没配 sender / 没填 admin_qq 就静默跳过。"""
         if not self._broadcast_cfg()["qq"] or not self._qq:
-            return
+            return False
+        sent = False
         for uid in self._admin_qq():
             try:
-                self._qq.send_private(uid, text)
+                sent = self._qq.send_private(uid, text) or sent
             except Exception as exc:
                 print(f"[播报] QQ 发送失败（{uid}）: {exc}", flush=True)
+        return sent
 
     def _send_ntfy(self, text: str, title: str, tags: str = "fox",
-                   priority: str = "default"):
+                   priority: str = "default") -> bool:
         """事实版手机推送。title 必须 ASCII（notify 模块的坑，中文标题会静默失败）。"""
         if not self._broadcast_cfg()["ntfy"]:
-            return
+            return False
         try:
             from touken.notify import notify
-            notify(text, title=title, tags=tags, priority=priority)
+            return notify(text, title=title, tags=tags, priority=priority)
         except Exception as exc:
             print(f"[播报] ntfy 发送失败: {exc}", flush=True)
+            return False
 
-    def announce(self, qq_text: str, *, ntfy_text: str | None = None,
+    def announce(self, qq_text: str | None, *, ntfy_text: str | None = None,
                  title: str = "Maamaru Notice", tags: str = "fox",
-                 priority: str = "default"):
-        """主动提醒类公共出口（收件箱临期、活动开结束等）：
-        QQ 狐之助版照发；给了 ntfy 文案就顺手推手机，没给就只发 QQ。"""
-        self._send_qq(qq_text)
-        if ntfy_text:
-            self._send_ntfy(ntfy_text, title=title, tags=tags, priority=priority)
+                 priority: str = "default") -> bool:
+        """主动提醒走有文案的渠道，至少一个渠道送达时返回 True。"""
+        qq_sent = self._send_qq(qq_text) if qq_text else False
+        ntfy_sent = self._send_ntfy(ntfy_text, title=title, tags=tags,
+                                    priority=priority) if ntfy_text else False
+        return bool(qq_sent or ntfy_sent)
 
     # ── 事件分类 ──
 
@@ -141,6 +144,9 @@ class Broadcaster:
         script = str(payload.get("script") or "")
         msg = str(payload.get("message") or "")
         run_id = payload.get("run_id")
+
+        if script == "inbox_scan":
+            return  # 单独体检只按收件箱设置提醒临期邮件
 
         # 时刻表到点派遣（scheduler 线程直接 emit，不走 runner）
         if script == "scheduler":

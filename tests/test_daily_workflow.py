@@ -375,7 +375,7 @@ class DailyWorkflowTests(unittest.TestCase):
 
     def test_report_precedes_pc_sleep(self):
         agent = _FakeAgent()
-        def finale(report, payload):
+        def finale(report, payload, *, notify_report=True):
             self.assertTrue(payload["finished"])
             self.assertFalse(any(c[2].get("sleep_pc") for c in agent.calls))
             yield "已记录成绩单"

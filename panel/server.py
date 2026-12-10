@@ -1435,15 +1435,36 @@ def _build_inbox_scan(config_path, params):
              {"type": "inbox_scan", "params": {}}]
     completed = yield from _workflow.run_workflow(
         config_path, nodes, make_agent=_make_agent, after="none",
-        daily_mode=False)
+        daily_mode=False, notify_report=False)
     if completed is False:
         raise FlowAborted("收件箱体检未完成")
 
 
 register_script("inbox_scan", "收件箱体检",
-                "只读翻一遍待领邮件，快到期的 QQ/手机提醒，一封不领；"
-                "每天到点也会自动查一次",
+                "检查游戏里待领邮件的到期时间，结果记入日志。可在「设置 → 收件箱体检」"
+                "设定自动检查和临期提醒。检查时只查看邮件。",
                 _build_inbox_scan, params=[])
+
+
+@app.get("/api/inbox-watch")
+async def api_get_inbox_watch():
+    from .inbox_watch import load_preferences, load_state
+    state = load_state()
+    return {"settings": load_preferences(), "scanned_at": state.get("scanned_at"),
+            "pending_count": state.get("pending_count")}
+
+
+@app.put("/api/inbox-watch")
+async def api_save_inbox_watch(request: Request):
+    if _ledger_mode():
+        raise HTTPException(403, "纯净账房模式不设置游戏自动任务")
+    from .inbox_watch import save_preferences
+    try:
+        return {"settings": save_preferences(await request.json())}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 register_script("snapshot", "库存快照",
                 "手动拍一次完整家底（含小判）刷新看板；日常已由锻刀收工顺手拍+顶栏顺路更新覆盖，想立刻刷新看板才用",
                 _wrap_inventory("库存", _build_simple("status_snapshot_stream"),

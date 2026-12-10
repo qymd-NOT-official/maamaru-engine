@@ -1,6 +1,9 @@
 """收件箱临期提醒：30 天保存期、两档阈值、每封每档只喊一次。"""
 import json
 from datetime import datetime
+from unittest.mock import Mock
+
+import pytest
 
 from panel import inbox_watch
 from panel.daily_workflow import make_template
@@ -45,16 +48,42 @@ def test_three_day_reminder_does_not_silence_the_one_day_one():
     assert inbox_watch.due_reminders([three], NOW, {"b": [3]}) == {}
 
 
-def test_first_scan_at_one_day_marks_both_thresholds(tmp_path):
+def test_first_delivered_alert_at_one_day_marks_both_thresholds(tmp_path, monkeypatch):
+    from panel import broadcaster
+    channel = Mock()
+    channel.announce.return_value = True
+    monkeypatch.setattr(broadcaster, "get_broadcaster", lambda: channel)
+    monkeypatch.setattr(inbox_watch, "load_preferences", lambda: {"qq": True, "ntfy": False})
     state = tmp_path / "state.json"
     one = mail(inbox_at="2026-10-16 12:00:00")
-    lines = list(inbox_watch.process_scan([one], NOW, path=state, send=False))
-    assert any("已提醒主君" in line for line in lines)
+    lines = list(inbox_watch.process_scan([one], NOW, path=state))
+    assert any("已推送" in line for line in lines)
+    assert channel.announce.call_args.args[0]
+    assert channel.announce.call_args.kwargs["ntfy_text"] is None
     saved = json.loads(state.read_text(encoding="utf-8"))
     assert sorted(saved["reminded"]["100"]) == [1, 3]
     # 紧接着再查一次：没新邮件临期，安静
-    lines = list(inbox_watch.process_scan([one], NOW + 60, path=state, send=False))
-    assert any("没有临期邮件" in line for line in lines)
+    lines = list(inbox_watch.process_scan([one], NOW + 60, path=state))
+    assert any("没有需要新提醒的临期邮件" in line for line in lines)
+    assert channel.announce.call_count == 1
+
+
+@pytest.mark.parametrize("ntfy", [False, True])
+def test_muted_or_failed_alert_stays_pending(tmp_path, monkeypatch, ntfy):
+    from panel import broadcaster
+    channel = Mock()
+    channel.announce.return_value = False
+    monkeypatch.setattr(broadcaster, "get_broadcaster", lambda: channel)
+    monkeypatch.setattr(inbox_watch, "load_preferences", lambda: {"qq": False, "ntfy": ntfy})
+    state = tmp_path / "inbox.json"
+    lines = list(inbox_watch.process_scan([mail(inbox_at="2026-10-16 12:00:00")], NOW, path=state))
+    assert inbox_watch.load_state(state)["reminded"] == {}
+    assert any(("未送达" if ntfy else "推送关闭") in line for line in lines)
+    if ntfy:
+        assert channel.announce.call_args.args == (None,)
+        assert channel.announce.call_args.kwargs["ntfy_text"]
+    else:
+        channel.announce.assert_not_called()
 
 
 def test_process_scan_records_summary_and_prunes_gone_mails(tmp_path):
@@ -104,3 +133,66 @@ def test_scan_registered_everywhere_and_old_users_untouched():
     saved = {"params": {"daily": {"steps": ["登录", "签到"]}}}
     template = make_template(saved, {}, server._DAILY_STEPS)
     assert not any(node["type"] == "inbox_scan" for node in template["nodes"])
+
+
+def test_inbox_settings_api_keeps_legacy_clock_and_saves_separately(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from panel import server
+    legacy = tmp_path / "panel.json"
+    contents = '{"inbox_watch":{"enabled":false,"hour":8,"minute":5},"bot":{"example":"keep"}}'
+    legacy.write_text(contents, encoding="utf-8")
+    monkeypatch.setattr(inbox_watch, "PANEL_CONFIG_PATH", legacy)
+    monkeypatch.setattr(inbox_watch, "PREFERENCES_PATH", tmp_path / "inbox_watch.json")
+    monkeypatch.setattr(inbox_watch, "load_state", lambda: {})
+    monkeypatch.setattr(server, "_ledger_mode", lambda: False)
+    client = TestClient(server.app)
+    settings = client.get("/api/inbox-watch").json()["settings"]
+    assert settings == {"enabled": False, "time": "08:05", "qq": True, "ntfy": True}
+    saved = {**settings, "time": "14:30", "qq": False, "ntfy": False}
+    assert client.put("/api/inbox-watch", json=saved).json() == {"settings": saved}
+    assert client.put("/api/inbox-watch", json={**saved, "time": "25:60"}).status_code == 400
+    assert client.get("/api/inbox-watch").json()["settings"] == saved
+    assert legacy.read_text(encoding="utf-8") == contents
+
+
+def test_worker_relays_scan_to_panel_without_dispatching_it(monkeypatch):
+    from panel import workflow
+    from types import SimpleNamespace
+
+    def scan():
+        yield "checked"
+        return [mail()]
+
+    monkeypatch.setenv("MAAMARU_WORKER", "1")
+    process = Mock()
+    monkeypatch.setattr(inbox_watch, "process_scan", process)
+    output = list(workflow._run_inbox_scan(SimpleNamespace(inbox_scan_stream=scan), {}, "cfg"))
+    assert output[0] == "checked"
+    assert json.loads(output[1].removeprefix(inbox_watch.SCAN_OUTPUT_PREFIX)) == [mail()]
+    process.assert_not_called()
+
+
+def test_runner_processes_worker_scan_and_logs_only_result(monkeypatch):
+    from panel import script_runner, workflow_waits
+    from touken import telemetry
+
+    mails = [mail()]
+    message = "[收件箱体检] 剩余邮件已记录"
+    store = Mock()
+    monkeypatch.setattr(script_runner, "get_store", lambda: store)
+    monkeypatch.setattr(workflow_waits, "finish", Mock())
+    stats = Mock()
+    stats.run_summary.return_value = None
+    monkeypatch.setattr(telemetry, "get_telemetry_store", lambda: stats)
+    process = Mock(return_value=iter([message]))
+    monkeypatch.setattr(inbox_watch, "process_scan", process)
+    child = Mock()
+    child.stdout = [inbox_watch.SCAN_OUTPUT_PREFIX + json.dumps(mails)]
+    child.wait.return_value = 0
+
+    script_runner.ScriptRunner()._pump(child, "test-inbox", "inbox_scan")
+
+    process.assert_called_once_with(mails)
+    assert store.append.call_args_list[0].args == ("test-inbox", "inbox_scan", message)
+    assert all(not call.args[2].startswith(inbox_watch.SCAN_OUTPUT_PREFIX)
+               for call in store.append.call_args_list)

@@ -1,6 +1,6 @@
 import type { TrainingOverviewResponse, TrainingHistoryResponse, InternalAffairsResponse, DropStatsResponse, ForgeHistoryResponse, EventPointsListResponse, EventPointsTimelineResponse, SwordJournalResponse } from './types'
 import type { EventGoalResult, EventTimelineReport, EventsCalendar, FlowBuiltinDef, FlowLabFlow, FlowStep, FlowStepDef, FlowTestResult, HomeLayout, HomeLayoutEntry, Incident, LedgerImportPreview, LedgerOnboarding, ManualInventory, ManualSession, PlanningReport, ResourceLedger, ScriptInfo, ScriptParams, ScriptsResponse, SwordAnnotationBody, SwordArchiveAnnotation, SwordArchiveResponse, SwordInventoryResponse, TemplateLabAdoptResult, TemplateLabCaptureResult, TemplateLabCodeRoi, TemplateLabCropResult, TemplateLabDraft, TemplateLabOcrTestResult, TemplateLabRectXyxy, TemplateLabRoi, TemplateLabSession, TemplateLabStatus, TemplateLabVerifyResult, WorkflowNodeDef, WorkflowPreset } from './types'
-import type { DailyReport, JpListenerStatus } from './types'
+import type { DailyReport, InboxWatchSettings, InboxWatchStatus, JpListenerStatus } from './types'
 import type { EventBriefingResponse, BriefingFormationSaveBody, EventGuideEntry } from './types'
 
 import type { HonmaruHomeData, HonmaruProfile, HonmaruNote, HonmaruSituation, WorkflowIdentity } from './types'
@@ -23,6 +23,10 @@ async function optionalRecord<T>(url: string): Promise<T | null> {
 }
 
 export const api = {
+  inboxWatch: () => request<InboxWatchStatus>('/api/inbox-watch'),
+  saveInboxWatch: (settings: InboxWatchSettings) => request<{settings: InboxWatchSettings}>('/api/inbox-watch', {
+    method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(settings),
+  }),
   trainingOverview: (server = '') => optionalRecord<TrainingOverviewResponse>(`/api/data/training/overview${server ? `?server=${server}` : ''}`),
   trainingHistory: (id: number, server = '') => optionalRecord<TrainingHistoryResponse>(`/api/data/training/history/${id}${server ? `?server=${server}` : ''}`),
   internalAffairs: (server = '') => optionalRecord<InternalAffairsResponse>(`/api/data/training/internal-affairs${server ? `?server=${server}` : ''}`),
