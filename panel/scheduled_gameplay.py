@@ -7,7 +7,7 @@ from datetime import datetime
 
 from touken import event_timeline as events
 
-SCRIPTS = ("raid", "hanafuda", "osaka", "edocastle", "pumpkin", "sortie", "yosari",
+SCRIPTS = ("hyakki", "raid", "hanafuda", "osaka", "edocastle", "pumpkin", "sortie", "yosari",
            "kyouka")
 COUNT_KEYS = {"runs", "rounds", "loops", "floors", "max_runs", "refill_run_limit"}
 
@@ -71,7 +71,11 @@ def spec(script: str) -> dict:
     params = merged_params(script)
     settings = {key: value for key, value in params.items() if key not in COUNT_KEYS}
     formation = None
-    team = settings.get("team_no", "3")
+    if script == "hyakki":
+        settings.pop("team_no", None)
+        team = 1
+    else:
+        team = settings.get("team_no", "3")
     if isinstance(team, str) and team.startswith("preset:"):
         formation = next((item for item in load_formations() if item.get("id") == team[7:]), None)
         team = formation.get("target_team") if formation else None

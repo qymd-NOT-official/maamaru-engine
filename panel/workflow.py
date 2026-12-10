@@ -611,7 +611,8 @@ class WorkflowFailed(Exception):
 _COUNT_KEYS = {'raid': ('runs', 'rounds'), 'yosari': ('runs', 'loops'),
                'sortie': ('runs', 'loops'), 'edocastle': ('runs', 'max_runs'),
                'hanafuda': ('runs', 'max_runs'), 'osaka': ('runs', 'floors'),
-               'pumpkin': ('runs', 'max_skips'), 'kyouka': ('runs', 'loops')}
+               'pumpkin': ('runs', 'max_skips'), 'kyouka': ('runs', 'loops'),
+               'hyakki': ('runs',)}
 
 
 def _count_keys(node):

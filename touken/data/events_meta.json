@@ -1,4 +1,18 @@
 {
+  "对百鬼夜行迎击作战": {
+    "mechanics": "hyakki",
+    "start_date": "2026-12-10",
+    "end_date": "2026-12-24",
+    "start_at": "2026-12-10T10:00:00+08:00",
+    "end_at": "2026-12-24T05:00:00+08:00",
+    "ticket_price": 300,
+    "daily_free_tickets": 6,
+    "ticket_cap": 6,
+    "refill_hours": [5, 17],
+    "refill_amount": 3,
+    "planning_message": "每天 05:00 和 17:00 各补充 3 张通行令牌。可在一键日课的当期活动设定出阵局数。",
+    "note": "国服首次开放。活动时间以国服活动 Wiki 与游戏内活动首页为准。第一部队出阵，可选高、中、低迎击路线及甲、乙、丙敌人档位。"
+  },
   "对大规模作战强化计划": {
     "mechanics": "kyouka",
     "start_date": "2026-11-26",

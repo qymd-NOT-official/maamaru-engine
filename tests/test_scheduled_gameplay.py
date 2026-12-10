@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from panel import day_conductor as dc, day_plan as dp, scheduled_gameplay as gp, server
+from touken.advisor import load_event_cards
 from touken.flow_control import FlowAborted
 
 DAY = 2_000_000_000
@@ -44,7 +45,11 @@ def test_worker_uses_saved_settings_overrides_only_count(script):
     assert [node["type"] for node in captured] == ["boot_emulator", "login", script]
     effective = captured[-1]["params"]
     assert effective["runs"] == 7
-    assert effective["team_no"] == "2"
+    if script == "hyakki":
+        assert current["team_no"] == 1
+        assert "team_no" not in effective
+    else:
+        assert effective["team_no"] == "2"
     assert effective["rotate_captain"] is True
     assert effective["auto_refill"] is False
     assert effective["use_koban_refill"] is False
@@ -163,6 +168,23 @@ def test_kyouka_is_schedulable_during_its_event_window():
     # 收摊后不再开放；没对上名字的日历证据也不开口
     assert gp.event_window("kyouka", cards, [], now + 86400 * 20) is None
     assert gp.event_window("kyouka", {}, [], now) is None
+
+
+def test_hyakki_daily_catalog_uses_live_event_window_and_registered_node(tmp_path):
+    name = "对百鬼夜行迎击作战"
+    cards = load_event_cards(tmp_path)
+    start = datetime.fromisoformat("2026-12-10T10:00:00+08:00").timestamp()
+    end = datetime.fromisoformat("2026-12-24T05:00:00+08:00").timestamp()
+    assert name in cards
+    with patch.object(server, "_load_events_calendar", return_value=({}, None)), \
+            patch("touken.advisor.load_event_cards", return_value=cards):
+        for when, available in [(start - 1, False), (start, True), (end - 1, True), (end, False)]:
+            option = next(item for item in gp.catalog(when) if item["script"] == "hyakki")
+            assert option["available"] is available
+        assert next(item for item in gp.catalog(start) if item["script"] == "hyakki")["end_at"] == end
+    node = server._workflow.NODE_REGISTRY["hyakki"]
+    assert node["params"] == server._SCRIPTS["hyakki"]["params"]
+    assert server._workflow._count_keys({"type": "hyakki", "params": {}}) == ("runs",)
 
 
 def test_event_windows_advance_and_permanent_gameplay_stays_available():

@@ -7,7 +7,7 @@ import ParamField from './ParamField.vue'
 import SwordListDrawer from './SwordListDrawer.vue'
 import { matchesRule } from '../visibility'
 import { raidDayRecommendation } from './report/planningLinkModel'
-import { compileDaily, dailyRows, listJumpDraft, makeNode, scheduleFlagsOf, withRecommendedRuns, type DailyRow } from './dailySettingsModel'
+import { activityTypes, compileDaily, dailyRows, listJumpDraft, makeNode, scheduleFlagsOf, withRecommendedRuns, type DailyRow } from './dailySettingsModel'
 import type { DayTimeline, WorkflowNode, WorkflowNodeDef, WorkflowPreset } from '../types'
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T }
 const props = defineProps<{timeline: DayTimeline}>()
@@ -79,7 +79,7 @@ async function load() {
     listJumpDraft.value = null
     if (!preset.value) throw new Error('默认日课没有加载出来，请重试')
     const previousActivity = preset.value.daily_ui?.rows.find(row => row.id === 'activity')?.nodes[0]?.type
-      || preset.value.nodes.find(node => ['raid', 'osaka', 'edocastle', 'hanafuda', 'pumpkin', 'kyouka'].includes(node.type))?.type
+      || preset.value.nodes.find(node => activityTypes.includes(node.type))?.type
       || String(preset.value.nodes.find(node => node.type === 'daily_sortie')?.params.sortie_mode || '')
     rows.value = dailyRows(preset.value, defs.value, activityOptions.value.map(option => option.script))
     tail.value = clone(preset.value.nodes.filter(n => ['snapshot', 'ledger_sync'].includes(n.type)))
@@ -93,7 +93,10 @@ async function load() {
     const currentActivity = rows.value.find(row => row.id === 'activity')?.nodes[0]?.type
     const changed = !!previousActivity && !!currentActivity && previousActivity !== currentActivity
     if (currentActivity !== 'raid') { useRecommendedRuns.value = false; manualActivityParams.value = null }
-    activityNotice.value = changed ? `原来的${definition(previousActivity)?.label || previousActivity}已不在当期活动中，已切换为${definition(currentActivity!)?.label || currentActivity}。部队保留，其余使用新活动默认设置；请确认后保存。` : ''
+    const newActivity = rows.value.find(row => row.id === 'activity')?.nodes[0]
+    const teamNotice = currentActivity === 'hyakki' ? '百鬼夜行固定使用第一部队。'
+      : newActivity?.params.team_no != null ? '请核对出阵部队。' : ''
+    activityNotice.value = changed ? `原来的${definition(previousActivity)?.label || previousActivity}已不在当期活动中，已切换为${definition(currentActivity!)?.label || currentActivity}。${teamNotice}请确认设置后保存。` : ''
     savedSignature.value = changed ? '' : settingsSignature.value
   } catch (err) { message.value = err instanceof Error ? err.message : '日课加载失败' }
   finally { loading.value = false }

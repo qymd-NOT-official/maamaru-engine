@@ -38,6 +38,7 @@ SCRIPT_EVENT_MAP = {
     "edocastle": ["江户城潜入调查"],
     "hanafuda": ["秘宝之里"],
     "kyouka": ["对大规模作战强化计划"],
+    "hyakki": ["对百鬼夜行迎击作战"],
 }
 
 # “待确认日期”只承担可规划活动的兜底，不展示景趣、礼包、便利道具等
@@ -45,7 +46,7 @@ SCRIPT_EVENT_MAP = {
 # 新版爬虫会带完整小节标题，可用“活动/开启”等语义进一步确认。
 _PLANNABLE_NAME_RE = re.compile(
     r"江户城|大阪城|联队战|秘宝之里|战术强化训练|大作战|地下城|"
-    r"特命调查|夜花夺还|对大侵寇|连队战")
+    r"特命调查|夜花夺还|对大侵寇|连队战|对百鬼夜行迎击作战")
 _PLANNABLE_SECTION_RE = re.compile(
     r"活动|开启|调查|联队战|大阪城|秘宝之里|战术强化训练|大作战")
 _NON_PLANNABLE_RE = re.compile(

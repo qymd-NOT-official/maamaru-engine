@@ -14,6 +14,7 @@ import threading
 import time
 import traceback
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from urllib.parse import quote
 
@@ -736,7 +737,7 @@ def _build_kyouka(agent, config_path, params):
         stop_on_fatigue=_bool(params.get("stop_on_fatigue", True)))
 
 
-def _build_hyakki(agent, config_path, params):
+def _build_hyakki(agent, config_path, params, *, preserve_scene_on_failure=True):
     from touken.flow_control import FlowAborted
     try:
         yield from agent.hyakki_stream(
@@ -748,7 +749,8 @@ def _build_hyakki(agent, config_path, params):
             rotate_captain_margin=_i(params, "rotate_captain_margin", 10),
             auto_refill=_bool(params.get("auto_refill", False)))
     except FlowAborted:
-        agent._preserve_game_scene = True
+        if preserve_scene_on_failure:
+            agent._preserve_game_scene = True
         raise
 
 
@@ -1670,6 +1672,7 @@ for _wf_script, _wf_builder in (
         ("practice", _build_practice), ("raid", _build_raid),
         ("edocastle", _build_edocastle), ("sortie", _build_sortie),
         ("yosari", _build_yosari), ("kyouka", _build_kyouka),
+        ("hyakki", partial(_build_hyakki, preserve_scene_on_failure=False)),
         ("osaka", _build_osaka),
         ("pumpkin", _build_pumpkin), ("sakura", _build_sakura),
         ("hanafuda", _build_hanafuda)):

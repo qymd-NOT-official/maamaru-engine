@@ -16,13 +16,13 @@ export function makeNode(type: string, defs: WorkflowNodeDef[]): WorkflowNode {
   const def = defs.find(d => d.type === type)
   return {type, params: Object.fromEntries((def?.params || []).filter(f => f.type !== 'note').map(f => [f.key, clone(f.default ?? '')]))}
 }
-const activityTypes = ['raid', 'osaka', 'edocastle', 'hanafuda', 'pumpkin', 'kyouka']
+export const activityTypes = ['raid', 'osaka', 'edocastle', 'hanafuda', 'pumpkin', 'kyouka', 'hyakki']
 function currentActivity(rows: DailyRow[], defs: WorkflowNodeDef[], available: string[]): DailyRow[] {
   const row = rows.find(r => r.id === 'activity')
   if (row && available.length && !available.includes(row.nodes[0]?.type || '')) {
     const node = makeNode(available[0]!, defs)
     const team = row.nodes[0]?.params.team_no
-    if (team != null) node.params.team_no = team
+    if (team != null && 'team_no' in node.params) node.params.team_no = team
     row.nodes = [node]
   }
   return rows

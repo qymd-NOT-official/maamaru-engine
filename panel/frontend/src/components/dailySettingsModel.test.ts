@@ -22,11 +22,38 @@ describe('日课分组执行', () => {
   const preset: WorkflowPreset = {id:'builtin-daily',name:'日课',nodes:[],daily_ui:{startTime:'',rows:[
    {id:'activity',label:'当期活动',enabled:true,nodes:[{type:'raid',params:{team_no:'3',runs:20,map_no:4,auto_refill:true}}]},
   ]}}
-  const defs = [...definitions,{type:'osaka',label:'大阪城',desc:'',category:'battle',params:[{key:'floors',type:'number',label:'次数',default:1}]}] as WorkflowNodeDef[]
+  const defs = [...definitions,{type:'osaka',label:'大阪城',desc:'',category:'battle',params:[
+   {key:'floors',type:'number',label:'次数',default:1},
+   {key:'team_no',type:'select',label:'部队',default:'2'},
+  ]}] as WorkflowNodeDef[]
   const row = dailyRows(preset,defs,['osaka']).find(r=>r.id==='activity')!
   expect(row.enabled).toBe(true)
   expect(row.nodes).toEqual([{type:'osaka',params:{floors:1,team_no:'3'}}])
   expect(preset.daily_ui!.rows[0]!.nodes[0]!.type).toBe('raid')
+ })
+ it('南瓜换期到百鬼夜行时保留勾选，不沿用旧部队和小判设置', () => {
+  const pumpkin = {type:'pumpkin',params:{team_no:'3',runs:4,auto_refill:true}}
+  const savedRow = {id:'activity',label:'当期活动',enabled:false,nodes:[pumpkin]}
+  const preset: WorkflowPreset = {id:'builtin-daily',name:'日课',nodes:[],daily_ui:{startTime:'',rows:[savedRow]}}
+  const defs = [...definitions,{type:'hyakki',label:'百鬼夜行',desc:'',category:'battle',params:[
+   {key:'route',type:'select',label:'迎击路线',default:'低'},
+   {key:'runs',type:'number',label:'出阵局数',default:1},
+   {key:'auto_refill',type:'toggle',label:'是否补充手形',default:false},
+  ]}] as WorkflowNodeDef[]
+  const row = dailyRows(preset,defs,'hyakki').find(r=>r.id==='activity')!
+  expect(row.enabled).toBe(false)
+  expect(row.nodes).toEqual([{type:'hyakki',params:{route:'低',runs:1,auto_refill:false}}])
+  expect(compileDaily([row],[]).map(n=>n.type)).toEqual(['boot_emulator','login'])
+  expect(compileDaily([{...row,enabled:true}],[]).at(-1)).toEqual(row.nodes[0])
+  expect(savedRow.nodes).toEqual([pumpkin])
+ })
+ it('旧日课已保存的百鬼夜行节点留在当期活动，不重复执行', () => {
+  const node = {type:'hyakki',params:{route:'高',enemy:'甲',runs:5}}
+  const preset: WorkflowPreset = {id:'builtin-daily',name:'日课',nodes:[node]}
+  const rows = dailyRows(preset,definitions,'hyakki')
+  expect(rows.find(r=>r.id==='activity')?.nodes).toEqual([node])
+  expect(rows.some(r=>r.id==='custom')).toBe(false)
+  expect(compileDaily(rows,[]).filter(n=>n.type==='hyakki')).toEqual([node])
  })
  it('重开保留已保存的大阪城参数，活动信息未知时也不擅改', () => {
   const node = {type:'osaka',params:{team_no:'2',floors:60,target_floor:88,repair_threshold:'heavy'}}
