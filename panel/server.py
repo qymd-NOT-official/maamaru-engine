@@ -746,8 +746,7 @@ def _build_hyakki(agent, config_path, params):
             stop_on_fatigue=_bool(params.get("stop_on_fatigue", True)),
             rotate_captain=_bool(params.get("rotate_captain", False)),
             rotate_captain_margin=_i(params, "rotate_captain_margin", 10),
-            auto_refill=_bool(params.get("auto_refill", False)),
-            max_buys=max(0, _i(params, "max_buys", 3)))
+            auto_refill=_bool(params.get("auto_refill", False)))
     except FlowAborted:
         agent._preserve_game_scene = True
         raise
@@ -1268,7 +1267,7 @@ register_script("kyouka", "强化训练", "对大规模作战强化计划：评�
                         {"key": "stop_on_fatigue", "type": "toggle",
                          "label": "疲劳到线收工", "default": True,
                          "help": "出阵前读全队疲劳，最低值到线（默认 20）就安全收工；虚拟伤害不碎刀，但疲劳照攒。"}])
-register_script("hyakki", "百鬼夜行", "第一部队出阵。可开启自动换队长，或在令牌耗尽后按上限补充。",
+register_script("hyakki", "百鬼夜行", "第一部队出阵。可开启自动换队长，或在令牌耗尽后自动补充。",
                 _wrap_inventory("百鬼夜行", _build_hyakki),
                 params=[{"key": "route", "type": "select", "label": "迎击路线",
                          "options": [["高", "高难度"], ["中", "中难度"], ["低", "低难度"]],
@@ -1278,11 +1277,8 @@ register_script("hyakki", "百鬼夜行", "第一部队出阵。可开启自动�
                          "default": "丙",
                          "help": "对应游戏里的部队名称后缀。强力敌人出现时仍按该档位选择。"},
                         {**_run_count_field(), "label": "出阵局数"},
-                        {**_ticket_refill_field(), "label": "自动补充通行令牌",
-                         "help": "已有令牌用完后才补，每次买 1 张，花 300 小判。"},
-                        {"key": "max_buys", "type": "number", "label": "本次最多补几张",
-                         "min": 1, "max": 99, "default": 3,
-                         "visibleWhen": {"key": "auto_refill", "is": True}},
+                        {**_ticket_refill_field(), "label": "是否补充手形",
+                         "help": "开启后，已有通行令牌用完才补，每次花 300 小判补 1 张，直到完成设定的出阵局数。关闭后，令牌用完就收工。"},
                         *_captain_rotation_fields(),
                         {"key": "stop_on_fatigue", "type": "toggle",
                          "label": "队员疲劳过低时收工", "default": True,

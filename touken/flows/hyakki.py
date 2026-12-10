@@ -51,8 +51,7 @@ class HyakkiMixin(KyoukaMixin):
         return before is not None and after is not None and before - after == _TICKET_PRICE
 
     def hyakki_stream(self, route="低", enemy="丙", max_rounds=1, stop_on_fatigue=True,
-                      rotate_captain=False, rotate_captain_margin=10, auto_refill=False,
-                      max_buys=3):
+                      rotate_captain=False, rotate_captain_margin=10, auto_refill=False):
         if route not in _ROUTE_CARDS or enemy not in _ENEMY_CARDS:
             raise FlowAborted("百鬼夜行的迎击路线或敌人档位无效")
         shared = self.config.get("kyouka", {})
@@ -107,7 +106,6 @@ class HyakkiMixin(KyoukaMixin):
                 raise FlowAborted("没打开迎击路线，已留图")
 
         self.set_progress("hyakki")
-        bought = 0
         for index in range(max_rounds):
             if self._expedition_takeover_requested():
                 self._expedition_takeover_remaining = max_rounds - index
@@ -119,9 +117,8 @@ class HyakkiMixin(KyoukaMixin):
             if not self._hyakki_route_page():
                 raise FlowAborted("迎击路线页面已变化")
             if tokens == 0:
-                if not auto_refill or bought >= max_buys:
-                    reason = "，已到补票上限" if auto_refill else ""
-                    yield f"{_TAG} 通行令牌用完了{reason}，本次打了 {index} 局，收工"
+                if not auto_refill:
+                    yield f"{_TAG} 通行令牌用完了，本次打了 {index} 局，收工"
                     return
                 if not (yield from self._kyouka_refill_stream(
                     cfg, verify_purchase=self._hyakki_verify_purchase,
@@ -129,7 +126,6 @@ class HyakkiMixin(KyoukaMixin):
                 )):
                     self._save_kyouka_failure_frame("refill_unconfirmed", activity_id="hyakki")
                     raise FlowAborted("补票结果未确认，已留图")
-                bought += 1
                 self._record_ticket_refill(cfg, _TAG)
                 tokens = self._hyakki_tokens(cfg)
                 if not tokens or not self._hyakki_route_page():

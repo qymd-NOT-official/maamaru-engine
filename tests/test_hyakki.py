@@ -53,14 +53,36 @@ def test_existing_reserve_does_not_trigger_purchase_and_rotation_uses_safe_depar
     assert agent._safe_depart_stream.call_args.kwargs["rotate_captain_margin"] == 5
 
 
-@pytest.mark.parametrize("auto_refill,max_buys", [(False, 3), (True, 0)])
-def test_empty_wallet_respects_refill_switch_and_limit(agent, auto_refill, max_buys):
+def test_empty_wallet_stops_when_refill_is_disabled(agent):
     agent._hyakki_tokens = Mock(return_value=0)
     agent._kyouka_refill_stream = Mock()
 
-    assert "令牌用完" in list(agent.hyakki_stream(auto_refill=auto_refill, max_buys=max_buys))[-1]
+    assert "令牌用完" in list(agent.hyakki_stream(auto_refill=False))[-1]
     agent._kyouka_refill_stream.assert_not_called()
     agent._click_point.assert_not_called()
+
+
+def test_auto_refill_buys_as_needed_until_requested_rounds_finish(agent):
+    def successful_step(result):
+        yield from ()
+        return result
+
+    agent._hyakki_tokens = Mock(side_effect=[0, 1, 1] * 4)
+    agent._kyouka_refill_stream = Mock(side_effect=lambda *args, **kwargs: successful_step(True))
+    agent._safe_depart_stream = Mock(side_effect=lambda *args, **kwargs: successful_step((True, False)))
+    agent._match_departure_prompt = Mock(return_value=True)
+    agent._confirm_departure = Mock(return_value=True)
+    agent._kyouka_wait_battle_result = Mock(side_effect=lambda cfg: successful_step(True))
+    agent._kyouka_read_result = Mock(return_value=(None, None))
+    agent._kyouka_tap_until = Mock(return_value=True)
+    agent.record_event = Mock()
+
+    messages = list(agent.hyakki_stream(max_rounds=4, auto_refill=True, stop_on_fatigue=False))
+
+    assert "全部 4 局跑完" in messages[-1]
+    assert agent._kyouka_refill_stream.call_count == 4
+    assert agent._record_ticket_refill.call_count == 4
+    assert agent.record_event.call_count == 4
 
 
 @pytest.mark.parametrize("quantity,price,paid", [(1, 300, True), (2, 600, False), (1, 500, False)])
