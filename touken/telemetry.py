@@ -1851,6 +1851,8 @@ class TelemetryStore:
                                     e["payload"].get("count") or 0) > 0]
         snapshots = [e for e in events if e["event_type"] == "inventory.captured"]
         peeks = [e for e in events if e["event_type"] == "inventory.peek"]
+        inbox_scan = next((e["payload"] for e in reversed(events)
+                           if e["event_type"] == "inbox.scan_completed"), None)
         attributed_deltas: dict[str, int | float] = {}
         resource_change_count = 0
         for event in events:
@@ -1921,6 +1923,7 @@ class TelemetryStore:
             "resource_change_count": resource_change_count,
             "inventory_observation": (peeks[-1]["payload"] if peeks else None),
             "inventory_observation_count": len(peeks),
+            "inbox_scan": inbox_scan,
             "has_resource_comparison": bool(before and after) or bool(koban_science),
             "has_before_snapshot": bool(before) or bool(koban_science),
             "has_after_snapshot": bool(after) or bool(koban_science),

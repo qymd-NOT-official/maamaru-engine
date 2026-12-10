@@ -354,6 +354,7 @@ const systemEventTypes = new Set([
   'inventory.captured', 'inventory.peek', 'task_rewards.unconfirmed',
   'game_update.detected', 'game_update.recovered', 'resource.change',
   'network.recovered',
+  'inbox.scan_completed',
 ])
 function activityGroupKey(item: any) {
   const p = item.payload || {}, day = shanghaiDate(Number(item.ts))

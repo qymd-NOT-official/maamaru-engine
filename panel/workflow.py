@@ -279,7 +279,9 @@ def _run_inbox_scan(agent, params, config_path):
     mails = yield from agent.inbox_scan_stream()
     if mails is None:
         return
-    from .inbox_watch import SCAN_OUTPUT_PREFIX, process_scan
+    from .inbox_watch import SCAN_COMPLETED_EVENT, SCAN_OUTPUT_PREFIX, process_scan, summarize_scan
+    from touken.telemetry import record_event
+    record_event(SCAN_COMPLETED_EVENT, summarize_scan(mails, time.time()))
     if os.environ.get("MAAMARU_WORKER") == "1":
         yield SCAN_OUTPUT_PREFIX + json.dumps(mails, ensure_ascii=False)
     else:

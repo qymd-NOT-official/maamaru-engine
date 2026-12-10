@@ -26,6 +26,24 @@ describe('Osaka return journal', () => {
 })
 
 const ts = Date.parse('2026-10-01T19:00:00+08:00') / 1000
+
+describe('inbox scan journal', () => {
+  const run = { script: 'inbox_scan', status: 'completed' }
+  it('shows the recorded item and its Shanghai deadline', () => {
+    const inbox_scan = { pending_count: 14, nearest: { label: '小判×5000', expires_at: ts } }
+    const text = runPostText({ ...run, inbox_scan })
+    expect(text).toContain('检查时有 14 封')
+    expect(text).toContain('「小判×5000」')
+    expect(text).toContain('10月1日 19:00')
+    expect(runPostText({ script: 'daily', status: 'completed', inbox_scan })).toContain('「小判×5000」')
+  })
+  it('distinguishes empty inboxes, unknown dates and missing historical details', () => {
+    expect(runPostText({ ...run, inbox_scan: { pending_count: 0 } })).toContain('没有待领邮件')
+    expect(runPostText({ ...run, inbox_scan: { pending_count: 1 } })).toContain('没有确认到期时间')
+    expect(runPostText(run)).toContain('没有留下待领邮件的明细')
+  })
+})
+
 describe('honmaru journal facts', () => {
   it('combines nearby forge receipts without losing repeats or counting duplicate receipts', () => {
     const first = { id: 1, ts, event_type: 'forge.collected', payload: { receipt_key: 'a', swords: [{ name: '今剑' }, { name: '今剑' }] } }

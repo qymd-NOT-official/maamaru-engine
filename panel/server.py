@@ -3824,6 +3824,18 @@ async def api_data_runs(limit: int = 20, script: str = "",
         status=status or None)
     has_more = len(items) > page_limit
     items = items[:page_limit]
+    if server in ("", "cn"):
+        # 旧版只保存最近一次清单，按检查时刻找回对应的体检动态。
+        old_scans = [run for run in items if run["script"] == "inbox_scan"
+                     and run["status"] == "completed" and not run.get("inbox_scan")]
+        if old_scans:
+            from .inbox_watch import legacy_scan_summary, load_state
+            scan = legacy_scan_summary(load_state())
+            if scan and isinstance(scanned_at := scan.get("scanned_at"), (int, float)):
+                for run in old_scans:
+                    if run["ended_at"] and run["started_at"] <= scanned_at <= run["ended_at"]:
+                        run["inbox_scan"] = {key: scan[key] for key in ("pending_count", "nearest")}
+                        break
     return {
         "schema_version": TELEMETRY_SCHEMA_VERSION,
         "items": items,

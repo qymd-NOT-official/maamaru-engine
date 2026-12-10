@@ -3,7 +3,7 @@
 
 数据来自收件箱体检流（touken/flows/inbox_scan.py 的只读扫描）；
 提醒出口走事件播报器（QQ 狐之助版 + ntfy 事实版），没配出口就只做记录。
-状态落在用户数据目录 status/inbox_watch.json，重启不丢、不重复喊。
+状态落在用户数据目录 state/inbox_watch.json，重启不丢、不重复喊。
 """
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ _LIST_CAP = 8                # 一条消息最多点名的邮件数，再多折�
 STATE_PATH = STATUS_DIR / "inbox_watch.json"
 PREFERENCES_PATH = CONFIG_DIR / "inbox_watch.json"
 SCAN_OUTPUT_PREFIX = "@@MAAMARU_INBOX_SCAN@@"
+SCAN_COMPLETED_EVENT = "inbox.scan_completed"
 _DEFAULTS = {"enabled": True, "time": "12:10", "qq": True, "ntfy": True}
 _TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
@@ -101,13 +102,37 @@ def mail_label(mail: dict) -> str:
     return f"{name}×{count}" if count > 1 else name
 
 
+def _expires_at(mail: dict) -> float | None:
+    inbox_at = _parse_inbox_at(str(mail.get("inbox_at") or ""))
+    return inbox_at + INBOX_TTL_DAYS * 86400 if inbox_at is not None else None
+
+
 def days_left(mail: dict, now: float) -> float | None:
     """距过期还剩几天（不足一天按小数算）；到件时间认不出返回 None。"""
-    inbox_at = _parse_inbox_at(str(mail.get("inbox_at") or ""))
-    if inbox_at is None:
-        return None
-    expire_at = inbox_at + INBOX_TTL_DAYS * 86400
-    return (expire_at - now) / 86400
+    expires_at = _expires_at(mail)
+    return (expires_at - now) / 86400 if expires_at is not None else None
+
+
+def summarize_scan(mails: list[dict], scanned_at: float) -> dict:
+    """保留体检当时最先到期的一封，供本丸动态回看。"""
+    nearest = None
+    for mail in mails:
+        expires_at = _expires_at(mail)
+        if expires_at is not None and expires_at > scanned_at and (
+                nearest is None or expires_at < nearest["expires_at"]):
+            nearest = {"label": mail_label(mail), "expires_at": expires_at}
+    return {"pending_count": len(mails), "nearest": nearest}
+
+
+def legacy_scan_summary(state: dict) -> dict | None:
+    """只保留开始逐次记账前的最后一份体检小结。"""
+    if "legacy_scan" in state:
+        return state["legacy_scan"] if isinstance(state["legacy_scan"], dict) else None
+    scanned_at, mails = state.get("scanned_at"), state.get("mails")
+    if (isinstance(scanned_at, (int, float)) and isinstance(mails, list)
+            and all(isinstance(mail, dict) for mail in mails)):
+        return {"scanned_at": scanned_at, **summarize_scan(mails, scanned_at)}
+    return None
 
 
 def due_reminders(mails: list[dict], now: float,
@@ -207,5 +232,5 @@ def process_scan(mails: list[dict], now: float | None = None,
     state = {"scanned_at": now, "pending_count": len(mails),
              "mails": [{**m, "days_left": (round(left, 1) if (left := days_left(m, now)) is not None else None)}
                        for m in mails],
-             "reminded": reminded}
+             "reminded": reminded, "legacy_scan": legacy_scan_summary(state)}
     _save_state(state, path)

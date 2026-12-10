@@ -2,6 +2,18 @@ import { shanghaiDate, signed } from './components/report/reportModel'
 import expeditionData from '../../../touken/data/expedition_maps.json'
 
 const expeditionMaps: Record<string, { name: string }> = expeditionData.maps
+const inboxDeadline = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+})
+
+function inboxScanText(scan: any): string {
+  if (scan.pending_count === 0) return '检查时，收件箱里没有待领邮件。'
+  const nearest = scan.nearest
+  const pending = `检查时有 ${scan.pending_count} 封待领邮件。`
+  if (!nearest) return pending + '这次没有确认到期时间。'
+  return pending + `最早确认到期的是「${nearest.label}」，到期时间为 ${inboxDeadline.format(nearest.expires_at * 1000)}。`
+}
 
 export function runPostText(run: any): string {
   const loops = Number(run.loops) || 0
@@ -12,12 +24,14 @@ export function runPostText(run: any): string {
   if (run.status === 'failed') return `这趟没能顺利收工。${harvest}${loops > 0 ? `已确认的 ${loops} 圈照常记下；` : ''}停在哪里，留在详细记录里了。`
   if (run.status === 'stopped') return `这趟按你的意思停下了。${harvest}${loops > 0 ? `已确认走完 ${loops} 圈，` : ''}后面的安排不会算作完成。`
   if (run.status !== 'completed') return '这趟的结果还没确认，先照原样留在记录里。'
+  const inbox = run.inbox_scan ? inboxScanText(run.inbox_scan) : ''
+  if (run.script === 'inbox_scan') return inbox || '这次没有留下待领邮件的明细。'
   if (earned != null) {
     const floors = Number(session.floors) || 0
-    return `大阪城这趟回来啦，捞到了 ${earned.toLocaleString('zh-CN')} 小判！${floors > 0 ? `一共挖了 ${floors} 层，收获已经记好。` : '收获已经记好。'}`
+    return `大阪城这趟回来啦，捞到了 ${earned.toLocaleString('zh-CN')} 小判！${floors > 0 ? `一共挖了 ${floors} 层，收获已经记好。` : '收获已经记好。'}${inbox}`
   }
-  if (loops > 0) return `这趟确认走完 ${loops} 圈。走过的路与能核对的收获，都留在账房的记录里。`
-  return '这趟执务已经收工，完成了哪些事，可以翻开账房记录看看。'
+  if (loops > 0) return `这趟确认走完 ${loops} 圈。${inbox || '走过的路与能核对的收获，都留在账房的记录里。'}`
+  return inbox || '这趟执务已经收工，完成了哪些事，可以翻开账房记录看看。'
 }
 
 export interface JournalPost {

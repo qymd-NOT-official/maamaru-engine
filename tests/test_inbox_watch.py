@@ -27,6 +27,16 @@ def test_days_left_uses_thirty_day_retention():
     assert inbox_watch.days_left(mail(inbox_at=""), NOW) is None
 
 
+def test_scan_summary_picks_earliest_future_mail_even_outside_reminder_window():
+    mails = [mail(), mail(inbox_at="未知"), mail(inbox_at="2026-10-01 12:00:00"),
+             mail(name="委托符", item_num=2, inbox_at="2026-10-22 12:00:00")]
+    assert inbox_watch.summarize_scan(mails, NOW) == {
+        "pending_count": 4,
+        "nearest": {"label": "委托符×2", "expires_at": NOW + 7 * 86400},
+    }
+    assert inbox_watch.summarize_scan([], NOW) == {"pending_count": 0, "nearest": None}
+
+
 def test_due_reminders_hit_the_right_threshold():
     fresh = mail(mailbox_id="a")                                   # 剩 17 天
     three = mail(mailbox_id="b", inbox_at="2026-10-18 12:00:00")   # 剩 3 天
@@ -155,8 +165,9 @@ def test_inbox_settings_api_keeps_legacy_clock_and_saves_separately(tmp_path, mo
     assert legacy.read_text(encoding="utf-8") == contents
 
 
-def test_worker_relays_scan_to_panel_without_dispatching_it(monkeypatch):
+def test_worker_relays_scan_and_records_summary_under_its_run(monkeypatch, tmp_path):
     from panel import workflow
+    from touken import telemetry
     from types import SimpleNamespace
 
     def scan():
@@ -164,12 +175,44 @@ def test_worker_relays_scan_to_panel_without_dispatching_it(monkeypatch):
         return [mail()]
 
     monkeypatch.setenv("MAAMARU_WORKER", "1")
+    monkeypatch.setenv("MAAMARU_RUN_ID", "scan-1")
+    monkeypatch.setenv("MAAMARU_SCRIPT", "daily")
+    database = telemetry.TelemetryStore(tmp_path / "telemetry.db")
+    database.start_run("scan-1", "daily")
+    monkeypatch.setattr(telemetry, "get_telemetry_store", lambda: database)
+    monkeypatch.setattr(workflow.time, "time", lambda: NOW)
     process = Mock()
     monkeypatch.setattr(inbox_watch, "process_scan", process)
     output = list(workflow._run_inbox_scan(SimpleNamespace(inbox_scan_stream=scan), {}, "cfg"))
     assert output[0] == "checked"
     assert json.loads(output[1].removeprefix(inbox_watch.SCAN_OUTPUT_PREFIX)) == [mail()]
     process.assert_not_called()
+    assert database.run_summary("scan-1")["inbox_scan"] == inbox_watch.summarize_scan([mail()], NOW)
+    database.close()
+
+
+def test_runs_api_recovers_only_the_matching_old_scan(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from panel import server
+    from touken.telemetry import TelemetryStore
+
+    database = TelemetryStore(tmp_path / "telemetry.db")
+    for run_id, before, after in [("latest", NOW - 60, NOW + 10), ("older", NOW - 180, NOW - 90)]:
+        database.start_run(run_id, "inbox_scan", started_at=before)
+        database.finish_run(run_id, "completed", ended_at=after)
+    monkeypatch.setattr(server, "_telemetry_store_for", lambda _server: database)
+    state_path = tmp_path / "inbox_watch.json"
+    state_path.write_text(json.dumps({"scanned_at": NOW, "mails": [mail()]}), encoding="utf-8")
+    monkeypatch.setattr(inbox_watch, "load_state", lambda path=state_path: json.loads(path.read_text(encoding="utf-8")))
+    client = TestClient(server.app)
+    latest, older = client.get("/api/data/runs").json()["items"]
+    assert latest["inbox_scan"] == inbox_watch.summarize_scan([mail()], NOW)
+    assert older["inbox_scan"] is None
+    assert client.get("/api/data/runs?server=jp").json()["items"][0]["inbox_scan"] is None
+    list(inbox_watch.process_scan([], NOW + 86400, path=state_path, send=False))
+    assert inbox_watch.load_state()["pending_count"] == 0
+    assert client.get("/api/data/runs").json()["items"][0]["inbox_scan"] == latest["inbox_scan"]
+    database.close()
 
 
 def test_runner_processes_worker_scan_and_logs_only_result(monkeypatch):
