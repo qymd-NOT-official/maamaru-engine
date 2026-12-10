@@ -1,0 +1,85 @@
+from unittest.mock import Mock
+
+import pytest
+
+from touken.flow_control import FlowAborted
+from touken.flows import hyakki, kyouka
+
+
+@pytest.fixture
+def agent(monkeypatch):
+    monkeypatch.setattr(kyouka.time, "sleep", lambda _: None)
+    instance = hyakki.HyakkiMixin()
+    instance.config = {"kyouka": {"confirm_ui": {"ocr": True},
+                                  "confirm_button": {"template": "confirm.png"}}}
+    instance.device = Mock()
+    instance._click_point = Mock()
+    instance._hyakki_route_page = Mock(return_value=True)
+    instance._hyakki_enemy_page = Mock(return_value=False)
+    instance._hyakki_wait_page = Mock(return_value=True)
+    instance._wait_for_team_select = Mock(return_value=True)
+    instance._expedition_takeover_requested = Mock(return_value=False)
+    instance.set_progress = Mock()
+    instance._record_ticket_refill = Mock()
+    return instance
+
+
+@pytest.mark.parametrize("confirm", [False, True])
+def test_purchased_reserve_is_available_even_without_free_tokens(agent, monkeypatch, confirm):
+    agent._kyouka_count_lit_tokens = Mock(return_value=0)
+    read = Mock(return_value=2)
+    monkeypatch.setattr(hyakki, "_ocr_int", read)
+
+    assert agent._hyakki_tokens({}, confirm=confirm) == 2
+    read.assert_called_once_with(
+        agent.device, hyakki._CONFIRM_RESERVE_ROI if confirm else hyakki._RESERVE_ROI)
+
+
+def test_existing_reserve_does_not_trigger_purchase_and_rotation_uses_safe_departure(agent):
+    agent._hyakki_tokens = Mock(return_value=1)
+    agent._kyouka_refill_stream = Mock()
+
+    def blocked_departure(*args, **kwargs):
+        yield "出阵前验伤"
+        return False, False
+
+    agent._safe_depart_stream = Mock(side_effect=blocked_departure)
+    with pytest.raises(FlowAborted, match="安全检查"):
+        list(agent.hyakki_stream(auto_refill=True, rotate_captain=True,
+                                 rotate_captain_margin=5, stop_on_fatigue=False))
+    agent._kyouka_refill_stream.assert_not_called()
+    assert agent._safe_depart_stream.call_args.args[1] == 1
+    assert agent._safe_depart_stream.call_args.kwargs["rotate_captain"] is True
+    assert agent._safe_depart_stream.call_args.kwargs["rotate_captain_margin"] == 5
+
+
+@pytest.mark.parametrize("auto_refill,max_buys", [(False, 3), (True, 0)])
+def test_empty_wallet_respects_refill_switch_and_limit(agent, auto_refill, max_buys):
+    agent._hyakki_tokens = Mock(return_value=0)
+    agent._kyouka_refill_stream = Mock()
+
+    assert "令牌用完" in list(agent.hyakki_stream(auto_refill=auto_refill, max_buys=max_buys))[-1]
+    agent._kyouka_refill_stream.assert_not_called()
+    agent._click_point.assert_not_called()
+
+
+@pytest.mark.parametrize("quantity,price,paid", [(1, 300, True), (2, 600, False), (1, 500, False)])
+def test_refill_only_confirms_one_ticket_at_the_verified_price(
+    agent, monkeypatch, quantity, price, paid
+):
+    monkeypatch.setattr(hyakki, "_ocr_int", Mock(side_effect=[quantity, 1000, 1000 - price]))
+    options = {
+        "refill_button": (377, 132),
+        "refill_dialog": {
+            "anchor": {"expected": "补充通行令牌", "roi": (445, 163, 840, 202)},
+            "confirm_target": (638, 614),
+            "done": {"expected": "出阵的防卫线", "roi": hyakki._CHOICE_HEADER},
+        },
+    }
+    read_tokens = Mock(return_value=1)
+    list(agent._kyouka_refill_stream(
+        options, verify_purchase=agent._hyakki_verify_purchase, read_tokens=read_tokens))
+
+    assert [item.args[0] for item in agent._click_point.call_args_list] == (
+        [(377, 132), (638, 614)] if paid else [(377, 132)])
+    assert read_tokens.called is paid

@@ -112,9 +112,9 @@ class KyoukaMixin:
 
     # ---------- 令牌补充（占位待实测） ----------
 
-    def _kyouka_refill_stream(self, cfg: dict):
-        """令牌耗尽时的自动补充。补充确认页坐标未实测：配置不齐就
-        宁可收工也不乱点（绿 + 后面是什么页面谁都没见过）。"""
+    def _kyouka_refill_stream(self, cfg: dict, *, verify_purchase=None, read_tokens=None):
+        """打开补充页、确认一次，返回活动页后验票。"""
+        tag = cfg.get("log_tag", _TAG)
         dialog = cfg.get("refill_dialog", {})
         anchor = dialog.get("anchor", {})
         done = dialog.get("done", {})
@@ -123,38 +123,43 @@ class KyoukaMixin:
                  and dialog.get("confirm_target")
                  and done.get("expected") and done.get("roi"))
         if not ready:
-            yield (f"{_TAG} 令牌用完了，自动补充页还没实测校准，"
+            yield (f"{tag} 令牌用完了，自动补充页还没实测校准，"
                    "本次不补票，收工")
             return False
         self._click_point(button)
         time.sleep(1.5)
         opened = False
         for _ in range(8):
-            self.device.screenshot(force=True)
-            if self.device.ocr(anchor["expected"], roi_4to4(*anchor["roi"])):
+            frame = self.device.screenshot(force=True)
+            if ((verify_purchase is None or frame is not None)
+                and self.device.ocr(anchor["expected"], roi_4to4(*anchor["roi"]))):
                 opened = True
                 break
             time.sleep(0.6)
         if not opened:
-            yield (f"{_TAG} 令牌补充页没打开，不乱点，停止；"
+            yield (f"{tag} 令牌补充页没打开，不乱点，停止；"
                    "请手动看一眼游戏画面")
+            return False
+        if verify_purchase is not None and not verify_purchase():
+            yield f"{tag} 补充数量、价格或确认按钮未核实，停止付款"
             return False
         self._click_point(dialog["confirm_target"])
         time.sleep(1.5)
         for _ in range(8):
             self.device.screenshot(force=True)
-            if self.device.ocr(done["expected"], roi_4to4(*done["roi"])):
+            if self.device.ocr(done["expected"], roi_4to4(*done["roi"]),
+                               match_mode=done.get("match_mode", "contains")):
                 break
             time.sleep(0.6)
         else:
-            yield (f"{_TAG} 令牌补充结果没确认，停止点击，"
+            yield (f"{tag} 令牌补充结果没确认，停止点击，"
                    "防止重复消费小判")
             return False
-        lit = self._kyouka_count_lit_tokens(cfg)
+        lit = read_tokens() if read_tokens is not None else self._kyouka_count_lit_tokens(cfg)
         if lit:
-            yield f"{_TAG} 🎫 令牌补充完成，现有 {lit} 张可用"
+            yield f"{tag} 🎫 令牌补充完成，现有 {lit} 张可用"
             return True
-        yield f"{_TAG} 补充后令牌数没读清，停止，请手动看一眼"
+        yield f"{tag} 补充后令牌数没读清，停止，请手动看一眼"
         return False
 
     # ---------- 疲劳闸 ----------

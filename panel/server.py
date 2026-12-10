@@ -743,7 +743,11 @@ def _build_hyakki(agent, config_path, params):
             route=params.get("route", "低"),
             enemy=params.get("enemy", "丙"),
             max_rounds=_run_count(params, 1),
-            stop_on_fatigue=_bool(params.get("stop_on_fatigue", True)))
+            stop_on_fatigue=_bool(params.get("stop_on_fatigue", True)),
+            rotate_captain=_bool(params.get("rotate_captain", False)),
+            rotate_captain_margin=_i(params, "rotate_captain_margin", 10),
+            auto_refill=_bool(params.get("auto_refill", False)),
+            max_buys=max(0, _i(params, "max_buys", 3)))
     except FlowAborted:
         agent._preserve_game_scene = True
         raise
@@ -1264,7 +1268,7 @@ register_script("kyouka", "强化训练", "对大规模作战强化计划：评�
                         {"key": "stop_on_fatigue", "type": "toggle",
                          "label": "疲劳到线收工", "default": True,
                          "help": "出阵前读全队疲劳，最低值到线（默认 20）就安全收工；虚拟伤害不碎刀，但疲劳照攒。"}])
-register_script("hyakki", "百鬼夜行", "第一部队出阵，使用现有通行令牌，令牌用完即收工。",
+register_script("hyakki", "百鬼夜行", "第一部队出阵。可开启自动换队长，或在令牌耗尽后按上限补充。",
                 _wrap_inventory("百鬼夜行", _build_hyakki),
                 params=[{"key": "route", "type": "select", "label": "迎击路线",
                          "options": [["高", "高难度"], ["中", "中难度"], ["低", "低难度"]],
@@ -1274,8 +1278,15 @@ register_script("hyakki", "百鬼夜行", "第一部队出阵，使用现有通�
                          "default": "丙",
                          "help": "对应游戏里的部队名称后缀。强力敌人出现时仍按该档位选择。"},
                         {**_run_count_field(), "label": "出阵局数"},
+                        {**_ticket_refill_field(), "label": "自动补充通行令牌",
+                         "help": "已有令牌用完后才补，每次买 1 张，花 300 小判。"},
+                        {"key": "max_buys", "type": "number", "label": "本次最多补几张",
+                         "min": 1, "max": 99, "default": 3,
+                         "visibleWhen": {"key": "auto_refill", "is": True}},
+                        *_captain_rotation_fields(),
                         {"key": "stop_on_fatigue", "type": "toggle",
-                         "label": "疲劳到线收工", "default": True}])
+                         "label": "队员疲劳过低时收工", "default": True,
+                         "help": "任一队员疲劳低于停止线就收工，默认停止线为 20。换队长只会调整站位。"}])
 register_script("osaka", "大阪城挖地", "逐层手动行军；没有自动行军，也不会消耗手形。这里的设置只对单跑生效，与一键日课/工作流互不影响",
                 _wrap_inventory("挖地", _build_osaka),
                 params=[_team_field("3"),

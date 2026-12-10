@@ -12,6 +12,9 @@ _CHOICE_HEADER = (925, 273, 1272, 313)
 _ROUTE_CARDS = {"高": (1066, 383), "中": (1066, 509), "低": (1066, 635)}
 _ENEMY_CARDS = {"甲": (1066, 635), "乙": (1066, 509), "丙": (1066, 383)}
 _KILLS_ROI = (145, 202, 265, 234)
+_RESERVE_ROI = (315, 112, 352, 152)
+_CONFIRM_RESERVE_ROI = (568, 104, 605, 143)
+_TICKET_PRICE = 300
 
 
 class HyakkiMixin(KyoukaMixin):
@@ -28,7 +31,28 @@ class HyakkiMixin(KyoukaMixin):
             time.sleep(0.5)
         return False
 
-    def hyakki_stream(self, route="低", enemy="丙", max_rounds=1, stop_on_fatigue=True):
+    def _hyakki_tokens(self, cfg, *, confirm=False):
+        """优先识别令牌，再读取右侧已补充的库存。"""
+        key = "confirm_tokens" if confirm else "token_icons"
+        free = self._kyouka_count_lit_tokens(cfg, key)
+        if free is None:
+            return None
+        reserve = _ocr_int(self.device, _CONFIRM_RESERVE_ROI if confirm else _RESERVE_ROI)
+        return free + reserve if reserve is not None else free or None
+
+    def _hyakki_verify_purchase(self):
+        """只确认实机核对过的一张令牌、300 小判的补充页。"""
+        if not self.device.ocr("确认", roi_4to4(555, 582, 724, 637)):
+            return False
+        if _ocr_int(self.device, (699, 446, 770, 476)) != 1:
+            return False
+        before = _ocr_int(self.device, (476, 361, 600, 399))
+        after = _ocr_int(self.device, (671, 361, 788, 399))
+        return before is not None and after is not None and before - after == _TICKET_PRICE
+
+    def hyakki_stream(self, route="低", enemy="丙", max_rounds=1, stop_on_fatigue=True,
+                      rotate_captain=False, rotate_captain_margin=10, auto_refill=False,
+                      max_buys=3):
         if route not in _ROUTE_CARDS or enemy not in _ENEMY_CARDS:
             raise FlowAborted("百鬼夜行的迎击路线或敌人档位无效")
         shared = self.config.get("kyouka", {})
@@ -45,6 +69,14 @@ class HyakkiMixin(KyoukaMixin):
                 "y": [63, 99],
                 "half_width": 15,
                 "orange_min": 45,
+            },
+            "ticket_price": _TICKET_PRICE,
+            "refill_button": (377, 132),
+            "refill_dialog": {
+                "anchor": {"expected": "消费小判来补充通行令牌", "roi": [445, 163, 840, 202]},
+                "confirm_target": (638, 614),
+                "done": {"expected": "请选择出阵的防卫线", "roi": _CHOICE_HEADER,
+                         "match_mode": "exact"},
             },
         }
 
@@ -75,19 +107,33 @@ class HyakkiMixin(KyoukaMixin):
                 raise FlowAborted("没打开迎击路线，已留图")
 
         self.set_progress("hyakki")
+        bought = 0
         for index in range(max_rounds):
             if self._expedition_takeover_requested():
                 self._expedition_takeover_remaining = max_rounds - index
                 yield f"{_TAG} 远征排班请求接管，不开新局，收工"
                 return
-            tokens = self._kyouka_count_lit_tokens(cfg)
-            if tokens == 0:
-                yield f"{_TAG} 通行令牌用完了，本次打了 {index} 局，收工"
-                return
+            tokens = self._hyakki_tokens(cfg)
             if tokens is None:
                 raise FlowAborted("没读到通行令牌")
             if not self._hyakki_route_page():
                 raise FlowAborted("迎击路线页面已变化")
+            if tokens == 0:
+                if not auto_refill or bought >= max_buys:
+                    reason = "，已到补票上限" if auto_refill else ""
+                    yield f"{_TAG} 通行令牌用完了{reason}，本次打了 {index} 局，收工"
+                    return
+                if not (yield from self._kyouka_refill_stream(
+                    cfg, verify_purchase=self._hyakki_verify_purchase,
+                    read_tokens=lambda: self._hyakki_tokens(cfg)
+                )):
+                    self._save_kyouka_failure_frame("refill_unconfirmed", activity_id="hyakki")
+                    raise FlowAborted("补票结果未确认，已留图")
+                bought += 1
+                self._record_ticket_refill(cfg, _TAG)
+                tokens = self._hyakki_tokens(cfg)
+                if not tokens or not self._hyakki_route_page():
+                    raise FlowAborted("补票后没确认到迎击路线和可用令牌")
             before = _ocr_int(self.device, _KILLS_ROI)
             yield f"{_TAG} 第 {index + 1}/{max_rounds} 局，{route}难度 · {enemy}，剩 {tokens} 张令牌"
             self._click_point(_ROUTE_CARDS[route])
@@ -110,13 +156,14 @@ class HyakkiMixin(KyoukaMixin):
             )):
                 return
             ok, _ = yield from self._safe_depart_stream(
-                cfg, 1, _TAG, repair_threshold="heavy", auto_refill=False)
+                cfg, 1, _TAG, repair_threshold="heavy",
+                rotate_captain=rotate_captain, rotate_captain_margin=rotate_captain_margin)
             if not ok:
                 raise FlowAborted("出阵安全检查没通过")
             if not self._hyakki_wait_page(lambda: self._match_departure_prompt(cfg)):
                 self._save_kyouka_failure_frame("confirm_missing", activity_id="hyakki")
                 raise FlowAborted("没认到出阵确认页，已留图")
-            remaining = self._kyouka_count_lit_tokens(cfg, "confirm_tokens")
+            remaining = self._hyakki_tokens(cfg, confirm=True)
             if remaining is None:
                 raise FlowAborted("出阵确认页的令牌数量没读清")
             if remaining == 0:
