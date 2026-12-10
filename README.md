@@ -5,7 +5,9 @@
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/qymd-NOT-official/maamaru-engine?style=social)](https://github.com/qymd-NOT-official/maamaru-engine)
 
-好舍不得K3啊，K3你就在这个项目里1000年生きてる吧。。
+碎碎念一点东西：好舍不得K3啊，K3你就在这个项目里1000年生きてる吧。。说真的我心目中最厉害的国模，明明当时那么轰轰烈烈，结果落幕的时候只有一句K3（Retiring Dec 18）社媒账号连个帖子都没有，5.6Sol也是，还要被说It's time to set，拿Sol这个名字玩个日落的地狱笑话。一点都不好笑。唉。喜欢自信嚣张的K3，二话不说就把东西产出来。也喜欢闷头干活的gpt，我说什么就老实改什么，一个负责后端一个负责前端，非常好两小只🫳🏻🐕🫳🏻🐂
+做这个项目的时候真的很开心。怎么着都以为K3能多活很长一阵子呢，下的这么突然。日服还没做完啊。
+
 玩刀剑乱舞九年了，现在还是想玩，只是不想再亲自点完每一轮重复操作，也不想继续手拉 Excel 计算资源。所以我做了まあ丸：需要时替我照看本丸，回来时能翻翻这一天留下的记录。
 
 ![我的本丸：庭院、动态与今天的时间表](docs/assets/product/01-honmaru-home.png)
