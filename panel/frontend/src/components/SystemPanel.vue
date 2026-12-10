@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { api } from '../api'
 import type { InboxWatchStatus } from '../types'
 import { startJpBrowser } from '../jpListener'
@@ -11,8 +11,8 @@ import PixelControl from './PixelControl.vue'
 import { applyCompanion, companion, companionOptions } from '../companion'
 import { applyScenery, sceneryOptions } from '../scenery'
 
-const emit = defineEmits<{ scroll: [event: Event] }>()
-const props = defineProps<{ server?: string }>()
+const emit = defineEmits<{ scroll: [event: Event]; openInboxTask: [] }>()
+const props = defineProps<{ server?: string; inboxRequest?: number }>()
 const isJp = computed(() => props.server === 'jp')
 const selected = ref<'broadcast' | 'inbox' | 'appearance' | 'emulator' | 'connection'>(isJp.value ? 'appearance' : 'broadcast')
 const loaded = ref(false)
@@ -70,6 +70,9 @@ async function openInbox() {
   catch (error) { message.value = error instanceof Error ? error.message : '收件箱设置读取失败' }
   finally { inboxBusy.value = false }
 }
+watch(() => props.inboxRequest, request => {
+  if (request && !isJp.value) void openInbox()
+}, { immediate: true })
 const backdrop = ref('#c4c6b5')
 const scenery = ref('spring')
 const backdropPresets = [
@@ -181,7 +184,10 @@ const qqBroadcastEnabled = computed({
           <p>截图只在标定时显示，不写入磁盘。画面变化不自动判为进入结成，测试结束后请亲自核对。关闭麻麻露后测试不会继续。</p>
         </template>
         <template v-else-if="selected === 'inbox'">
-          <h3>收件箱体检</h3>
+          <h3 class="inbox-settings-heading">
+            收件箱体检
+            <button type="button" class="secondary" @click="emit('openInboxTask')">去手动检查</button>
+          </h3>
           <p class="inbox-intro">查看游戏收件箱里待领邮件的到期时间。检查时只翻看，邮件仍由你领取。</p>
           <template v-if="inbox">
             <p v-if="inbox.scanned_at != null">上次检查 {{ new Date(inbox.scanned_at * 1000).toLocaleString('zh-CN') }}<template v-if="inbox.pending_count != null"> · 当时有 {{ inbox.pending_count }} 封待领</template></p>
@@ -226,6 +232,7 @@ const qqBroadcastEnabled = computed({
 .broadcast-channel-settings { margin: -2px 0 16px 18px; padding: 16px 18px; background: var(--paper-panel); border-left: 3px solid var(--fox-gold); }
 .broadcast-channel-settings > p { margin: 8px 0 0; color: var(--ink-dim); font-size: 12px; }
 .system-panel .inbox-form > p.inbox-intro { padding: 0; border: 0; background: none; }
+.inbox-settings-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
 .inbox-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-block: 18px; }
 .inbox-controls fieldset { min-width: 0; margin: 0; padding: 12px 16px 16px; border: 1px solid var(--paper-line); border-radius: var(--r-sm); }
 .inbox-controls legend { padding-inline: 5px; font-weight: 700; }

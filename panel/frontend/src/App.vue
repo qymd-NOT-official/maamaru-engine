@@ -21,6 +21,7 @@ import SideNavItem from './components/SideNavItem.vue'
 import NotificationCenter from './components/NotificationCenter.vue'
 import StageActors from './components/StageActors.vue'
 import ImmediateExpeditionFields from './components/ImmediateExpeditionFields.vue'
+import InboxWatchTaskInfo from './components/InboxWatchTaskInfo.vue'
 import HonmaruHome from './components/HonmaruHome.vue'
 import SwordArchivePanel from './components/SwordArchivePanel.vue'
 import { appServer } from './server'
@@ -107,6 +108,15 @@ const contentEl = ref<HTMLElement | null>(null)
 const stageCollapsed = ref(false)
 let stageCollapseLockedUntil = 0
 const systemMounted = ref(false)
+const inboxSettingsRequest = ref(0)
+function openInboxSettings() {
+  inboxSettingsRequest.value++
+  tab.value = 'system'
+}
+function openInboxTask() {
+  selected.value = 'inbox_scan'
+  tab.value = 'tasks'
+}
 const devToolsEnabled = ref(false)
 const devtoolsMounted = ref(false)
 const homeFunctionsNav = ref<HTMLElement | null>(null)
@@ -704,6 +714,7 @@ watch(tab, value => {
           :model-value="params[selected] || {}"
           :running="running && current === selected"
           :busy="running"
+          :run-label="selected === 'inbox_scan' ? '立即检查' : undefined"
           :has-advanced="selected === 'expedition' || selected === 'pumpkin' || (selected === 'daily' && params.daily?.sortie_mode === 'pumpkin')"
           :advanced-label="selected === 'expedition' ? '派遣设置' : '特有高级设置'"
           @update:model-value="params[selected] = $event"
@@ -711,6 +722,9 @@ watch(tab, value => {
           @run="run"
           @stop="stop"
         >
+          <template v-if="selected === 'inbox_scan'" #context>
+            <InboxWatchTaskInfo :running="running && current === selected" @configure="openInboxSettings" />
+          </template>
           <template #advanced>
             <ImmediateExpeditionFields v-if="selected === 'expedition'" ref="immediateExpedition" />
             <AdvancedSettingLink
@@ -804,9 +818,11 @@ watch(tab, value => {
           :params="params[selected] || {}"
           :running="running && current === selected"
           :busy="running"
+          :run-label="selected === 'inbox_scan' ? '立即检查' : undefined"
+          :configure-label="selected === 'inbox_scan' ? '定时与提醒设置' : undefined"
           @run="run"
           @stop="stop"
-          @configure="tab = 'tasks'"
+          @configure="selected === 'inbox_scan' ? openInboxSettings() : (tab = 'tasks')"
         />
         <LogPanel :running="logRunning" :stopping="stopping" :task-label="logTaskLabel" />
         <p v-if="message" class="toast" role="status" @click="message = ''">{{ message }}</p>
@@ -861,7 +877,7 @@ watch(tab, value => {
     <MaamaruFrame v-else-if="!loading && (tab === 'swords' || tab === 'archive')" variant="single" page-class="single-layout archive-page" @scroll="onStageScroll"><SwordArchivePanel v-if="swordView === 'archive'" :server="jpMode ? 'jp' : ''" :running="running" :current="current" :stopping="stopping" :starting="startingScript === 'sword_inventory'" @run-inventory="runScript('sword_inventory')" /><FormationPanel v-else :server="appServer" :running="running" :current="current" :stopping="stopping" :starting="startingScript === 'sword_inventory'" @run-inventory="runScript('sword_inventory')" @stop="stop" @notify="message = $event" /></MaamaruFrame>
     <div v-else-if="loading" class="loading">正在整理本丸配置……</div>
     <!-- 系统设置表单保留组件，切去别的页签再回来不丢已填的内容。 -->
-    <MaamaruFrame v-if="!loading && (tab === 'system' || systemMounted)" v-show="tab === 'system'" variant="single" page-class="single-layout system-page" @scroll="onStageScroll"><SystemPanel :server="appServer" @scroll="onStageScroll" /></MaamaruFrame>
+    <MaamaruFrame v-if="!loading && (tab === 'system' || systemMounted)" v-show="tab === 'system'" variant="single" page-class="single-layout system-page" @scroll="onStageScroll"><SystemPanel :server="appServer" :inbox-request="inboxSettingsRequest" @open-inbox-task="openInboxTask" @scroll="onStageScroll" /></MaamaruFrame>
     <!-- 开发工具（模板/流程工坊）：框选、命名都是未保存草稿，切走后保留组件，回来继续。 -->
     <MaamaruFrame v-if="!loading && devToolsEnabled && (tab === 'devtools' || devtoolsMounted)" v-show="tab === 'devtools'" variant="single" page-class="single-layout devtools-page" @scroll="onStageScroll"><DevToolsPanel /></MaamaruFrame>
     <!-- Keep the editor mounted after first use, including in-flight saves and scroll position. -->

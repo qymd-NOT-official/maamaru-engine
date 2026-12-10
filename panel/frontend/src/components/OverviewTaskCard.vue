@@ -9,6 +9,8 @@ const props = defineProps<{
   params: ScriptParams
   running: boolean
   busy: boolean
+  configureLabel?: string
+  runLabel?: string
 }>()
 const emit = defineEmits<{ run: []; stop: []; configure: [] }>()
 
@@ -39,11 +41,11 @@ const summary = computed(() => props.info.params.filter(visible).slice(0, 4))
     <div class="overview-summary">
       <span v-for="field in summary" :key="field.key"><small>{{ field.label }}</small><b>{{ display(field) }}</b></span>
     </div>
-    <button class="overview-details" type="button" @click="emit('configure')">▸ 查看全部设置</button>
+    <button v-if="!configureLabel" class="overview-details" type="button" @click="emit('configure')">▸ 查看全部设置</button>
     <footer>
-      <button class="secondary" @click="emit('configure')">⚙ 调整配置</button>
+      <button class="secondary" @click="emit('configure')">{{ configureLabel || '⚙ 调整配置' }}</button>
       <button v-if="running" class="danger" @click="emit('stop')">紧急停止</button>
-      <button v-else class="primary" :disabled="busy" @click="emit('run')">{{ busy ? '有任务运行中' : '开始任务' }}</button>
+      <button v-else class="primary" :disabled="busy" @click="emit('run')">{{ busy ? '有任务运行中' : runLabel || '开始任务' }}</button>
     </footer>
   </article>
 </template>

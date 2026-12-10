@@ -13,6 +13,7 @@ const props = defineProps<{
   busy: boolean
   hasAdvanced?: boolean
   advancedLabel?: string
+  runLabel?: string
 }>()
 const emit = defineEmits<{
   'update:modelValue': [value: ScriptParams]
@@ -71,7 +72,7 @@ function update(key: string, value: unknown) {
       </div>
       <span class="status" :class="{ running }">{{ running ? '运行中' : '待命' }}</span>
     </header>
-    <div class="fields">
+    <div v-if="visibleFields.length || !$slots.context" class="fields">
       <ParamField
         v-for="field in visibleFields"
         :key="field.key"
@@ -80,7 +81,8 @@ function update(key: string, value: unknown) {
         @update:model-value="update(field.key, $event)"
       />
     </div>
-    <div v-if="!visibleFields.length && !hasAdvanced" class="task-empty-state">
+    <slot name="context" />
+    <div v-if="!visibleFields.length && !hasAdvanced && !$slots.context" class="task-empty-state">
       <strong>这个功能无需设置</strong>
       <span>可以直接在这里启动，也可以回执务台把它放进常用功能。</span>
     </div>
@@ -92,7 +94,7 @@ function update(key: string, value: unknown) {
       <button v-if="visibleFields.length || hasAdvanced" type="button" class="secondary" @click="emit('save')">保存配置</button>
       <button v-if="running" type="button" class="danger" @click="emit('stop')">紧急停止</button>
       <button v-else type="button" class="primary" :disabled="busy" @click="emit('run')">
-        {{ busy ? '有其他任务正在运行' : '开始任务' }}
+        {{ busy ? '有其他任务正在运行' : runLabel || '开始任务' }}
       </button>
     </footer>
   </PaperCard>
