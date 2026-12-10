@@ -2,7 +2,37 @@
 import subprocess
 
 from . import youzu_log, sword_db
-from .game_state import read_events, successful_body
+from .game_state import FACT_MAX_AGE, party_home, read_events, successful_body, sword_facts
+
+
+def protected_formation_blocker(events, team, mutable_slots, serial, catalog_id, now):
+    """A partial formation must not pull members out of protected positions."""
+    home = party_home(events, team, now=now)
+    if home is not True:
+        return "部队不在本丸" if home is False else "未确认部队在本丸"
+    if serial is None:
+        return "未确认推荐刀剑的具体一振"
+    facts = sword_facts(events)
+    parties, slot_times = facts["parties"], facts["slot_times"]
+    if str(team) not in parties or any(
+            any(not 0 <= now - slot_times[number].get(str(slot), 0) <= FACT_MAX_AGE
+                for slot in range(1, 7))
+            for number in parties):
+        return "未读齐当前编队，无法确认换队长会影响哪些位置"
+    for number, members in parties.items():
+        for slot, member in members.items():
+            if not member or str(member) == "0" or (number == str(team) and slot in mutable_slots):
+                continue
+            if str(member) == str(serial):
+                return f"推荐刀剑已在部队{number}的{slot}号位"
+            if number == str(team):
+                row = facts["swords"].get(str(member), {})
+                found = sword_db.find_game_sword(youzu_log._int(row.get("sword_id")))
+                if not found:
+                    return f"没认出部队{number}的{slot}号位，无法核对同名刀"
+                if found[0] == catalog_id:
+                    return f"部队{number}的{slot}号位已有同名刀"
+    return None
 
 
 def client_events(device):

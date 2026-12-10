@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-from touken.selection_identity import identity_target, selected_serial, team_cleared, identity_unique
+from touken.selection_identity import identity_target, selected_serial, team_cleared, identity_unique, protected_formation_blocker
 from touken.flows.formation_editor import decide_match
 
 
@@ -42,6 +42,28 @@ def test_equipped_base_scout_is_never_compared_to_displayed_bonus():
         sword['artifact_serial_id1'] = '4'
         assert identity_target([event({'sword': {'1': sword}})], 1, 100)['survival_max'] is None
         assert identity_target([event({'sword': {'1': sword}}, epoch=99)], 1, 100) is None
+
+
+def test_recommended_formation_protects_unselected_slots_and_teams():
+    from touken.sword_db import find_game_sword
+    catalog = find_game_sword(3)[0]
+    parties = {str(team): {'status': '1', 'slot': {str(n): {'serial_id': None}
+               for n in range(1, 7)}} for team in [1, 2]}
+    board = event({'party': parties, 'sword': {'123': {'sword_id': '3'},
+                                              '456': {'sword_id': '3'}}})
+    with patch('touken.selection_identity.youzu_log._event_epoch',
+               side_effect=lambda e: e['epoch_test']):
+        assert protected_formation_blocker([board], 2, {'1'}, 123, catalog, 102) is None
+        parties['2']['slot']['3']['serial_id'] = '123'
+        assert '3号位' in protected_formation_blocker([board], 2, {'1'}, 123, catalog, 102)
+        assert protected_formation_blocker([board], 2, {'1', '3'}, 123, catalog, 102) is None
+        parties['2']['slot']['3']['serial_id'] = '456'
+        assert '同名刀' in protected_formation_blocker([board], 2, {'1'}, 123, catalog, 102)
+        parties['2']['slot']['3']['serial_id'] = None
+        parties['1']['slot']['1']['serial_id'] = '123'
+        assert '部队1' in protected_formation_blocker([board], 2, {'1'}, 123, catalog, 102)
+        parties['2']['status'] = '2'
+        assert '不在本丸' in protected_formation_blocker([board], 2, {'1'}, 123, catalog, 102)
 
 
 def test_first_team_dissolution_keeps_captain_but_no_other_members():

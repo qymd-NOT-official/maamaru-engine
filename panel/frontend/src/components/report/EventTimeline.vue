@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ActivityPace, DayTimeline, EventAbacus, EventTimelineCandidate, EventTimelineEntry, EventTimelineReport, PlanningGoalAdvice } from '../../types'
 import { dailyRunTarget, gameDaysRemaining, immediateBatchPlan } from './eventTimelineModel'
+import TrainingFormationActions from './TrainingFormationActions.vue'
 
 const props = defineProps<{
   timeline: EventTimelineReport | null
@@ -440,6 +441,7 @@ function candidateRange(candidate: EventTimelineCandidate) {
                   </p>
                 </section>
                 <p v-for="note in squadPlanFor(entry)!.plan.notes" :key="note" class="squad-note">{{ note }}</p>
+                <TrainingFormationActions :plan="squadPlanFor(entry)!.plan" />
               </details>
 
               <section v-if="group.key === 'ended'" class="event-ended-summary">

@@ -1501,12 +1501,53 @@ def _build_apply_formation_preset(agent, config_path, params):
         yield "[部队预设] 请求无效：没找到要套的是哪套预设，没有动游戏"
         return
     from touken.custom_formations import apply_formation_preset_by_id_stream
-    yield from apply_formation_preset_by_id_stream(agent, preset_id)
+    confirmed_slots = params.get("confirmed_slots")
+    applied = yield from apply_formation_preset_by_id_stream(
+        agent, preset_id, expected_team=1 if confirmed_slots is not None else None,
+        confirmed_slots=confirmed_slots)
+    if confirmed_slots is not None and not applied:
+        from touken.flow_control import FlowAborted
+        raise FlowAborted("第一部队的练级预设未能完整套用")
 
 
 register_script("apply_formation_preset", "套用部队预设",
                 "把存好的部队预设整套套进游戏里的目标部队；开工前先对刀账、查同位冲突，套不完就停",
                 _wrap_inventory("部队预设", _build_apply_formation_preset),
+                hidden=True)
+
+
+def _build_apply_training_captains(agent, config_path, params):
+    from touken.custom_formations import resolve_formation_slots
+    from touken.flow_control import FlowAborted
+    from touken.honmaru_profile import get_honmaru_profile
+
+    captains = params.get("captains")
+    if (not isinstance(captains, dict) or not captains
+            or any(team not in {"2", "3", "4", "5"} for team in captains)):
+        raise FlowAborted("支援队长只可指定二至五部队")
+    pool = get_honmaru_profile().get("candidate_pool") or {}
+    prepared = {}
+    used = set()
+    for team, entry in sorted(captains.items()):
+        result = resolve_formation_slots({"name": "练级支援队长", "target_team": int(team),
+                                          "slots": {"1": entry}}, candidate_pool=pool)
+        if not result["ok"]:
+            raise FlowAborted(f"部队{team}的推荐队长未通过检查：{result['reason']}")
+        captain = result["slots"]["1"]
+        identity = captain.get("observation_id")
+        if not str(identity or "").startswith("youzu:") or identity in used:
+            raise FlowAborted(f"部队{team}的队长身份未确认，或同一振被分给了两支部队")
+        used.add(identity)
+        prepared[int(team)] = captain
+    for team, captain in prepared.items():
+        if not (yield from agent.apply_preset_formation_stream(
+                team, {"1": captain}, "练级支援队长", preserve_unselected=True)):
+            raise FlowAborted(f"部队{team}未能换好队长，后续部队本次跳过")
+
+
+register_script("apply_training_captains", "更换练级支援队长",
+                "按确认的名单更换二至五部队的队长",
+                _wrap_inventory("练级支援队长", _build_apply_training_captains),
                 hidden=True)
 
 

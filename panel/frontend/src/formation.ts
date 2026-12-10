@@ -7,6 +7,23 @@ export function candidateName(entry: FormationCandidate): string {
   return entry.name_zh || entry.sword_catalog_id || '没认出名字'
 }
 
+export function formationSlotForCandidate(entry: FormationCandidate): CustomFormationSlotEntry {
+  return {
+    observation_id: entry.observation_id || undefined,
+    sword_catalog_id: entry.sword_catalog_id || undefined,
+    same_team_exclusion_key: entry.same_team_exclusion_key || undefined,
+    name_zh: entry.name_zh || undefined,
+    level: entry.level ?? undefined,
+    tou_level: entry.tou_level ?? undefined,
+    survival_max: entry.survival_max ?? undefined,
+    stats: entry.stats ? { ...entry.stats } : undefined,
+    form_status: entry.form_status,
+    kiwame_date: entry.kiwame_date || undefined,
+    source_snapshot_id: entry.source_snapshot_id ?? undefined,
+    observed_at: entry.observed_at ?? undefined,
+  }
+}
+
 // 形态标签走后端档案的独立结论（form_status）：编队页槽位直读（刀种+
 // 花数/白樱花）是实例级证据，图鉴「极」字标是种级证据（分不清哪振，
 // 只给 ambiguous）。kiwame_date 是「显现日期」，每振刀都有，永远不当

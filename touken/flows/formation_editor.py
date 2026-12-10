@@ -849,7 +849,7 @@ class FormationEditorMixin:
 
     def ensure_team_member_stream(self, team_no, slot_no, target,
                                   entry_context="auto",
-                                  match_fields=None, max_pages=None):
+                                  match_fields=None, max_pages=None, mutable_slots=None):
         """把部队 team_no(1~5) 的 slot_no(1~6) 换成明确目标。
 
         entry_context:
@@ -897,6 +897,14 @@ class FormationEditorMixin:
             return self._finish(SCREEN_UNRECOGNIZED, team_no, slot_no, tgt,
                                 f"部队{team_no}标签切队未确认，不落任何点击",
                                 entry_shell=shell)
+
+        if mutable_slots is not None:
+            from ..selection_identity import client_events, protected_formation_blocker
+            reason = protected_formation_blocker(client_events(self.device), team_no, mutable_slots,
+                                                 client_serial, tgt["sword_catalog_id"], time.time())
+            if reason:
+                yield f"[编队] 部队{team_no}未换人：{reason}"
+                return self._finish(UNAVAILABLE, team_no, slot_no, tgt, reason, entry_shell=shell)
 
         # 3) 换前观察：三态验收——确认是目标才零点击；证据不足不冒充正确，
         #    但可以继续打开名单寻找明确目标
@@ -1075,7 +1083,7 @@ class FormationEditorMixin:
                             pages_scanned=len(pages))
 
     def apply_preset_formation_stream(self, team_no: int, slots: dict,
-                                      name: str = "预设编队"):
+                                      name: str = "预设编队", *, preserve_unselected=False):
         """把预设编队套到游戏内部队 team_no(1~5)：逐槽 ensure 换人。
 
         导航到编队页并核对当前游戏里的目标队，不根据历史派遣记录拦截。
@@ -1108,7 +1116,8 @@ class FormationEditorMixin:
             # 同名多振靠等级拉开，等级也拉不开就如实 ambiguous 停下。
             result = yield from self.ensure_team_member_stream(
                 team_no, slot_no, slots[slot_key], entry_context="formation",
-                match_fields=("name", "level"))
+                match_fields=("name", "level"),
+                mutable_slots=set(slots) if preserve_unselected else None)
             verdict = result.get("result") if isinstance(result, dict) else None
             if verdict == ALREADY_CORRECT:
                 already += 1

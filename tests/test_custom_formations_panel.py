@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+import pytest
 
 _data = tempfile.TemporaryDirectory(prefix="custom_formations_panel_",
                                     ignore_cleanup_errors=True)
@@ -196,6 +197,41 @@ class SchemaInjectionTests(PanelTestCase):
         field = next(item for item in node["params"]
                      if item["key"] == "preset_id")
         self.assertEqual(field["options"], [["pf1", "远征轮换（覆盖部队五）"]])
+
+
+def test_training_support_applies_only_the_selected_captain_slots(monkeypatch):
+    from touken import honmaru_profile
+    from touken.flow_control import FlowAborted
+
+    pool = {"done": True, "entries": [
+        {"observation_id": f"youzu:{number}", "name_zh": "江雪左文字",
+         "sword_catalog_id": "touken_079_kousetsu_samonji", "level": 75}
+        for number in (11, 12)
+    ]}
+    monkeypatch.setattr(honmaru_profile, "get_honmaru_profile", lambda: {"candidate_pool": pool})
+
+    class SupportAgent:
+        def __init__(self):
+            self.calls = []
+
+        def apply_preset_formation_stream(self, team, slots, _name, *, preserve_unselected):
+            self.calls.append((team, slots, preserve_unselected))
+            yield "编队操作"
+            return team != 2
+
+    captain, other = pool["entries"]
+    agent = SupportAgent()
+    with pytest.raises(FlowAborted, match="未能换好队长"):
+        list(server._build_apply_training_captains(agent, "cfg", {"captains": {"4": other, "2": captain}}))
+    assert agent.calls == [(2, {"1": captain}, True)]
+
+    agent = SupportAgent()
+    with pytest.raises(FlowAborted, match="同一振"):
+        list(server._build_apply_training_captains(agent, "cfg", {"captains": {"2": captain, "4": captain}}))
+    assert not agent.calls
+
+    list(server._build_apply_training_captains(agent, "cfg", {"captains": {"4": other}}))
+    assert agent.calls == [(4, {"1": other}, True)]
 
 
 class AgentStub:
