@@ -1706,6 +1706,16 @@ register_script("jp-practice", "日服演练",
                 hidden=True, server="jp")
 
 
+def _build_jp_task_rewards(config_path, params):
+    from touken import jp_task_rewards
+    return jp_task_rewards.run_script(config_path, params)
+
+
+register_script("jp-task-rewards", "日服任务奖励",
+                "领取日课、月课和当前活动的已达成奖励。",
+                _build_jp_task_rewards, hidden=True, server="jp")
+
+
 # 日服远征收取 v1：公共循环（flows/expedition_collect.py）+ 日服画面适配
 # （flows/expedition_collect_jp.py）。只收不派，结算字段诚实记 unknown。
 def _build_jp_expedition_collect(config_path, params):

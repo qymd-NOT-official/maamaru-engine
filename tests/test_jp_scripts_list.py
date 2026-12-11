@@ -8,7 +8,7 @@ def test_jp_scripts_list_only_jp_scripts():
     data = client.get("/api/scripts?server=jp").json()
     assert set(data["scripts"]) == {"jp-expedition", "jp-pumpkin",
                                     "jp-edocastle", "jp-sortie",
-                                    "jp-expedition-collect", "jp-practice"}
+                                    "jp-expedition-collect", "jp-practice", "jp-task-rewards"}
     expedition = data["scripts"]["jp-expedition"]
     assert expedition["label"] == "日服远征"
     assert {field["key"] for field in expedition["params"]} == {
@@ -40,6 +40,7 @@ def test_jp_scripts_list_only_jp_scripts():
     assert practice["label"] == "日服演练"
     assert {field["key"]: field["default"] for field in practice["params"]} == {
         "team_no": "2", "max_wins": 3, "dry_run": True}
+    assert data["scripts"]["jp-task-rewards"]["label"] == "日服任务奖励"
 
 
 def test_default_scripts_list_never_includes_jp_scripts():
@@ -51,6 +52,7 @@ def test_default_scripts_list_never_includes_jp_scripts():
     assert "jp-sortie" not in data["scripts"]
     assert "jp-expedition-collect" not in data["scripts"]
     assert "jp-practice" not in data["scripts"]
+    assert "jp-task-rewards" not in data["scripts"]
     assert "daily" in data["scripts"]
 
 
