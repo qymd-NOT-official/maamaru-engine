@@ -90,10 +90,11 @@ def _payload(teams=None):
 
 
 @pytest.fixture
-def calibrated(monkeypatch):
+def calibrated(monkeypatch, tmp_path):
     """假装标定已完成：体检全绿、sleep 提速（与 test_jp_edocastle 同款 idiom）。"""
     monkeypatch.setattr(jp_repair, 'preflight', lambda: [])
     monkeypatch.setattr(jp_repair.time, 'sleep', lambda s: None)
+    monkeypatch.setattr(jp_repair, 'BLACKLIST_PATH', tmp_path / 'repair_blacklist.json')
 
 
 # ---- 体检与探针 ----
@@ -158,9 +159,10 @@ def test_no_injury_returns_without_navigation(calibrated):
 def test_protected_member_is_skipped_before_opening_repair(calibrated):
     payload = _payload(teams={1: [(1, 101, 30, 45, 3)]})
     name = jp_repair.jp_party._sword_name(3)
+    jp_repair.save_blacklist([name])
     nav = FakeNav()
     report = jp_repair.repair_team_stream(
-        nav, FakeWatch((time.time(), payload)), 1, use_speedup=False, blacklist=(name,))
+        nav, FakeWatch((time.time(), payload)), 1, use_speedup=False)
     assert report.slow_running == ()
     assert nav.navigate_calls == []
     assert any('黑名单' in line for line in nav.logs)

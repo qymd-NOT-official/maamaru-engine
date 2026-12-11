@@ -67,3 +67,19 @@ def test_default_scripts_list_never_includes_jp_scripts():
 def test_scripts_list_rejects_unknown_server():
     client = TestClient(server.app)
     assert client.get("/api/scripts?server=tw").status_code == 400
+
+
+def test_jp_repair_blacklist_starts_empty_and_saves_separately(monkeypatch, tmp_path):
+    from touken import jp_repair
+
+    cn_config = tmp_path / "touken.json"
+    cn_config.write_text('{"repair":{"blacklist":["一期一振"]}}', encoding="utf-8")
+    monkeypatch.setattr(server, "_CONFIG_PATH", cn_config)
+    monkeypatch.setattr(jp_repair, "BLACKLIST_PATH", tmp_path / "jp" / "repair_blacklist.json")
+    client = TestClient(server.app)
+    assert client.get("/api/config-lists?server=jp").json() == {"repair_blacklist": []}
+    assert client.post("/api/config-lists?server=jp", json={"repair_blacklist": [" 三日月宗近 "]}).status_code == 200
+    assert client.get("/api/config-lists?server=jp").json() == {"repair_blacklist": ["三日月宗近"]}
+    assert client.get("/api/config-lists").json()["repair_blacklist"] == ["一期一振"]
+    assert cn_config.read_text(encoding="utf-8") == '{"repair":{"blacklist":["一期一振"]}}'
+    assert client.post("/api/config-lists?server=jp", json={"dismantle_whitelist": []}).status_code == 400

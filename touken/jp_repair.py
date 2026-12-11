@@ -19,7 +19,7 @@
 - 手伝い札不够就如实报并停，绝不碰小判买札。
 - 全模块唯一准许点击的弹窗是「身份核验过的手伝い札确认窗」（模板或
   OCR 双保险核验）；其它任何弹窗一律停。
-- 札秒修经数据确认 hp 回满；慢修须回到手入室并确认空位减少一格。
+- 札秒修经数据确认 hp 回满；慢修须回到手入室，核对本刀与剩余时间。
   验证不了就如实报
   「修复结果没能确认」，绝不假绿。
 - 完事必回本丸（无论修成什么样，这是调用契约）。
@@ -61,16 +61,36 @@ import json
 import re
 import time
 from collections import Counter
-from pathlib import Path
 from typing import NamedTuple
 
 from . import jp_ocr, jp_party, jp_sally, jp_vision, sword_db
 from .device_adapter import Point
+from .runtime_paths import JP_DATA_DIR, _write_json
 
 NUMERAL = '一二三四五'
 
 NAV_TIMEOUT = jp_sally.NAV_TIMEOUT          # 每个子步骤认画面的上限
 POST_REPAIR_WAIT = 12.0                     # 修完等游戏自己重拉 /sally 的宽限（重拉时机待标定）
+BLACKLIST_PATH = JP_DATA_DIR / 'state' / 'repair_blacklist.json'
+
+
+def load_blacklist() -> tuple[str, ...]:
+    try:
+        raw = json.loads(BLACKLIST_PATH.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return ()
+    if not isinstance(raw, dict) or not isinstance(items := raw.get('repair_blacklist'), list):
+        raise ValueError('日服手入黑名单格式错误')
+    if any(not isinstance(name, str) for name in items):
+        raise ValueError('日服手入黑名单格式错误')
+    return tuple(name.strip() for name in items if name.strip())
+
+
+def save_blacklist(items: list[str]) -> None:
+    if not isinstance(items, list) or any(not isinstance(name, str) for name in items):
+        raise ValueError('日服手入黑名单格式错误')
+    names = list(dict.fromkeys(name.strip() for name in items if name.strip()))
+    _write_json(BLACKLIST_PATH, {'repair_blacklist': names})
 
 # 画面分类：Sally 表基础上插入手入室两条（覆盖层之后、shiki_menu 之前）。
 # repair_select 必须在 repair 前面：选人面板会盖住手入室标题锚点，
@@ -123,11 +143,11 @@ SLOT_EMPTY_TEMPLATE = 'repair/slot-empty'
 # 选人列表：灰色列表面板的 OCR 区（基准空间像素 rect，可多段）+ 行内点选
 # 相对名字命中点的偏移。【待复核】今日无伤员，列表为空态——卡片布局、
 # 行高、偏移都按空板面推定；首批伤员出现时按【待标定清单】第 3 步复核。
-# 同名重复刀按出现次序依次点第 N 行。
+# 2026-12-12 日服同源实机：名字在卡片底部，右侧「選択」按钮高约 80px。
 SELECT_NAME_ROIS: tuple[tuple[int, int, int, int], ...] = (
     (545, 220, 710, 615),
 )
-SELECT_BTN_OFFSET: tuple[int, int] | None = (0, 0)
+SELECT_BTN_OFFSET: tuple[int, int] | None = (1214, -34)  # 固定列 x，名字中心到按钮中心的 y 偏移
 
 # 手伝い札：复选框模板（使う + 框）、确认窗身份核验（模板优先，缺失/未中
 # 再 OCR 窗区校验词）、持有数 OCR 区（实证读数「30 枚」）。
@@ -186,7 +206,7 @@ def preflight() -> list[str]:
 
 
 def repair_team_stream(nav, watch, team_no: int,
-                       use_speedup: bool = True, *, blacklist: tuple[str, ...] = ()) -> RepairReport:
+                       use_speedup: bool = True, *, blacklist: tuple[str, ...] | None = None) -> RepairReport:
     """把部队 team_no 里数据通道认定受伤的成员逐振送进手入并验证结果。
 
     nav：Sally 子类实例（JpSortie，classify 需认识 repair/repair_select）；
@@ -197,6 +217,11 @@ def repair_team_stream(nav, watch, team_no: int,
         raise ValueError('部队番号应在 1-5 之间')
     if watch is None:
         raise ValueError('手入必须有队伍数据通道（PartyWatch）才能验伤与验证')
+    if blacklist is None:
+        try:
+            blacklist = load_blacklist()
+        except (OSError, ValueError) as exc:
+            raise jp_sally.SallyStop('未能读取日服手入黑名单，已停止') from exc
 
     missing = preflight()
     if missing:
@@ -358,7 +383,7 @@ def _repair_one_member(nav, member, use_speedup: bool, tickets_needed: int,
     time.sleep(0.8)
     _await_select_detail(nav, label)
     detail = nav.device.screenshot(force=True)
-    _verify_selected_sword(nav, detail, label)
+    _verify_selected_sword(nav, detail, member)
     if not use_speedup:
         checkbox = detail.crop((1311, 343, 1334, 366)).convert('L')
         low, high = checkbox.getextrema()
@@ -385,18 +410,37 @@ def _repair_one_member(nav, member, use_speedup: bool, tickets_needed: int,
         time.sleep(0.5)
 
     _click_start(nav, label, use_speedup)
-    if not use_speedup and _count_free_slots(nav) != len(free) - 1:
-        raise jp_sally.SallyStop(f'{label}开工后没能确认手入位已占用，请查看游戏')
+    if not use_speedup:
+        image = nav.device.screenshot(force=True)
+        if not _repair_slot_started(image, free[0], member):
+            nav._save_debug(image)
+            raise jp_sally.SallyStop(f'{label}开工后没能确认手入位里的名字和倒计时，请查看游戏')
     return True
 
 
-def _verify_selected_sword(nav, image, label):
+def _member_names(member):
+    label = _label(member)
     found = sword_db.find_by_name(label, fuzzy=False)
-    names = {label, found[1]['name']} if found else {label}
-    tokens = jp_ocr.read(image.crop((197, 263, 494, 409)), min_score=.8)
-    if not any(text.strip() in names for text, _ in tokens):
+    return {label, found[1]['name']} if found else {label}
+
+
+def _verify_selected_sword(nav, image, member):
+    label = _label(member)
+    words = [text.strip() for text, _ in jp_ocr.read(image.crop((197, 263, 494, 416)), min_score=.8)]
+    expected_hp = f'{member.hp}/{member.hp_max}'
+    if not _member_names(member).intersection(words) or not any(expected_hp in word.replace(' ', '') for word in words):
         nav._save_debug(image)
         raise jp_sally.SallyStop(f'未能在左侧确认选中的是{label}，已停止')
+
+
+def _repair_slot_started(image, slot, member):
+    # 2026-12-12 一期一振普通手入运行帧。两块区域相对空位中心逐行平移。
+    y = slot.y
+    names = jp_ocr.read(image.crop((165, y - 55, 360, y - 9)), min_score=.8)
+    timer = jp_ocr.read(image.crop((700, y - 17, 995, y + 53)), min_score=.8)
+    digits = [int(text) for text, _ in timer if re.fullmatch(r'[0-9]{2,3}', text)]
+    return (any(text.strip() in _member_names(member) for text, _ in names)
+            and len(digits) == 3 and any(digits))
 
 
 def _back_from_room(nav, screen):
@@ -410,8 +454,7 @@ def _back_from_room(nav, screen):
 def _locate_member_row(nav, member, image, occurrence: dict) -> Point | None:
     """选人列表里定位成员行的「選択」按钮；找不到该行返回 None。
 
-    策略（待标定确认）：名字 OCR 命中点 + 固定行内偏移。同名重复刀按
-    出现次序点第 N 行——修好一振后它若仍在列表，第二振会自然落到下一行。
+    名称、生存与该行「選択」都匹配才落点。
     """
     if not member.name:
         raise jp_sally.SallyStop(
@@ -426,14 +469,20 @@ def _locate_member_row(nav, member, image, occurrence: dict) -> Point | None:
     for x, y, w, h in SELECT_NAME_ROIS:
         crop = normalized.crop((x, y, min(fw, x + w), min(fh, y + h)))
         tokens = jp_ocr.read_tokens(crop)
-        found = sword_db.find_by_name(member.name, fuzzy=False)
-        names = {member.name, found[1]['name']} if found else {member.name}
+        names = _member_names(member)
         hits = [(cx + x, cy + y) for text, score, cx, cy in tokens
                 if score >= .8 and text.strip() in names]
         if len(hits) > nth:
-            occurrence[member.name] = nth + 1
-            return Point(hits[nth][0] + SELECT_BTN_OFFSET[0],
-                         hits[nth][1] + SELECT_BTN_OFFSET[1])
+            button_x = SELECT_BTN_OFFSET[0]
+            button_y = round(hits[nth][1]) + SELECT_BTN_OFFSET[1]
+            button = jp_ocr.read(normalized.crop((button_x - 32, button_y - 38,
+                                                 button_x + 32, button_y + 36)), min_score=.8)
+            health = jp_ocr.read(normalized.crop((981, button_y - 3, 1115, button_y + 24)), min_score=.8)
+            expected_hp = f'{member.hp}/{member.hp_max}'
+            if (''.join(text for text, _ in button) == '選択'
+                    and any(expected_hp in text.replace(' ', '') for text, _ in health)):
+                occurrence[member.name] = nth + 1
+                return Point(button_x, button_y)
     return None
 
 
@@ -660,7 +709,6 @@ def run_script(config_path=None, params=None):
     """单跑手入只进行慢修，沿用面板的手入黑名单。"""
     from .flow_control import FlowAborted
     from . import jp_browser, jp_game_device, jp_sortie
-    from .runtime_paths import CONFIG_PATH
 
     try:
         team_no = int((params or {}).get('team_no', 2))
@@ -669,14 +717,6 @@ def run_script(config_path=None, params=None):
     except (TypeError, ValueError) as exc:
         raise FlowAborted('部队番号应在 1 到 5 之间') from exc
     try:
-        raw = json.loads(Path(config_path or CONFIG_PATH).read_text(encoding='utf-8'))
-        blacklist = raw.get('repair', {}).get('blacklist', [])
-        if not isinstance(blacklist, list) or any(not isinstance(name, str) for name in blacklist):
-            raise ValueError
-        blacklist = tuple(name.strip() for name in blacklist if name.strip())
-    except (AttributeError, TypeError, OSError, ValueError) as exc:
-        raise FlowAborted('未能读取手入黑名单，已停止') from exc
-    try:
         with jp_game_device.JpGameDevice(jp_browser.JpBrowser()) as device, jp_party.PartyWatch() as watch:
             nav = jp_sortie.JpSortie(device)
             _, scene = nav._startup_screen()
@@ -684,7 +724,7 @@ def run_script(config_path=None, params=None):
                 device.reload()
             if scene in ('error_full', 'boot_arrow', 'boot_honmaru', 'loading'):
                 nav._boot_to_home()
-            report = repair_team_stream(nav, watch, team_no, use_speedup=False, blacklist=blacklist)
+            report = repair_team_stream(nav, watch, team_no, use_speedup=False)
             if report.unconfirmed:
                 raise jp_sally.SallyStop('未确认这些刀已进入手入：' + '、'.join(report.unconfirmed))
     except (jp_sally.SallyStop, jp_vision.TemplateNotFound, jp_party.PartyWatchError,

@@ -240,7 +240,7 @@ export const api = {
   }),
   logs: (limit = 200) => request<{ logs: any[] }>(`/api/logs?limit=${limit}`),
   logsForRun: (runId: string, limit = 3000) => request<{ logs: any[] }>(`/api/logs?run_id=${encodeURIComponent(runId)}&limit=${limit}`),
-  configLists: () => request<Record<string, string[]>>('/api/config-lists'),
+  configLists: (server = '') => request<Record<string, string[]>>(`/api/config-lists${server ? `?server=${encodeURIComponent(server)}` : ''}`),
   swords: () => request<{ swords: Array<{ id: string; name: string; name_zh: string; type: string }> }>('/api/swords'),
   /** 活动开幕参谋：平铺活动字段 + 敌方快枪开关，简报由国服刀帐现场生成 */
   eventBriefing: (event: Record<string, unknown>, enemyFastSpear = false) => request<EventBriefingResponse>('/api/event-briefing', {
@@ -253,7 +253,7 @@ export const api = {
   saveBriefingFormation: (value: BriefingFormationSaveBody) => request<{ ok: boolean; formation: CustomFormation; overwritten: boolean }>('/api/event-briefing/formation', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),
   }),
-  saveConfigLists: (value: Record<string, string[]>) => request<{ ok: boolean }>('/api/config-lists', {
+  saveConfigLists: (value: Record<string, string[]>, server = '') => request<{ ok: boolean }>(`/api/config-lists${server ? `?server=${encodeURIComponent(server)}` : ''}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),
   }),
   emulatorConfig: () => request<{ adb_address: string; default_address: string; adb_path: string; performance_mode: 'fast' | 'eco' }>('/api/emulator-config'),

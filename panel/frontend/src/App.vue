@@ -872,6 +872,10 @@ watch(tab, value => {
           @stop="stop"
         />
         <p v-else class="task-empty-state">日服任务还没备好，稍后再来看看</p>
+        <details v-if="selected === 'jp-repair'">
+          <summary>日服手入黑名单</summary>
+          <ListsPanel embedded initial="repair_blacklist" server="jp" />
+        </details>
         <p v-if="message" class="toast" @click="message = ''">{{ message }}</p>
       </section>
     </MaamaruFrame>

@@ -2543,8 +2543,13 @@ async def api_swords():
 # ── API：全局名单配置（手入黑名单 / 刀解白名单 / 心愿刀）──
 
 @app.get("/api/config-lists")
-async def api_get_config_lists():
+async def api_get_config_lists(server: str = ""):
     """读取当前游戏配置里的名单"""
+    if server == "jp":
+        from touken import jp_repair
+        return {"repair_blacklist": jp_repair.load_blacklist()}
+    if server not in ("", "cn"):
+        raise HTTPException(400, "未知服务器")
     cfg = json.loads(_CONFIG_PATH.read_text(encoding="utf-8"))
     return {
         "repair_blacklist": cfg.get("repair", {}).get("blacklist", []),
@@ -2554,9 +2559,20 @@ async def api_get_config_lists():
 
 
 @app.post("/api/config-lists")
-async def api_save_config_lists(request: Request):
+async def api_save_config_lists(request: Request, server: str = ""):
     """把名单写回 touken_config.json（只改名单，不动别的）"""
     body = await request.json()
+    if server == "jp":
+        from touken import jp_repair
+        if not isinstance(body, dict) or set(body) != {"repair_blacklist"}:
+            raise HTTPException(400, "请提交日服手入黑名单")
+        try:
+            jp_repair.save_blacklist(body["repair_blacklist"])
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"ok": True}
+    if server not in ("", "cn"):
+        raise HTTPException(400, "未知服务器")
     cfg = json.loads(_CONFIG_PATH.read_text(encoding="utf-8"))
     if "repair_blacklist" in body:
         cfg.setdefault("repair", {})["blacklist"] = [

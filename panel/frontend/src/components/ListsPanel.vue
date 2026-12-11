@@ -6,7 +6,7 @@ import PixelControl from './PixelControl.vue'
 
 type ListKey = 'repair_blacklist' | 'dismantle_whitelist' | 'sword_wishlist'
 
-const props = withDefaults(defineProps<{ embedded?: boolean; initial?: ListKey }>(), {
+const props = withDefaults(defineProps<{ embedded?: boolean; initial?: ListKey; server?: string }>(), {
   embedded: false,
   initial: 'repair_blacklist',
 })
@@ -47,16 +47,17 @@ function toggle(name: string) {
   lists.value[selected.value] = current
 }
 async function load() {
-  const [saved, roster] = await Promise.all([api.configLists(), api.swords()])
+  const [saved, roster] = await Promise.all([api.configLists(props.server), api.swords()])
   lists.value = { ...lists.value, ...saved }
   swords.value = roster.swords
 }
 async function save() {
-  await api.saveConfigLists({
+  const values: Record<string, string[]> = props.server === 'jp' ? { repair_blacklist: lists.value.repair_blacklist } : {
     repair_blacklist: lists.value.repair_blacklist,
     dismantle_whitelist: lists.value.dismantle_whitelist,
     sword_wishlist: lists.value.sword_wishlist,
-  })
+  }
+  await api.saveConfigLists(values, props.server)
   message.value = '名单已保存'
 }
 onMounted(load)
