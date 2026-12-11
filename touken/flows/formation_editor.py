@@ -1059,7 +1059,7 @@ class FormationEditorMixin:
             return self._finish(UNAVAILABLE, team_no, slot_no, tgt,
                                 "决定未生效：目标不可选或已被占用",
                                 entry_shell=shell, before=slot_before,
-                                team_before=team_before)
+                                team_before=team_before, decision_clicked=True)
 
         if client_serial is not None and not ranked:
             from ..selection_identity import client_events, selected_serial
@@ -1069,7 +1069,7 @@ class FormationEditorMixin:
                 return self._finish(SCREEN_UNRECOGNIZED, team_no, slot_no, tgt,
                                     "已点决定，但实际编号未确认是目标；队伍可能已变化",
                                     entry_shell=shell, before=slot_before,
-                                    team_before=team_before)
+                                    team_before=team_before, decision_clicked=True)
         # 「决定」后列表已关闭就结束。本阶段不再 OCR 回读当前队伍：回读
         # 误识别不能反过来把一次正常换人报成失败，也不拿未经独立盘点的
         # 读数刷新编队档案。
@@ -1088,7 +1088,7 @@ class FormationEditorMixin:
 
         导航到编队页并核对当前游戏里的目标队，不根据历史派遣记录拦截。
         按槽位号升序逐槽 ensure（entry_context="formation"）。任何一槽结果
-        不是 changed/already_correct 就停：队伍是半套状态，如实汇报，
+        不是 changed/already_correct 就停，按已经确认的换人成果汇报，
         不还原、不装绿。
         Returns（yield from 接）: True 全部落妥 / False 没应用完。
         """
@@ -1125,10 +1125,15 @@ class FormationEditorMixin:
             if verdict == CHANGED:
                 changed += 1
                 continue
-            reason = result.get("reason") if isinstance(result, dict) \
-                else f"ensure 没返回结果 dict（{result!r}）"
-            yield (f"[预设编队] 卡在{slot_no}号位：{reason}，"
-                   "预设没应用完，队伍现在是半套，去看看")
+            outcome = result if isinstance(result, dict) else {}
+            reason = outcome.get("reason") or "没收到这格的换人结果"
+            if not outcome or outcome.get("decision_clicked"):
+                progress = f"已确认换好 {changed} 位，当前这格结果未确认"
+            elif changed:
+                progress = f"已换好 {changed} 位，当前这格未换"
+            else:
+                progress = "本次尚未换人"
+            yield f"[预设编队] 卡在{slot_no}号位：{reason}。预设没应用完，{progress}。"
             return False
         equipment_slots = [(int(key), entry)
                           for key, entry in slots.items()

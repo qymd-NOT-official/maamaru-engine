@@ -628,10 +628,27 @@ class ApplyStreamTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("卡在3号位", msgs[-1])
         self.assertIn("同名候选缺身份证据", msgs[-1])
-        self.assertIn("队伍现在是半套", msgs[-1])
+        self.assertIn("已换好 2 位，当前这格未换", msgs[-1])
         self.assertTrue(_is_fail(msgs[-1]))     # 停下必须命中翻车词
         self.assertEqual([c["slot_no"] for c in host.ensure_calls],
                          [1, 2, 3])             # 4 号位没执行
+
+    def test_captain_blocked_before_replacement_reports_no_changes(self):
+        host = _PresetHost({1: {"result": UNAVAILABLE,
+                                "reason": "推荐刀剑已在部队4的5号位"}})
+        ok, msgs = _apply(host, slots={"1": SLOTS["1"]})
+        self.assertFalse(ok)
+        self.assertIn("推荐刀剑已在部队4的5号位", msgs[-1])
+        self.assertIn("本次尚未换人", msgs[-1])
+        self.assertTrue(_is_fail(msgs[-1]))
+
+    def test_clicked_but_unconfirmed_slot_reports_uncertainty(self):
+        host = _PresetHost({1: {"result": UNAVAILABLE, "reason": "决定未生效",
+                                "decision_clicked": True}})
+        ok, msgs = _apply(host, slots={"1": SLOTS["1"]})
+        self.assertFalse(ok)
+        self.assertIn("已确认换好 0 位，当前这格结果未确认", msgs[-1])
+        self.assertTrue(_is_fail(msgs[-1]))
 
     def test_empty_slots_refused_before_anything(self):
         host = _PresetHost({})
