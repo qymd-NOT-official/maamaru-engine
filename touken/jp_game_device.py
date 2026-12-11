@@ -99,6 +99,10 @@ class JpGameDevice:
             return False
         return True
 
+    def scroll(self, point: Point, delta_y: int) -> None:
+        frame = self.screenshot()
+        self._browser.scroll(point.x / frame.width, point.y / frame.height, delta_y)
+
     # ---- 识别（操作缓存帧） ----
 
     def template_match(self, template: str, roi: Optional[Region] = None,

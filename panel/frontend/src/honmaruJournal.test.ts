@@ -42,6 +42,14 @@ describe('inbox scan journal', () => {
     expect(runPostText({ ...run, inbox_scan: { pending_count: 1 } })).toContain('没有确认到期时间')
     expect(runPostText(run)).toContain('没有留下待领邮件的明细')
   })
+  it('renders the Japanese inbox summary directly in the journal once', () => {
+    const scan = { event_type: 'inbox.scan_completed', id: 2, ts,
+      payload: { server: 'jp', pending_count: 20, nearest: { label: '手伝い札×2', expires_at: ts } } }
+    const posts = buildJournalPosts([scan, scan, { ...scan, id: 3, payload: { server: 'cn', pending_count: 20 } }])
+    expect(posts).toHaveLength(1)
+    expect(posts[0]!.text).toContain('手伝い札×2')
+    expect(posts[0]!.text).toContain('10月1日 19:00')
+  })
 })
 
 describe('honmaru journal facts', () => {

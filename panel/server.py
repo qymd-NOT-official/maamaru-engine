@@ -1730,6 +1730,16 @@ register_script("jp-duty", "日服内番",
                 hidden=True, server="jp")
 
 
+def _build_jp_inbox_scan(config_path, params):
+    from touken import jp_inbox
+    return jp_inbox.run_script(config_path, params)
+
+
+register_script("jp-inbox-scan", "日服收件箱体检",
+                "查看待领数量和最早到期的物品，本丸动态会留下检查结果。",
+                _build_jp_inbox_scan, hidden=True, server="jp")
+
+
 # 日服远征收取 v1：公共循环（flows/expedition_collect.py）+ 日服画面适配
 # （flows/expedition_collect_jp.py）。只收不派，结算字段诚实记 unknown。
 def _build_jp_expedition_collect(config_path, params):

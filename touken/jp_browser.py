@@ -339,6 +339,16 @@ class JpBrowser:
         self.click(vx / view['clientWidth'], vy / view['clientHeight'],
                    settle=settle)
 
+    def scroll(self, nx: float, ny: float, delta_y: int) -> None:
+        """在画面内发送滚轮事件，避免拖动时按下选中列表项。"""
+        if not (0 < nx < 1 and 0 < ny < 1):
+            raise ValueError('滚动位置必须在游戏画面内')
+        view = self.check_view()
+        self._send('Input.dispatchMouseEvent', {
+            'type': 'mouseWheel', 'x': nx * view['clientWidth'],
+            'y': ny * view['clientHeight'], 'deltaX': 0, 'deltaY': delta_y,
+        })
+
     def swipe(self, nx1: float, ny1: float, nx2: float, ny2: float,
               duration_ms: int = 400) -> None:
         """按画面归一化坐标拖拽（按下 → 插值移动若干步 → 松开）。

@@ -44,8 +44,20 @@ export interface JournalPost {
 export function buildJournalPosts(events: any[], departures: any[] = []): JournalPost[] {
   const batches = new Map<string, Array<{ ts: number; key: string; payload: any }>>()
   const seen = new Set<string>()
+  const posts: JournalPost[] = []
   for (const event of events) {
     const p = event.payload || {}
+    if (event.event_type === 'inbox.scan_completed' && p.server === 'jp'
+      && Number.isFinite(event.ts) && Number.isSafeInteger(p.pending_count)) {
+      const key = `journal-inbox-scan-${event.id}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        posts.push({ key, ts: event.ts, title: '收件箱体检', text: inboxScanText(p),
+          label: '本丸来信', icon: 'request-token.png', scene: 'honmaru_garden_stage.png',
+          facts: [], author: '狐之助' })
+      }
+      continue
+    }
     const kind = event.event_type === 'forge.collected' ? 'forge'
       : event.event_type === 'sword.obtained' ? 'drop'
       : event.event_type === 'sword.inbox_received' ? 'inbox'
@@ -71,7 +83,6 @@ export function buildJournalPosts(events: any[], departures: any[] = []): Journa
     list.push({ ts: Number(item.ts), key, payload: item })
     batches.set(group, list)
   }
-  const posts: JournalPost[] = []
   for (const [group, rows] of batches) {
     const kind = group.split('|')[0]!
     rows.sort((a, b) => a.ts - b.ts || a.key.localeCompare(b.key))
