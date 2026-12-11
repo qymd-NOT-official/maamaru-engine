@@ -13,7 +13,7 @@ from panel import server, workflow, workflow_waits as waits, day_conductor as dc
 def isolated_waits(tmp_path, monkeypatch):
     monkeypatch.setattr(waits, "PATH", tmp_path / "waits.json")
     monkeypatch.setattr(workflow, "STATUS_DIR", tmp_path)
-    monkeypatch.setattr(workflow, "_finale", lambda *args: iter([]))
+    monkeypatch.setattr(workflow, "_finale", lambda report, payload, *, notify_report=True: iter(()))
 
 
 def test_wait_releases_execution_and_resume_does_not_repeat_steps(tmp_path, monkeypatch):
