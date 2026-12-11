@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """演练（演习场）的公共循环（与服务器无关）。
 
-循环只负责编排与决策：导航 → 已有胜场统计 → 普刀队长优先的扫描顺序 →
+循环只负责编排与决策：导航 → 已有胜场统计 → 获取扫描顺序 →
 逐个认对手 → _judge 判定 → 软弱评分排序 → 挑软的捏。丙子椒林剑硬躲、
 短刀机动读不出当极短、不满编是好心人这些规矩是游戏机制，两服共用；
 刀种名「短刀」等汉字与游戏内部 ID 两服通用，留在本层。
@@ -45,7 +45,7 @@ class PracticeLoopMixin:
             return
 
         # 游戏会把本轮已经打过的结果章一直留在五名对手的行末。它比本地
-        # 时间/进程记录更可靠：3 点、15 点换一批对手时，章也会自然清空。
+        # 时间/进程记录更可靠：换一批对手时，章也会自然清空。
         # 先把已有胜场算进去，避免同一刷新周期内二次触发又从 0 开始打。
         self._practice_rows = self._practice_fetch_rows()
         existing_results = self._scan_existing_results()
@@ -58,9 +58,9 @@ class PracticeLoopMixin:
             yield f"[演练] 已有胜场 {existing_wins}/{max_wins}，无需重复挑战，收工"
             return
 
-        # ========== 2. 列表扫描：樱花标记的队长靠后看 ==========
+        # ========== 2. 列表扫描 ==========
         order = self._scan_list_order()
-        yield f"[演练] 扫描顺序（普刀队长优先）: {[i + 1 for i in order]}"
+        yield f"[演练] 扫描顺序: {[i + 1 for i in order]}"
 
         # ========== 3. 先看完所有对手，再从弱到强挑选 ==========
         candidates = []

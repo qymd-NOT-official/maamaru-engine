@@ -1687,6 +1687,25 @@ register_script("jp-sortie", "日服合战场",
                 hidden=True, server="jp")
 
 
+def _build_jp_practice(config_path, params):
+    from touken import jp_practice
+    return jp_practice.run_script(config_path, params)
+
+
+register_script("jp-practice", "日服演练",
+                "查看本轮对手的阵容，按强度推荐挑战顺序。"
+                "关闭「只看阵容」后，按推荐顺序挑战，达到目标胜场就收工。",
+                _build_jp_practice,
+                params=[{"key": "team_no", "type": "select", "label": "部队",
+                         "options": [[str(i), f"部队{'一二三四五'[i - 1]}"] for i in range(1, 6)],
+                         "default": "2"},
+                        {"key": "max_wins", "type": "number", "label": "目标胜场",
+                         "default": 3, "min": 1, "max": 5},
+                        {"key": "dry_run", "type": "toggle", "label": "只看阵容",
+                         "default": True}],
+                hidden=True, server="jp")
+
+
 # 日服远征收取 v1：公共循环（flows/expedition_collect.py）+ 日服画面适配
 # （flows/expedition_collect_jp.py）。只收不派，结算字段诚实记 unknown。
 def _build_jp_expedition_collect(config_path, params):
