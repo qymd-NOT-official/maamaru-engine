@@ -48,6 +48,9 @@ class JpGameDevice:
         """白页自救：补踹游戏启动链；链已死（框架缺失）返回 False。"""
         return self._browser.kick_startup()
 
+    def startup_download_failure(self) -> str | None:
+        return self._browser.startup_download_failure()
+
     def relaxed_view(self):
         return self._browser.relaxed_view()
 

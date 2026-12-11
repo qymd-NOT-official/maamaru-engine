@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import io
 import time
+from urllib.parse import urlsplit
 
 from . import jp_browser_probe as frames
 from . import jp_listener
@@ -17,6 +18,39 @@ from . import jp_listener
 
 class BrowserError(RuntimeError):
     """游戏页连接/画面异常；文案面向玩家，不含连接细节。"""
+
+
+_WASM_FAILURES = {
+    'ERR_CONTENT_LENGTH_MISMATCH': '文件长度不符',
+    'ERR_CONNECTION_CLOSED': '连接提前关闭',
+    'ERR_CONNECTION_RESET': '连接被重置',
+    'ERR_TIMED_OUT': '连接超时',
+}
+
+
+def _wasm_download_failure(events, since):
+    attempts = {}
+    for event in events:
+        if event.get('method') != 'Log.entryAdded':
+            continue
+        entry = event.get('params', {}).get('entry', {})
+        timestamp = entry.get('timestamp')
+        if not isinstance(timestamp, (int, float)) or timestamp < since:
+            continue
+        url = urlsplit(entry.get('url') or '')
+        if (entry.get('source') != 'network' or entry.get('level') != 'error'
+                or url.scheme != 'https' or url.hostname != 'static.touken-ranbu.jp'
+                or not url.path.startswith('/webgl/')
+                or url.path.rsplit('/', 1)[-1] not in ('touken.wasm', 'touken.wasm.gz')):
+            continue
+        code = str(entry.get('text', '')).rsplit('net::', 1)[-1].strip()
+        if code in _WASM_FAILURES:
+            attempts.setdefault(url.path, {})[timestamp] = code
+    for failures in attempts.values():
+        recent = sorted(failures.items())[-2:]
+        if len(recent) == 2 and recent[1][0] - recent[0][0] <= 60000:
+            return '、'.join(dict.fromkeys(_WASM_FAILURES[code] for _, code in recent))
+    return None
 
 
 _KICK_EXPRESSION = """\
@@ -42,6 +76,7 @@ class JpBrowser:
         self._page_id: str | None = None
         self._view: dict | None = None
         self._enforce_view = True
+        self._reload_started_at = 0.0
 
     # ---- 生命周期 ----
 
@@ -152,8 +187,38 @@ class JpBrowser:
         连接断开按 BrowserError 抛出，由状态机安全停止。
         刷新完成后重新锁存视口基线：页面导航期间滚动条显隐会让
         getLayoutMetrics 抖动，而窗口本身并没有动——这不算「用户改了窗口」。"""
+        self._reload_started_at = time.time() * 1000
         self._call('Page.reload', {'ignoreCache': False}, timeout=5)
         self._view = self._wait_view_stable(timeout=settle_timeout)
+
+    def startup_download_failure(self) -> str | None:
+        """读游戏框内的错误记录，保留网页上的报错弹窗及启动现场。"""
+        from websocket import WebSocketException
+
+        rows = jp_listener._http_json('/json/list') or []
+        game_frames = []
+        for row in rows:
+            target = urlsplit(row.get('url', ''))
+            if (row.get('type') == 'iframe' and target.scheme == 'https'
+                    and target.hostname == 'www.touken-ranbu.jp'
+                    and target.path.startswith('/webgl/')):
+                game_frames.append(row)
+        # 跨站游戏框可能单独列出，也可能由 DMM 标签页承载。
+        target = (game_frames[0] if len(game_frames) == 1 else
+                  next((row for row in rows if row.get('id') == self._page_id), None))
+        if not target or not target.get('webSocketDebuggerUrl'):
+            return None
+        socket = None
+        try:
+            socket = jp_listener._CdpSocket(target['webSocketDebuggerUrl'])
+            socket.call('Log.enable', timeout=2)
+            socket.call('Log.disable', timeout=2)
+        except (OSError, RuntimeError, TimeoutError, WebSocketException):
+            pass  # 错误记录不可用时，交回原有启动判断
+        finally:
+            if socket:
+                socket.close()
+        return _wasm_download_failure(socket.backlog, self._reload_started_at) if socket else None
 
     def _wait_view_stable(self, timeout: float = 20.0) -> dict:
         """刷新后等视口尺寸读数稳定下来再锁存基线。

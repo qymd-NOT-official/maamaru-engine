@@ -90,6 +90,32 @@ def make_sally(device, **kwargs):
     return sally, logs
 
 
+@pytest.mark.parametrize('entry', ['boot', 'navigate'])
+def test_startup_wasm_failure_reports_cause_before_click_or_reload(entry):
+    frame = fake_screen()
+    device = FakeDevice([frame])
+    device.startup_download_failure = lambda: '文件长度不符、连接提前关闭'
+    activity, _ = make_sally(device)
+    saved = []
+    activity._save_debug = saved.append
+    with pytest.raises(jp_sally.SallyStop, match='日服启动文件下载失败.*连接提前关闭'):
+        if entry == 'boot':
+            activity._boot_to_home()
+        else:
+            activity._navigate({}, frozenset({'team'}), '前往出阵')
+    assert saved == [frame]
+    assert device.clicks == []
+    assert device.reloads == 0
+
+
+def test_old_startup_error_is_ignored_after_entering_home():
+    device = FakeDevice([fake_screen('home/badge'), fake_screen()])
+    device.startup_download_failure = lambda: '旧的下载失败'
+    activity, _ = make_sally(device)
+    assert activity._startup_screen()[1] == 'home'
+    assert activity._startup_screen()[1] == 'unknown'
+
+
 def depart_one_round(sally, team_no=1, party_watch=None):
     """用保留的 Sally 底座方法串一轮「进图→验队→委托→出发→盯行军」。
 

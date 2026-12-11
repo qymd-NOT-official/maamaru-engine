@@ -503,8 +503,8 @@ class JpSortie(jp_sally.Sally):
         self.log('连接日服游戏页面…')
         # 起跑撞上启动途中（音量注意/标题页/读条）先走启动序列接续——
         # 导航路线不认这些画面，硬开会直接停车（2026-11-11 标定采集实测）
-        if self.classify(self.device.screenshot(force=True)) in (
-                'boot_arrow', 'boot_honmaru', 'loading'):
+        _, screen = self._startup_screen()
+        if screen in ('boot_arrow', 'boot_honmaru', 'loading'):
             self._boot_to_home()
         options = dict(stop_on_fatigue=stop_on_fatigue,
                        fatigue_threshold=fatigue_threshold,

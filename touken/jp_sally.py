@@ -122,6 +122,8 @@ class JpNavigator:
         self.poll = poll
         self.stuck_seconds = stuck_seconds
         self._save_debug = save_debug or self._default_save_debug
+        self._next_startup_diagnosis = 0.0
+        self._startup_ready = False
 
     @staticmethod
     def _default_save_debug(image) -> None:
@@ -220,6 +222,34 @@ class JpNavigator:
 
     # ---- 出阵流程 ----
 
+    def _check_startup_download(self, image=None, *, force=False) -> None:
+        now = time.monotonic()
+        check = getattr(self.device, 'startup_download_failure', None)
+        if (self._startup_ready or not callable(check)
+                or (not force and now < self._next_startup_diagnosis)):
+            return
+        self._next_startup_diagnosis = now + UNKNOWN_STABLE
+        reason = check()
+        if reason:
+            if image is not None:
+                self._save_debug(image)
+            raise SallyStop(f'日服启动文件下载失败（WASM：{reason}），已停止。'
+                            '请等连接稳定后刷新日服游戏页。')
+
+    def _startup_screen(self):
+        from .jp_browser import BrowserError
+        try:
+            image = self.device.screenshot(force=True)
+        except (BrowserError, TimeoutError):
+            self._check_startup_download(force=True)
+            raise
+        screen = self.classify(image)
+        if screen in ('home', 'directory', 'shiki_menu', 'formation', 'era', 'map', 'team'):
+            self._startup_ready = True
+        elif screen in ('unknown', 'loading'):
+            self._check_startup_download(image)
+        return image, screen
+
     def _boot_to_home(self) -> None:
         """刷新后的启动序列：音量注意 → 标题页「本丸」按钮 → 进本丸。
 
@@ -227,6 +257,8 @@ class JpNavigator:
         只点认得的两个按钮（音量提示的绿色箭头、标题页的本丸）。
         导航期间视口读数会随滚动条显隐抖动，这里放宽尺寸熔断，
         回本丸后自动重锁基线。"""
+        self._startup_ready = False
+        self._next_startup_diagnosis = 0.0
         deadline = time.monotonic() + BOOT_TIMEOUT
         last = (None, None)
         last_change = time.monotonic()
@@ -238,8 +270,7 @@ class JpNavigator:
         departed = False                  # 已看到旧画面消失（防刷新前的残留帧被误当「到本丸了」）
         with self.device.relaxed_view():
             while time.monotonic() < deadline:
-                image = self.device.screenshot(force=True)
-                screen = self.classify(image)
+                image, screen = self._startup_screen()
                 if screen != 'home':
                     departed = True
                 elif not departed:
@@ -311,7 +342,9 @@ class JpNavigator:
                     self._save_debug(image)
                     raise SallyStop('游戏重新启动时画面卡住不动了，已停止；请人工查看游戏')
                 time.sleep(self.poll)
-        self._save_debug(self.device.screenshot(force=True))
+        image, _ = self._startup_screen()
+        self._check_startup_download(image, force=True)
+        self._save_debug(image)
         raise SallyStop('游戏重新启动超时，已停止；请人工查看游戏')
 
     def _navigate(self, route: dict, targets: frozenset, what: str) -> str:
@@ -328,8 +361,7 @@ class JpNavigator:
         progressed = False              # 已经点过东西（导航有进展）
         reloaded = False
         while time.monotonic() < deadline:
-            image = self.device.screenshot(force=True)
-            screen = self.classify(image)
+            image, screen = self._startup_screen()
             if screen in targets:
                 return screen
             if screen == 'dialog':
@@ -342,6 +374,7 @@ class JpNavigator:
                 if loading_since is None:
                     loading_since = time.monotonic()
                 elif not reloaded and time.monotonic() - loading_since > RELOAD_AFTER:
+                    self._check_startup_download(image, force=True)
                     self.log('游戏黑屏加载太久，自动刷新一次页面…')
                     self.device.reload()
                     reloaded = True
@@ -364,6 +397,7 @@ class JpNavigator:
                     time.sleep(self.poll)
                     continue
                 if not reloaded:
+                    self._check_startup_download(image, force=True)
                     self.log('当前画面认不出，刷新一次页面重来…')
                     self.device.reload()
                     reloaded = True

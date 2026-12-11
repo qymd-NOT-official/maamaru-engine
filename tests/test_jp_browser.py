@@ -22,6 +22,7 @@ class FakeSocket:
     def __init__(self, url, state):
         self.url = url
         self.state = state
+        self.backlog = []
         self.calls = []
         self.closed = False
         self.broken = False
@@ -42,6 +43,8 @@ class FakeSocket:
             return {'executionContextId': 7}
         if method == 'Runtime.evaluate':
             return {'result': {'value': self.state.get('kick_value', 'kicked')}}
+        if method == 'Log.enable':
+            self.backlog.extend(self.state.get('logs', {}).get(self.url, []))
         return {}
 
     def send(self, method, params=None):
@@ -88,6 +91,31 @@ def test_screenshot_returns_rgb_image(fake):
         image = browser.screenshot()
         assert image.mode == 'RGB' and image.size == (4, 4)
     assert fake['sockets'][0].closed
+
+
+def test_startup_download_failure_reads_only_game_frame_and_ignores_previous_load(fake):
+    wasm = 'https://static.touken-ranbu.jp/webgl/ja/354/game/touken.wasm.gz?ver=354'
+
+    def error(code, at, url=wasm):
+        return {'method': 'Log.entryAdded', 'params': {'entry': {
+            'source': 'network', 'level': 'error', 'timestamp': at, 'url': url,
+            'text': f'Failed to load resource: net::{code}',
+        }}}
+
+    in_game = 'ws://embedded-game'
+    fail = error('ERR_CONTENT_LENGTH_MISMATCH', 1000)
+    retry = error('ERR_CONNECTION_CLOSED', 1100)
+    fake['pages'].append({'type': 'iframe', 'url': 'https://www.touken-ranbu.jp/webgl/ja/',
+                          'webSocketDebuggerUrl': in_game})
+    fake['logs'] = {in_game: [fail, fail, error('ERR_CONNECTION_CLOSED', 1090, 'https://example.test/touken.wasm.gz')]}
+    with jp_browser.JpBrowser() as browser:
+        assert browser.startup_download_failure() is None
+        fake['logs'][in_game].append(retry)
+        assert browser.startup_download_failure() == '文件长度不符、连接提前关闭'
+        browser._reload_started_at = 1050
+        assert browser.startup_download_failure() is None
+        assert fake['sockets'][-1].closed
+        assert fake['sockets'][-1].calls == [('Log.enable', {}), ('Log.disable', {})]
 
 
 def test_view_change_trips_fuse_on_screenshot_and_click(fake):
