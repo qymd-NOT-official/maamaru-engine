@@ -50,6 +50,29 @@ def _party_payload(fatigue):
     }
 
 
+def test_watch_march_advances_new_sword_story_until_home():
+    host, _ = make_host()
+    screens = iter(('story', 'story', 'home'))
+    host.classify = lambda image: next(screens)
+    taps = []
+    host._tap_story = taps.append
+
+    host._watch_march()
+
+    assert taps == [1, 2]
+
+
+@pytest.mark.parametrize('screen', ['dialog', 'confirm', 'automarch_dialog'])
+def test_watch_march_stops_at_confirmation_without_clicking(screen):
+    host, _ = make_host()
+    host.classify = lambda image: screen
+
+    with pytest.raises(jp_sally.SallyStop, match='重伤警告'):
+        host._watch_march()
+
+    assert host.device.clicks == []
+
+
 # ==================== 画面分类表 / 路线表 ====================
 
 def test_screens_table_keeps_overlays_and_adds_error_screens():

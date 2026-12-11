@@ -55,10 +55,8 @@ PARTY_DATA_MAX_AGE = 180.0          # 队伍数据超过这么久没更新就不
 # 本丸绿标依然可见，先认 home 会永远看不见菜单。
 SCREENS = (
     ('loading', ('loading/sakura',)),
-    # notice 必须排在 dialog/confirm 前面：公告栏的 ✕ 和绿条是双模板强信号，
-    # 而单按钮模板在公告美术图上会擦线误中（decline 0.851 / accept 0.899 实测），
-    # 真 はい/いいえ 确认窗没有 ✕ + 今後表示しない，不会被 notice 抢走。
-    ('notice', ('notice/close', 'notice/hide-forever')),  # 公告栏：✕ + 绿条都中才算
+    # 公告须先于确认窗识别：公告美术图可能误中「はい／いいえ」。
+    ('notice', ('notice/close', 'notice/hide-forever')),
     ('automarch_dialog', ('dialog/automarch-request',)),
     ('dialog', ('dialog/yes', 'dialog/no')),      # 两个按钮都中才算弹窗
     ('confirm', ('dialog/decline', 'dialog/accept')),  # 内番续班等 はい/いいえ 确认窗
@@ -73,6 +71,8 @@ SCREENS = (
     ('result', ('battle/result',)),
     ('field', ('march/advance',)),
     ('battle', ('battle/start',)),
+    # 2026-12-11 日服 1-1 同源运行帧：白刃战红色标题和自动行军橙条同时出现。
+    ('battle', ('battle/melee-banner', 'battle/automarch-status')),
     ('mapview', ('map/label',)),
     # 剧情/新刀获得画面（ADV 工具条的 ⚙+▶ 实心图标钮，跨场景 0.92+，
     # 120+ 实跑帧零误中；文字钮镂空透立绘，跨场景只有 0.85 擦线，不取）：
@@ -145,6 +145,15 @@ class JpNavigator:
             try:
                 hits = [jp_vision.match(normalized, jp_vision.load_template(t))
                         for t in templates]
+                if name == 'notice' and hits[0] and not hits[1]:
+                    # 2026-12-11 多张登录公告同源取样：部分无绿条，改验
+                    # 同一公告面板左上白框。只在关闭钮左侧的预期范围找。
+                    close = hits[0]
+                    x, y = close.nx - .71, close.ny - .03
+                    if x >= 0 and y >= 0 and jp_vision.match(
+                            normalized, jp_vision.load_template('notice/login-corner'),
+                            roi=(x, y, .09, .08)):
+                        return name
             except jp_vision.TemplateNotFound:
                 continue
             if hits and all(hits):
@@ -483,6 +492,10 @@ class Sally(JpNavigator):
         self._wait(frozenset({'team'}), NAV_TIMEOUT,
                    frozenset({'loading', 'automarch_dialog'}), '返回部队选择')
 
+    def _check_march_interrupt(self, screen, image) -> None:
+        if screen == 'dialog':
+            raise SallyStop('行军途中出现了确认弹窗（可能是重伤警告），已停止；请人工查看游戏')
+
     def _watch_march(self) -> None:
         """盯行军：回家即完成；弹窗/卡死/超时立即停。
 
@@ -499,8 +512,7 @@ class Sally(JpNavigator):
             screen = self.classify(image)
             if screen == 'home':
                 return
-            if screen == 'dialog':
-                raise SallyStop('行军途中出现了确认弹窗（可能是重伤警告），已停止；请人工查看游戏')
+            self._check_march_interrupt(screen, image)
             if screen == 'story':
                 story_taps += 1
                 if story_taps > STORY_TAP_LIMIT:

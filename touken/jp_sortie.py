@@ -39,19 +39,11 @@
 3. 起跑撞上启动途中（音量注意/标题页/读条）先走启动序列接续，
    已加守卫（标定采集实测撞上过）。
 
-【真机首圈待验证】（第一圈跑完前不算完）：
+【2026-12-11 真机验证】：
 
-1. 点已选中的时代卡/小图卡是否等于确认并跳级（国服机制如此，
-   sortie.py:189-243 有实锤；日服待验证）——_pick_map 按状态驱动写，
-   三种落点（era/map/team）都接得住，但跳级行为要真机过一遍。
-2. 日服普通合战场点 team/depart 后有无二次确认窗（国服普通合战场没有；
-   江户城有消费手形确认窗）。_depart 见到任何弹窗一律停，若真机发现
-   普通出阵有预期内确认窗，再为它加专用双模板屏（照 edo/confirm-go）。
-3. 打完一圈是否自动回本丸（国服普通合战场是）。_watch_march 按
-   「见到 home = 收圈」写；若真机落在别的画面（如结算屏等戳），
-   需要补收圈动作。
-4. 行军途中的实际画面构成（battle/field/mapview/result 是否都会出现）
-   按 Sally 的 MARCH_PASSABLE 放行，真机第一圈要盯着日志过一遍。
+1. 1-1 使用自动行军时，点出阵直接开始行军，收工后自动返本丸并记一圈。
+2. 行军中已观察到地图和自动行军白刃战，遇到确认窗仍按安全停止处理。
+3. 已选中的时代卡和地图卡能否跳级还需分开验证；选图按实际画面推进。
 """
 from __future__ import annotations
 
@@ -264,45 +256,14 @@ class JpSortie(jp_sally.Sally):
         raise jp_sally.SallyStop('出阵没有生效，已停止；'
                                  '请人工查看游戏（截图已存 debug）')
 
-    def _watch_march(self) -> None:
-        """盯行军：回本丸即收圈；弹窗/卡死/超时立即停；通信错误页抛自愈。
-
-        与 Sally._watch_march 同一状态机，多认两张通信错误页。"""
-        self.log('行军中（自动行军）…')
-        deadline = time.monotonic() + jp_sally.MARCH_TIMEOUT
-        last = (None, None)
-        last_change = time.monotonic()
-        last_beat = 0.0
-        while time.monotonic() < deadline:
-            image = self.device.screenshot(force=True)
-            screen = self.classify(image)
-            if screen == 'home':
-                return
-            if screen in ('error', 'error_full'):
-                raise _CommError()
-            if screen in ('dialog', 'confirm', 'automarch_dialog'):
-                self._save_debug(image)
-                raise jp_sally.SallyStop(
-                    '行军途中出现了确认弹窗（可能是重伤警告），已停止；'
-                    '请人工查看游戏')
-            if screen not in jp_sally.MARCH_PASSABLE:
-                self._save_debug(image)
-                raise jp_sally.SallyStop(
-                    '行军途中遇到了不认识的画面，已停止（截图已存到 debug）')
-            digest = jp_sally._digest(image)
-            if (screen, digest) != last:
-                last = (screen, digest)
-                last_change = time.monotonic()
-            elif screen != 'battle' and \
-                    time.monotonic() - last_change > self.stuck_seconds:
-                self._save_debug(image)
-                raise jp_sally.SallyStop(
-                    '画面长时间没有变化，可能行军停住了，已停止；请人工查看游戏')
-            if time.monotonic() - last_beat > 30:
-                self.log('仍在行军…')
-                last_beat = time.monotonic()
-            time.sleep(self.poll)
-        raise jp_sally.SallyStop('行军超过 25 分钟仍未回本丸，已停止；请人工查看游戏')
+    def _check_march_interrupt(self, screen, image) -> None:
+        if screen in ('error', 'error_full'):
+            raise _CommError()
+        if screen in ('dialog', 'confirm', 'automarch_dialog'):
+            self._save_debug(image)
+            raise jp_sally.SallyStop(
+                '行军途中出现了确认弹窗（可能是重伤警告），已停止；'
+                '请人工查看游戏')
 
     def _recover_error(self) -> bool:
         """通信错误自愈；返回 True 表示这一圈已在恢复过程中收完。

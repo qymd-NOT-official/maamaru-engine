@@ -16,6 +16,8 @@ KNOWN = {
     'battle/result': (0.500, 0.108),
     'march/advance': (0.852, 0.679),
     'battle/start': (0.500, 0.452),
+    'battle/melee-banner': (0.496, 0.096),
+    'battle/automarch-status': (0.495, 0.156),
     'map/label': (0.906, 0.256),
     'loading/sakura': (0.057, 0.761),
     'dialog/yes': (0.600, 0.601),
@@ -25,6 +27,7 @@ KNOWN = {
     'boot/honmaru-button': (0.492, 0.731),
     'formation/label': (0.060, 0.134),
     'notice/close': (0.833, 0.164),          # 公告栏右上 ✕（采自 944 高窗口帧）
+    'notice/login-corner': (0.166, 0.172),   # 无绿条的登录公告左上白框
     'notice/hide-forever': (0.847, 0.658),   # 公告栏右侧「今後表示しない」绿条
     'dialog/decline': (0.385, 0.819),        # 确认窗 いいえ（采自 944 高窗口帧）
     'dialog/accept': (0.597, 0.831),         # 确认窗 はい
@@ -114,6 +117,19 @@ def test_old_startup_error_is_ignored_after_entering_home():
     activity, _ = make_sally(device)
     assert activity._startup_screen()[1] == 'home'
     assert activity._startup_screen()[1] == 'unknown'
+
+
+def test_login_notice_without_green_strip_takes_precedence_over_false_confirm():
+    activity = jp_sally.Sally(None)
+    frame = fake_screen('notice/close', 'notice/login-corner', 'dialog/decline', 'dialog/accept')
+    assert activity.classify(frame) == 'notice'
+    assert activity.classify(fake_screen('notice/close', 'dialog/decline', 'dialog/accept')) == 'confirm'
+
+
+def test_automarch_melee_needs_both_banners():
+    activity = jp_sally.Sally(None)
+    assert activity.classify(fake_screen('battle/melee-banner', 'battle/automarch-status')) == 'battle'
+    assert activity.classify(fake_screen('battle/automarch-status')) == 'unknown'
 
 
 def depart_one_round(sally, team_no=1, party_watch=None):
