@@ -64,6 +64,80 @@ def _valid_rows(rows):
     return result
 
 
+def _update_formation(state, endpoint, payload, ts):
+    """从完整部队名单起步，只合并有明确位置或状态的更新。"""
+    formation = state.get("formation")
+    parties = (payload if endpoint == "/party/setsword" else payload.get("party"))
+    if not isinstance(parties, dict) or endpoint not in {
+            "/party/list", "/sally", "/party/setsword", "/party/dissolution",
+            "/home/situation", "/conquest", "/conquest/start", "/conquest/complete"}:
+        return
+    teams = {}
+    for number, party in parties.items():
+        if number not in {"1", "2", "3", "4", "5"} or not isinstance(party, dict):
+            continue
+        slots = {}
+        raw_slots = party.get("slot")
+        for position, member in (raw_slots.items() if isinstance(raw_slots, dict) else ()):
+            if (position not in {"1", "2", "3", "4", "5", "6"}
+                    or not isinstance(member, dict) or "serial_id" not in member):
+                continue
+            raw = member["serial_id"]
+            serial = _integer(raw)
+            if raw is None or (serial is not None and serial >= 0):
+                slots[position] = serial or None
+        teams[number] = (slots, party.get("status"))
+    if (endpoint == "/party/list" and "1" in teams
+            and all(len(slots) == 6 for slots, _ in teams.values())
+            and ts > (formation or {}).get("observed_at", 0)):
+        previous = (formation or {}).get("teams", {})
+        formation = state["formation"] = {
+            "observed_at": ts, "teams": {
+                number: dict(previous.get(number, {
+                    "slots": {}, "slots_at": 0, "home": None, "status_at": 0}))
+                for number, (slots, _) in teams.items()
+            },
+        }
+    if not formation or ts < formation["observed_at"]:
+        return
+    for number, (slots, status) in teams.items():
+        row = formation["teams"].get(number)
+        if row is None:
+            continue
+        if slots and ts >= row["slots_at"]:
+            row["slots"].update(slots)
+            row["slots_at"] = ts
+        if status is not None and ts >= row["status_at"]:
+            row["home"] = str(status) == "1"
+            row["status_at"] = ts
+
+
+def recent_formation(store, now):
+    """只把近期同步过的完整编队交给推荐使用。"""
+    from .game_state import FACT_MAX_AGE
+    state = read_archive(store)
+    try:
+        formation = state["formation"]
+        if not 0 <= now - formation["observed_at"] <= FACT_MAX_AGE:
+            return None
+        teams = {}
+        for number, row in formation["teams"].items():
+            slots = row["slots"]
+            if set(slots) != {"1", "2", "3", "4", "5", "6"} or any(
+                    serial is not None and (type(serial) is not int or serial <= 0)
+                    for serial in slots.values()):
+                return None
+            teams[int(number)] = {
+                "slots": {int(slot): f"youzu:{serial}" if serial else None
+                          for slot, serial in slots.items()},
+                "home": row["home"] is True and 0 <= now - row["status_at"] <= FACT_MAX_AGE,
+            }
+        serials = [serial for row in teams.values() for serial in row["slots"].values() if serial]
+        return teams if 1 in teams and len(serials) == len(set(serials)) else None
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
 def update_archive(events, previous=None):
     state = copy.deepcopy(previous) if previous else {"schema": SCHEMA, "complete_at": None, "swords": {}}
     pending = {}
@@ -86,6 +160,8 @@ def update_archive(events, previous=None):
         ts = _event_epoch(event)
         if not ts:
             continue
+        if str(p.get("status")) == "0":
+            _update_formation(state, endpoint, p, ts)
         if request and state.get("complete_at"):
             if str(p.get("status")) != "0":
                 continue

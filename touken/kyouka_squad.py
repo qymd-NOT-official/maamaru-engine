@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""对大规模作战强化计划 · 练级编队推荐（方案A：只推荐名单，不碰游戏）。
+"""对大规模作战强化计划 · 练级编队推荐。
 
 机制依据（国服 2026-11-26 首期公告 cv54045768 / 12-03 cv54155959 + 日服wiki，
 明细在 touken/data/event_guide.json 的 kyouka 卡、events_meta.json 同名卡）：
@@ -12,8 +12,8 @@
   - 第二~五部队编好放在本丸，部队长概率「支援攻击」（每回合最多 1 次、
     一次出阵最多 10 次），支援部队每队吃 1/60 经验 → 支援队长位也放
     非满级刀，顺手捡经验；
-  - 远征中/手入中/修行中/重伤的部队不触发支援——本模块只出名
-    单，那四队当时在不在家务必自己确认。
+  - 有近期编队数据时，优先保留符合条件的现任支援队长，只从未编队的
+    刀剑补位。真正换人前由执行器再核对一次位置。
 
 数据口径：
 
@@ -243,9 +243,20 @@ def _public(cand: dict, reason: str) -> dict:
 # ── 单难度编队 ──
 
 
-def _build_plan(cands: list[dict], difficulty: str) -> dict:
+def _build_plan(cands: list[dict], difficulty: str, formation=None, roster_keys=None) -> dict:
+    occupied = {identity: (team, slot) for team, row in (formation or {}).items()
+                for slot, identity in row["slots"].items() if identity}
+    keys_by_id = roster_keys or {}
+    main_keys = {keys_by_id[identity] for identity, (team, _) in occupied.items()
+                 if team == 1 and identity in keys_by_id}
     eligible, filler_pool = [], []
     for cand in cands:
+        identity = cand["observation_id"]
+        location = occupied.get(identity)
+        if formation is not None and (not str(identity or "").startswith("youzu:")
+                or (location and location[0] != 1)
+                or (not location and cand["exclusion_key"] in main_keys)):
+            continue
         line = _min_level(difficulty, cand["form"], cand["type"])
         if line is None:
             continue  # 该形态此难度没有攻略线
@@ -268,10 +279,22 @@ def _build_plan(cands: list[dict], difficulty: str) -> dict:
         if len(main) >= _MAIN_TEAM_SIZE:
             break
 
-    main_ids = {id(cand) for cand in main}
-    support_pool = [cand for cand in eligible if id(cand) not in main_ids]
-    support_pool.sort(key=_support_sort_key)
-    support = support_pool[:_SUPPORT_TEAM_SIZE]
+    main_rows = [_public(c, _main_reason(c, difficulty)) for c in main]
+    if formation is None:
+        main_ids = {id(cand) for cand in main}
+        support_pool = sorted((cand for cand in eligible if id(cand) not in main_ids),
+                              key=_support_sort_key)
+        support = [_public(c, _support_reason(c)) for c in support_pool[:_SUPPORT_TEAM_SIZE]]
+    else:
+        pinned = {occupied[c["observation_id"]][1] for c in main if c["observation_id"] in occupied}
+        available_slots = sorted(set(range(1, 7)) - pinned,
+                                 key=lambda slot: (bool(formation[1]["slots"][slot]), slot))
+        free_slots = iter(available_slots)
+        for row in main_rows:
+            location = occupied.get(row["observation_id"])
+            row["slot_no"] = location[1] if location else next(free_slots)
+        main_rows.sort(key=lambda row: row["slot_no"])
+        support = _assign_support(cands, main, formation, occupied, keys_by_id, difficulty)
 
     fillers = []
     if len(main) < _MAIN_TEAM_SIZE:
@@ -287,7 +310,9 @@ def _build_plan(cands: list[dict], difficulty: str) -> dict:
         notes.append(f"{dropped_dupes} 振同名刀没排进主队（同位刀不能同队）")
     if len(main) == _MAIN_TEAM_SIZE:
         notes.append("疲劳只第一部队攒，连刷记得换队或刷花")
-    if support:
+    if formation is not None:
+        notes.append("按最近同步的编队安排。支援只考虑在本丸的部队，优先保留合适的现任队长。")
+    elif support:
         notes.append("二~五部队队长概率触发支援攻击（每回合最多 1 次、"
                      "一次出阵最多 10 次）；远征/手入/修行/重伤的部队不触发，"
                      "排班时确认那四队在家")
@@ -309,11 +334,44 @@ def _build_plan(cands: list[dict], difficulty: str) -> dict:
         "status": status,
         "line_note": _line_note(difficulty),
         "estimated_line": difficulty in _ESTIMATED_LINE_DIFFICULTIES,
-        "main": [_public(c, _main_reason(c, difficulty)) for c in main],
-        "support": [_public(c, _support_reason(c)) for c in support],
+        "main": main_rows,
+        "support": support,
         "fillers": [_public(c, _filler_reason(c)) for c in fillers],
         "notes": notes,
     }
+
+
+def _assign_support(cands, main, formation, occupied, keys_by_id, difficulty):
+    main_ids = {c["observation_id"] for c in main}
+    eligible = {}
+    for cand in cands:
+        identity = cand["observation_id"]
+        line = _min_level(difficulty, cand["form"], cand["type"])
+        if (str(identity or "").startswith("youzu:") and identity not in main_ids
+                and line is not None and line <= cand["level"] < _max_level(cand["form"])
+                and not _survival_warning(cand)):
+            eligible[identity] = cand
+    idle = sorted((c for identity, c in eligible.items() if identity not in occupied),
+                  key=_support_sort_key)
+    support = []
+    for team, row in sorted(formation.items()):
+        if team == 1 or not row["home"]:
+            continue
+        captain = eligible.get(row["slots"][1])
+        if captain:
+            support.append({**_public(captain, _support_reason(captain)),
+                            "team_no": team, "already_captain": True})
+            continue
+        other_members = {identity for slot, identity in row["slots"].items() if slot != 1 and identity}
+        if not other_members.issubset(keys_by_id):
+            continue
+        other_keys = {keys_by_id[identity] for identity in other_members}
+        candidate = next((c for c in idle if c["exclusion_key"] not in other_keys), None)
+        if candidate:
+            idle.remove(candidate)
+            support.append({**_public(candidate, _support_reason(candidate)),
+                            "team_no": team, "already_captain": False})
+    return support
 
 
 # ── 库存新鲜度 ──
@@ -378,14 +436,17 @@ def recommend(entries, difficulty: str, *, observed_at=None, now=None,
 
 
 def recommend_all(entries, *, observed_at=None, now=None,
-                  stale_days: int = STALE_DAYS) -> dict:
+                  stale_days: int = STALE_DAYS, formation=None) -> dict:
     """四个难度全排 + 主刷难度结论。面板活动卡吃这份。"""
     now_ts = _as_ts(now)
     degraded = _freshness(entries, observed_at, now_ts, stale_days)
     if degraded:
         return degraded
     cands, unleveled = _normalize_candidates(entries)
-    plans = {d: _build_plan(cands, d) for d in DIFFICULTIES}
+    roster_keys = {row["observation_id"]: key for row in entries if isinstance(row, dict)
+                   and row.get("observation_id")
+                   and (key := row.get("same_team_exclusion_key") or row.get("sword_catalog_id"))}
+    plans = {d: _build_plan(cands, d, formation, roster_keys) for d in DIFFICULTIES}
     headline = _pick_headline(plans)
     inventory = _inventory_info(entries, cands, unleveled, observed_at, now_ts)
     return {"status": "ok", "plans": plans, "headline": headline,
@@ -410,8 +471,15 @@ def recommend_from_store(store, *, now=None) -> dict:
     if not pool or not pool.get("done"):
         return _degraded("no_inventory",
                          reason=(pool or {}).get("reason"))
-    return recommend_all(pool.get("entries") or [],
-                         observed_at=pool.get("observed_at"), now=now_ts)
+    formation = None
+    if (pool.get("source") or {}).get("kind") == "youzu_log":
+        from .game_sword_archive import recent_formation
+        formation = recent_formation(store, now_ts)
+    result = recommend_all(pool.get("entries") or [],
+                           observed_at=pool.get("observed_at"), now=now_ts, formation=formation)
+    if result["status"] == "ok":
+        result["formation_verified"] = formation is not None
+    return result
 
 
 # ── 人话 ──

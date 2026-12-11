@@ -4,7 +4,7 @@ import { api } from '../../api'
 import { formationSlotForCandidate, presetCandidatePickable } from '../../formation'
 import type { KyoukaSquadMember, KyoukaSquadPlan } from '../../types'
 
-const props = defineProps<{ plan: KyoukaSquadPlan }>()
+const props = defineProps<{ plan: KyoukaSquadPlan; formationVerified: boolean }>()
 const dialog = ref<HTMLDialogElement>()
 const action = ref<'save' | 'main' | 'support'>('save')
 const rows = ref<Array<{ position: number; member: KyoukaSquadMember }>>([])
@@ -13,14 +13,16 @@ const saving = ref(false)
 const notice = ref('')
 const error = ref('')
 const presetName = computed(() => `强化计划·${props.plan.difficulty}练级队`)
+const captainChanges = computed(() => props.plan.support.flatMap(member =>
+  member.team_no != null && !member.already_captain ? [{ position: member.team_no, member }] : []))
 const title = computed(() => ({
   save: '保存第一部队预设', main: '套用到第一部队', support: '更换支援队长',
 })[action.value])
 
 function preview(next: typeof action.value) {
   action.value = next
-  const members = next === 'support' ? props.plan.support.slice(0, 4) : props.plan.main.slice(0, 6)
-  rows.value = members.map((member, index) => ({ position: index + (next === 'support' ? 2 : 1), member }))
+  rows.value = next === 'support' ? captainChanges.value
+    : props.plan.main.slice(0, 6).map((member, index) => ({ position: member.slot_no ?? index + 1, member }))
   selected.value = rows.value.map(row => row.position)
   notice.value = ''
   error.value = ''
@@ -76,8 +78,8 @@ async function confirm() {
   <div class="training-actions">
     <div class="training-buttons">
       <button v-if="plan.main.length" type="button" class="secondary" :disabled="saving" @click="preview('save')">存为部队预设</button>
-      <button v-if="plan.main.length" type="button" class="secondary" :disabled="saving" @click="preview('main')">套用到第一部队</button>
-      <button v-if="plan.support.length" type="button" class="secondary" :disabled="saving" @click="preview('support')">更换支援队长</button>
+      <button v-if="formationVerified && plan.main.length" type="button" class="secondary" :disabled="saving" @click="preview('main')">套用到第一部队</button>
+      <button v-if="formationVerified && captainChanges.length" type="button" class="secondary" :disabled="saving" @click="preview('support')">更换支援队长</button>
     </div>
     <p v-if="notice" class="training-notice" role="status">{{ notice }}</p>
     <dialog ref="dialog" class="training-dialog" :aria-label="title" @cancel="saving && $event.preventDefault()">

@@ -1,4 +1,4 @@
-from touken.game_sword_archive import archive_path, candidate_pool, read_archive, sync_archive, update_archive
+from touken.game_sword_archive import archive_path, candidate_pool, read_archive, recent_formation, sync_archive, update_archive
 from touken.honmaru_profile import build_candidate_pool
 from touken.sword_archive import build_sword_archive
 from touken.telemetry import TelemetryStore
@@ -62,6 +62,31 @@ def test_persistence_backup_idempotence_and_credentials_are_excluded(tmp_path):
     # 回滚只读旧快照，原 OCR 数据与标注均无迁移/覆盖。
     archive_path(store).write_bytes(old)
     assert candidate_pool(store)["entries"][0]["level"] == 10
+
+
+def test_formation_uses_exact_slots_and_keeps_recent_updates_over_older_full_reads(tmp_path):
+    store = TelemetryStore(tmp_path / "telemetry.db")
+    old = full(sword(1), sword(2))
+    assert sync_archive([old], store)
+    at = candidate_pool(store)["observed_at"]
+    assert recent_formation(store, at) is None  # 老版档案没有编队字段
+
+    def party(serial):
+        return {"status": 1, "slot": {str(i): {"serial_id": serial if i == 1 else None}
+                                     for i in range(1, 7)}}
+
+    board = full(sword(1), sword(2), minute=1)
+    board["payload"]["party"] = {"1": party(1), "2": party(None)}
+    later = event("/party/setsword", {"2": {"slot": {"4": {"serial_id": 2}}}}, 3)
+    busy = event("/home/situation", {"party": {"2": {"status": 2}}}, 4)
+    assert sync_archive([board, later, busy], store)
+    assert recent_formation(store, at + 240)[2]["slots"][4] == "youzu:2"
+    assert recent_formation(store, at + 240)[2]["home"] is False
+    delayed_board = {**board, "ts": "2026-10-01 12:02:00"}
+    sync_archive([delayed_board], store)
+    assert recent_formation(store, at + 240)[2]["slots"][4] == "youzu:2"
+    assert recent_formation(store, at + 240)[2]["home"] is False
+    assert recent_formation(store, at + 1000) is None
 
 
 def test_json_and_ocr_switch_only_complete_current_pool_without_overwriting_sources(tmp_path):

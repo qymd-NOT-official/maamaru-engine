@@ -63,6 +63,38 @@ def _kiwame_pool():
 
 
 class MainTeamTests(unittest.TestCase):
+    def test_recent_formation_keeps_positions_and_targets_only_home_teams(self):
+        pool = _kiwame_pool()
+        for index, row in enumerate(pool, 1):
+            row["observation_id"] = f"youzu:{index}"
+
+        def team(home, assignments):
+            return {"home": home, "slots": {slot: assignments.get(slot) for slot in range(1, 7)}}
+
+        formation = {
+            1: team(True, {5: "youzu:1"}),
+            2: team(False, {1: "youzu:8"}),
+            3: team(True, {1: "youzu:9", 4: "youzu:2"}),
+            4: team(True, {5: "youzu:7"}),
+        }
+        result = kyouka_squad.recommend_all(pool, now=NOW, formation=formation)
+        plan = result["plans"]["上级"]
+        main_by_id = {row["observation_id"]: row["slot_no"] for row in plan["main"]}
+        self.assertEqual(main_by_id["youzu:1"], 5)
+        self.assertTrue({"youzu:2", "youzu:7", "youzu:8", "youzu:9"}.isdisjoint(main_by_id))
+        self.assertEqual([(row["team_no"], row["observation_id"], row["already_captain"])
+                          for row in plan["support"]], [(3, "youzu:9", True)])
+
+        # 多一振空闲刀时，可以补进第四队，并保持部队编号不被前面跳过的二队挤偏。
+        extra = _entry(TONBO, 96, "kiwame", observation_id="youzu:99")
+        result = kyouka_squad.recommend_all([*pool, extra], now=NOW, formation=formation)
+        self.assertEqual(len(result["plans"]["上级"]["support"]), 1)  # 四队五号位已有同名
+        extra = _entry(HIZAMARU, 96, "kiwame", observation_id="youzu:99")
+        extra_two = _entry(HOTARUMARU, 97, "kiwame", observation_id="youzu:100")
+        result = kyouka_squad.recommend_all([*pool, extra, extra_two], now=NOW, formation=formation)
+        self.assertEqual([(row["team_no"], row["already_captain"]) for row in result["plans"]["上级"]["support"]],
+                         [(3, True), (4, False)])
+
     def test_full_team_kiwame_first_lowest_level_first(self):
         result = kyouka_squad.recommend(_kiwame_pool(), "上级",
                                         observed_at=NOW_TS, now=NOW_TS)

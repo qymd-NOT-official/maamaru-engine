@@ -615,6 +615,9 @@ export interface KyoukaSquadMember {
   rarity?: number | null
   reason: string
   warning?: string
+  slot_no?: number
+  team_no?: number
+  already_captain?: boolean
 }
 
 export interface KyoukaSquadPlan {
@@ -633,6 +636,7 @@ export interface KyoukaSquadRecommendation {
   plans?: Record<string, KyoukaSquadPlan>
   headline?: string | null
   message?: string
+  formation_verified?: boolean
 }
 
 export interface EventAbacus {

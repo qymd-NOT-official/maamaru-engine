@@ -453,6 +453,7 @@ onMounted(load)
       @add-stock-goal="goalFromStockTarget"
       @open-activity="(script, loops) => emit('openActivity', script, loops)"
       @open-raid-recommendation="openRaidRecommendation"
+      @refresh-planning="load"
     />
 
     <EventPointsHistory v-if="!isJp" />

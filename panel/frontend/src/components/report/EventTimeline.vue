@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { api } from '../../api'
 import type { ActivityPace, DayTimeline, EventAbacus, EventTimelineCandidate, EventTimelineEntry, EventTimelineReport, PlanningGoalAdvice } from '../../types'
 import { dailyRunTarget, gameDaysRemaining, immediateBatchPlan } from './eventTimelineModel'
 import TrainingFormationActions from './TrainingFormationActions.vue'
@@ -25,6 +26,7 @@ const emit = defineEmits<{
   (event: 'save-tama-target', name: string, target: number): void
   (event: 'open-activity', script: 'hanafuda' | 'raid', loops: number): void
   (event: 'open-raid-recommendation'): void
+  (event: 'refresh-planning'): void
 }>()
 
 const estimateInputs = ref<Record<string, string>>({})
@@ -34,6 +36,21 @@ const paceWindows = ref<Record<string, 'event' | '1h' | '3h'>>({})
 const paceSources = ref<Record<string, 'maamaru' | 'manual'>>({})
 const targetDialog = ref<HTMLDialogElement>()
 const targetEntry = ref<EventTimelineEntry>()
+const formationSyncing = ref(false)
+const formationSyncError = ref('')
+async function syncFormation() {
+  if (formationSyncing.value) return
+  formationSyncing.value = true
+  formationSyncError.value = ''
+  try {
+    await api.refreshHonmaruSituation()
+    emit('refresh-planning')
+  } catch (cause) {
+    formationSyncError.value = cause instanceof Error ? cause.message : '暂时没能同步编队。'
+  } finally {
+    formationSyncing.value = false
+  }
+}
 function editTarget(entry: EventTimelineEntry) { targetEntry.value = entry; targetDialog.value?.showModal() }
 watch(() => props.targetSaving, (value, previous) => {
   const entry = targetEntry.value
@@ -122,7 +139,8 @@ function squadPlanFor(entry: EventTimelineEntry) {
   const recommendation = abacusFor(entry)?.squad_plan
   if (!recommendation || recommendation.status !== 'ok' || !recommendation.headline) return null
   const plan = recommendation.plans?.[recommendation.headline]
-  return plan ? { headline: recommendation.headline, plan } : null
+  return plan ? { headline: recommendation.headline, plan,
+    formationVerified: recommendation.formation_verified === true } : null
 }
 
 // 代币档线型活动（花札「玉」、联队战「夜光贝」）：同一套规划卡，文案按 currency 走
@@ -421,6 +439,7 @@ function candidateRange(candidate: EventTimelineCandidate) {
                   <b>主队 · 第一部队（{{ squadPlanFor(entry)!.plan.main.length }}/6）</b>
                   <p v-for="member in squadPlanFor(entry)!.plan.main" :key="member.observation_id || member.name_zh">
                     <strong>{{ member.name_zh }}</strong><span>Lv.{{ member.level }}</span>
+                    <span v-if="member.slot_no">{{ member.slot_no }} 号位</span>
                     <small>{{ member.reason }}</small>
                     <em v-if="member.warning">{{ member.warning }}</em>
                   </p>
@@ -429,6 +448,7 @@ function candidateRange(candidate: EventTimelineCandidate) {
                   <b>支援队长 · 二~五部队（{{ squadPlanFor(entry)!.plan.support.length }}/4）</b>
                   <p v-for="member in squadPlanFor(entry)!.plan.support" :key="member.observation_id || member.name_zh">
                     <strong>{{ member.name_zh }}</strong><span>Lv.{{ member.level }}</span>
+                    <span v-if="member.team_no">部队{{ member.team_no }} · {{ member.already_captain ? '保留现任队长' : '建议换队长' }}</span>
                     <small>{{ member.reason }}</small>
                     <em v-if="member.warning">{{ member.warning }}</em>
                   </p>
@@ -441,7 +461,12 @@ function candidateRange(candidate: EventTimelineCandidate) {
                   </p>
                 </section>
                 <p v-for="note in squadPlanFor(entry)!.plan.notes" :key="note" class="squad-note">{{ note }}</p>
-                <TrainingFormationActions :plan="squadPlanFor(entry)!.plan" />
+                <p v-if="!squadPlanFor(entry)!.formationVerified" class="squad-note">
+                  还没有近期的编队位置。进入游戏的编队页后同步近况，就能按位置推荐并换人。
+                  <button type="button" class="secondary" :disabled="formationSyncing" @click="syncFormation">{{ formationSyncing ? '同步中…' : '同步编队近况' }}</button>
+                  <span v-if="formationSyncError" role="alert">{{ formationSyncError }}</span>
+                </p>
+                <TrainingFormationActions :plan="squadPlanFor(entry)!.plan" :formation-verified="squadPlanFor(entry)!.formationVerified" />
               </details>
 
               <section v-if="group.key === 'ended'" class="event-ended-summary">
