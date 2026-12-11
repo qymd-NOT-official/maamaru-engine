@@ -13,14 +13,14 @@
 安全底线（在 Sally 底座之上追加的手入专属规矩）：
 
 - 只修调用方指定部队里「数据通道认定受伤」（injury 非 None）的成员，
-  绝不顺手修别人；黑名单语义以后再说。
+  只选身份唯一、画面确认是本刀的成员；独立入口沿用手入黑名单。
 - 只点认得出的画面：手入位认不出、选人列表认不出、弹窗认不出 → 一律
   安全停车（SallyStop）并存证 debug。
 - 手伝い札不够就如实报并停，绝不碰小判买札。
 - 全模块唯一准许点击的弹窗是「身份核验过的手伝い札确认窗」（模板或
   OCR 双保险核验）；其它任何弹窗一律停。
-- 修完必须经数据通道验证：札秒修确认 hp 回满/伤势消失，慢修确认进了
-  手入中状态（_read_repair_state 探针）；验证不了就如实报
+- 札秒修经数据确认 hp 回满；慢修须回到手入室并确认空位减少一格。
+  验证不了就如实报
   「修复结果没能确认」，绝不假绿。
 - 完事必回本丸（无论修成什么样，这是调用契约）。
 
@@ -53,15 +53,18 @@
 - 待复核（今日账号 0 伤刀，空态推定）：选人列表卡片布局与
   SELECT_NAME_ROIS/SELECT_BTN_OFFSET、激活态 repair/start 配色、
   札确认窗真身（repair/speedup-confirm + SPEEDUP_CONFIRM_ROI）、
-  手入中数据字段（_read_repair_state 探针）。
+  慢修开工后的手入位状态。
 """
 from __future__ import annotations
 
+import json
 import re
 import time
+from collections import Counter
+from pathlib import Path
 from typing import NamedTuple
 
-from . import jp_party, jp_sally, jp_vision
+from . import jp_ocr, jp_party, jp_sally, jp_vision, sword_db
 from .device_adapter import Point
 
 NUMERAL = '一二三四五'
@@ -183,7 +186,7 @@ def preflight() -> list[str]:
 
 
 def repair_team_stream(nav, watch, team_no: int,
-                       use_speedup: bool = True) -> RepairReport:
+                       use_speedup: bool = True, *, blacklist: tuple[str, ...] = ()) -> RepairReport:
     """把部队 team_no 里数据通道认定受伤的成员逐振送进手入并验证结果。
 
     nav：Sally 子类实例（JpSortie，classify 需认识 repair/repair_select）；
@@ -230,6 +233,23 @@ def repair_team_stream(nav, watch, team_no: int,
         nav.log(f'部队{NUMERAL[team_no - 1]}没有受伤的成员，不用修')
         return RepairReport(team_no=team_no, repaired=(), slow_running=(),
                             unconfirmed=())
+    protected = set(blacklist)
+    for entry in blacklist:
+        if found := sword_db.find_by_name(entry, fuzzy=False):
+            protected.update((found[1]['name'], found[1].get('name_zh') or found[1]['name']))
+    allowed = []
+    for member in hurt:
+        if member.name and any(entry in member.name for entry in protected):
+            nav.log(f'跳过手入黑名单里的{member.name}')
+        else:
+            allowed.append(member)
+    hurt = allowed
+    if not hurt:
+        return RepairReport(team_no=team_no, repaired=(), slow_running=(), unconfirmed=())
+    with_known_names = Counter(jp_party._sword_name(row.get('sword_id'))
+                               for row in jp_party._sword_map(payload).values())
+    if any(not member.name or with_known_names[member.name] != 1 for member in hurt):
+        raise jp_sally.SallyStop('伤员存在同名刀剑或无法识别的名字，已停止；请在游戏里核对身份')
     nav.log('待修：' + '、'.join(
         f'{_label(m)}（{m.injury}）' for m in hurt))
 
@@ -239,6 +259,7 @@ def repair_team_stream(nav, watch, team_no: int,
     # ---- 3. 逐振修（只修名单内的伤员，绝不顺手点别人） ----
     since = time.time()                    # 验证只认这个时刻之后到的数据包
     started: dict[str, str] = {}           # serial_id → 显示名（已送进手入）
+    missed: dict[str, str] = {}
     occurrence: dict[str, int] = {}        # 同名第几行（同名重复刀依次点）
     record = getattr(nav, 'record_event', None)
     try:
@@ -258,6 +279,7 @@ def repair_team_stream(nav, watch, team_no: int,
             if not begun:
                 # 选人列表里没找到这振：可能已被手动修好。跳过，最后以
                 # 数据验证为准（验伤复核交给调用方，不在这里下结论）。
+                missed[member.serial_id] = _label(member)
                 continue
             started[member.serial_id] = _label(member)
             if record:
@@ -277,7 +299,7 @@ def repair_team_stream(nav, watch, team_no: int,
         raise
 
     # ---- 4. 回本丸 + 数据验证（绝不假绿） ----
-    return _verify_repairs(nav, watch, team_no, started, use_speedup, since)
+    return _verify_repairs(nav, watch, team_no, started, use_speedup, since, missed=missed)
 
 
 def _label(member) -> str:
@@ -285,8 +307,11 @@ def _label(member) -> str:
 
 
 def _count_free_slots(nav) -> int:
-    """数空的手入位。手入室认不出就安全停车（截图存证在调用方语境里）。"""
-    image = nav.device.screenshot(force=True)
+    return len(_free_slots(nav, nav.device.screenshot(force=True)))
+
+
+def _free_slots(nav, image) -> list[Point]:
+    """从确认过的手入室取已建成且未使用的位置。"""
     normalized = jp_vision.normalize_frame(image)
     anchor = jp_vision.match(normalized,
                              jp_vision.load_template('repair/label'),
@@ -297,12 +322,11 @@ def _count_free_slots(nav) -> int:
             '手入室画面没认出来，槽位数不了，已停止（截图已存到 debug）')
     fw, fh = normalized.size
     ax, ay = anchor.nx * fw, anchor.ny * fh
-    free = 0
+    free = []
     for dx, dy, w, h in REPAIR_SLOTS:
         roi = ((ax + dx) / fw, (ay + dy) / fh, w / fw, h / fh)
-        if jp_vision.match(normalized, jp_vision.load_template(SLOT_EMPTY_TEMPLATE),
-                           roi=roi):
-            free += 1
+        if hit := jp_vision.match(normalized, jp_vision.load_template(SLOT_EMPTY_TEMPLATE), roi=roi):
+            free.append(Point(round(hit.nx * fw), round(hit.ny * fh)))
     return free
 
 
@@ -315,14 +339,31 @@ def _repair_one_member(nav, member, use_speedup: bool, tickets_needed: int,
     label = _label(member)
     nav.log(f'送 {label}（{member.injury}）进手入…')
     image = nav.device.screenshot(force=True)
+    free = _free_slots(nav, image)
+    if not free:
+        raise jp_sally.SallyStop('没有空闲的手入位')
+    nav.device.click(free[0])
+    nav._wait(frozenset({'repair_select'}), NAV_TIMEOUT,
+              frozenset({'repair', 'loading', 'unknown'}), '打开手入选人页')
+    image = nav.device.screenshot(force=True)
     row_btn = _locate_member_row(nav, member, image, occurrence)
     if row_btn is None:
         nav.log(f'选人列表里没找到 {label}，可能已被手动修好；跳过这振，'
                 '最后以数据验证为准')
+        nav._click_hit('common/back', '返回手入室', image=image)
+        nav._wait(frozenset({'repair'}), NAV_TIMEOUT,
+                  frozenset({'repair_select', 'loading', 'unknown'}), '返回手入室')
         return False
     nav.device.click(row_btn)
     time.sleep(0.8)
     _await_select_detail(nav, label)
+    detail = nav.device.screenshot(force=True)
+    _verify_selected_sword(nav, detail, label)
+    if not use_speedup:
+        checkbox = detail.crop((1311, 343, 1334, 366)).convert('L')
+        low, high = checkbox.getextrema()
+        if not jp_vision.find(detail, SPEEDUP_CHECKBOX_TEMPLATE) or high - low > 24:
+            raise jp_sally.SallyStop('未确认手伝い札处于未勾选状态，已停止')
 
     if use_speedup:
         tickets = _read_speedup_count(nav)
@@ -344,7 +385,26 @@ def _repair_one_member(nav, member, use_speedup: bool, tickets_needed: int,
         time.sleep(0.5)
 
     _click_start(nav, label, use_speedup)
+    if not use_speedup and _count_free_slots(nav) != len(free) - 1:
+        raise jp_sally.SallyStop(f'{label}开工后没能确认手入位已占用，请查看游戏')
     return True
+
+
+def _verify_selected_sword(nav, image, label):
+    found = sword_db.find_by_name(label, fuzzy=False)
+    names = {label, found[1]['name']} if found else {label}
+    tokens = jp_ocr.read(image.crop((197, 263, 494, 409)), min_score=.8)
+    if not any(text.strip() in names for text, _ in tokens):
+        nav._save_debug(image)
+        raise jp_sally.SallyStop(f'未能在左侧确认选中的是{label}，已停止')
+
+
+def _back_from_room(nav, screen):
+    for source, target in (('repair_select', 'repair'), ('repair', 'home')):
+        if screen == source:
+            nav._click_hit('common/back', '手入返回箭头')
+            screen = nav._wait(frozenset({target}), NAV_TIMEOUT,
+                               frozenset({source, 'unknown', 'loading'}), '离开手入')
 
 
 def _locate_member_row(nav, member, image, occurrence: dict) -> Point | None:
@@ -360,15 +420,16 @@ def _locate_member_row(nav, member, image, occurrence: dict) -> Point | None:
     if not SELECT_NAME_ROIS or SELECT_BTN_OFFSET is None:
         raise jp_sally.SallyStop(
             '选人列表还没标定（见 jp_repair【待标定清单】），已停止')
-    from . import cn_ocr, jp_ocr
     normalized = jp_vision.normalize_frame(image)
     fw, fh = normalized.size
     nth = occurrence.get(member.name, 0)
     for x, y, w, h in SELECT_NAME_ROIS:
         crop = normalized.crop((x, y, min(fw, x + w), min(fh, y + h)))
         tokens = jp_ocr.read_tokens(crop)
-        hits = [(cx + x, cy + y) for text, _score, cx, cy in tokens
-                if cn_ocr.text_matches(text, member.name, 'contains')]
+        found = sword_db.find_by_name(member.name, fuzzy=False)
+        names = {member.name, found[1]['name']} if found else {member.name}
+        hits = [(cx + x, cy + y) for text, score, cx, cy in tokens
+                if score >= .8 and text.strip() in names]
         if len(hits) > nth:
             occurrence[member.name] = nth + 1
             return Point(hits[nth][0] + SELECT_BTN_OFFSET[0],
@@ -466,14 +527,14 @@ def _await_back_to_room(nav, label: str) -> None:
     while time.monotonic() < deadline:
         image = nav.device.screenshot(force=True)
         screen = nav.classify(image)
-        if screen in ('repair', 'repair_select'):
+        if screen == 'repair':
             return
         if screen in ('dialog', 'confirm', 'automarch_dialog'):
             nav._save_debug(image)
             raise jp_sally.SallyStop(
                 f'给{label}开工慢修时出现了确认弹窗，已停止；'
                 f'请人工查看游戏（截图已存到 debug）')
-        if screen != 'loading':
+        if screen not in ('repair_select', 'loading', 'unknown'):
             nav._save_debug(image)
             raise jp_sally.SallyStop(
                 f'给{label}开工慢修时遇到了不认识的画面，已停止'
@@ -536,12 +597,17 @@ def _await_data_since(nav, watch, since: float, timeout: float):
 
 
 def _verify_repairs(nav, watch, team_no: int, started: dict[str, str],
-                    use_speedup: bool, since: float) -> RepairReport:
+                    use_speedup: bool, since: float, *, missed=None) -> RepairReport:
     """回本丸 → 拉修后的队伍数据 → 逐振裁决。验证不了如实报，绝不假绿。"""
     # 契约：完事必回本丸（验证导航的落点就是本丸）。
-    nav._navigate(HOME_ROUTE, frozenset({'home'}), '修复后回本丸')
-    latest = _await_data_since(nav, watch, since, POST_REPAIR_WAIT)
-    if latest is None:
+    go_home = getattr(nav, '_go_home', None)
+    if go_home:
+        go_home()
+    else:
+        nav._navigate(HOME_ROUTE, frozenset({'home'}), '修复后回本丸')
+    needs_data = use_speedup or bool(missed)
+    latest = _await_data_since(nav, watch, since, POST_REPAIR_WAIT) if needs_data else None
+    if needs_data and latest is None:
         fetch_fresh = getattr(nav, '_fetch_party_fresh', None)
         if fetch_fresh is not None:
             nav.log('等不到修后的队伍数据，去远征画面拉一次来验证…')
@@ -550,39 +616,35 @@ def _verify_repairs(nav, watch, team_no: int, started: dict[str, str],
         latest = None            # 拿到的是修复前的旧包，不算数
 
     repaired: list[str] = []
-    slow_running: list[str] = []
+    slow_running = [] if use_speedup else list(started.values())
     unconfirmed: list[str] = []
-    if latest is None:
-        unconfirmed.extend(started.values())
-        nav.log('⚠ 修复结果没能确认（拿不到修后的队伍数据）：'
-                + '、'.join(unconfirmed) + '；请以游戏画面为准')
-    else:
+    if needs_data and latest is None:
+        if use_speedup:
+            unconfirmed.extend(started.values())
+        unconfirmed.extend((missed or {}).values())
+    elif latest is not None:
         captured_at, payload = latest
         snapshot = jp_party.build_team_snapshot(payload, team_no,
                                                 now=captured_at)
-        probe = None if use_speedup else _read_repair_state(payload)
-        for serial, name in started.items():
+        still_hurt = {m.serial_id: m.injury for m in snapshot.members} if snapshot else {}
+        unconfirmed.extend(name for serial, name in (missed or {}).items()
+                           if serial not in still_hurt or still_hurt[serial] is not None)
+        for serial, name in (started.items() if use_speedup else ()):
             member = next((m for m in snapshot.members
                            if m.serial_id == serial), None) if snapshot else None
             if member is None:
                 unconfirmed.append(f'{name}（修后名单都对不上）')
                 continue
-            if use_speedup:
-                if member.injury is None and member.hp == member.hp_max:
-                    repaired.append(name)
-                else:
-                    # 数据说还没好：玩家优先，以现实为准，如实报
-                    unconfirmed.append(name)
-            elif probe is not None and probe.get(serial):
-                slow_running.append(name)
+            if member.injury is None and member.hp == member.hp_max:
+                repaired.append(name)
             else:
                 unconfirmed.append(name)
-        if repaired:
-            nav.log('✅ 确认已修好：' + '、'.join(repaired))
-        if slow_running:
-            nav.log('🩹 慢修已开工（回满还要现实时间）：' + '、'.join(slow_running))
-        if unconfirmed:
-            nav.log('⚠ 修复结果没能确认（按仍带伤处理）：' + '、'.join(unconfirmed))
+    if repaired:
+        nav.log('✅ 确认已修好：' + '、'.join(repaired))
+    if slow_running:
+        nav.log('🩹 已送进普通手入：' + '、'.join(slow_running))
+    if unconfirmed:
+        nav.log('⚠ 修复结果没能确认（按仍带伤处理）：' + '、'.join(unconfirmed))
 
     record = getattr(nav, 'record_event', None)
     if record:
@@ -594,28 +656,41 @@ def _verify_repairs(nav, watch, team_no: int, started: dict[str, str],
                         unconfirmed=tuple(unconfirmed))
 
 
-def _read_repair_state(payload: dict) -> dict[str, dict] | None:
-    """【数据通道探针·待标定】从 /sally 全量刀帐里读「手入中」状态。
+def run_script(config_path=None, params=None):
+    """单跑手入只进行慢修，沿用面板的手入黑名单。"""
+    from .flow_control import FlowAborted
+    from . import jp_browser, jp_game_device, jp_sortie
+    from .runtime_paths import CONFIG_PATH
 
-    2026-11-22 真机实证（/conquest 全量包 145KB、150 振 dump 于仓库
-    debug/jp_repair_payload.json，进手入室不触发任何拉取，数据只能靠
-    远征/出阵画面逼出来）：刀剑记录 41 个字段，候选只有两个——
-      - status：150 振健康刀全为 0（0=正常坐实；手入中的取值未知，
-        疑似 1，待实证）；
-      - recovered_at：ISO 时间字符串，健康刀全是过去时刻（语义疑似
-        「上次回满/手入完成时刻」；手入中是否为未来时刻=预定完成时刻，
-        待实证）；
-      - burnout_status/burnout_recovery_at 是気力透支机制，与手入无关。
-    今日账号 0 伤刀，两种待实证状态都看不到 → 探针保持返回 None
-    （调用方按「没能确认」如实报），绝不猜。
-
-    TODO（首批伤员时一局定音）：让一刀进自然手入 → 进远征画面逼
-    /conquest 重报（或出阵菜单逼 /sally）→ dump 对比手入前后记录：
-    status 是否翻转、recovered_at 是否变为未来时刻。哪个字段翻转
-    就用哪个实现本函数：返回 {serial_id: {...}}，没在修的刀不出现；
-    两字段都没信号就保持 None 并在注释里记录新证据。
-    """
-    return None
+    try:
+        team_no = int((params or {}).get('team_no', 2))
+        if team_no not in jp_sally.TEAM_TAB_OFFSETS:
+            raise ValueError
+    except (TypeError, ValueError) as exc:
+        raise FlowAborted('部队番号应在 1 到 5 之间') from exc
+    try:
+        raw = json.loads(Path(config_path or CONFIG_PATH).read_text(encoding='utf-8'))
+        blacklist = raw.get('repair', {}).get('blacklist', [])
+        if not isinstance(blacklist, list) or any(not isinstance(name, str) for name in blacklist):
+            raise ValueError
+        blacklist = tuple(name.strip() for name in blacklist if name.strip())
+    except (AttributeError, TypeError, OSError, ValueError) as exc:
+        raise FlowAborted('未能读取手入黑名单，已停止') from exc
+    try:
+        with jp_game_device.JpGameDevice(jp_browser.JpBrowser()) as device, jp_party.PartyWatch() as watch:
+            nav = jp_sortie.JpSortie(device)
+            _, scene = nav._startup_screen()
+            if scene == 'error_full':
+                device.reload()
+            if scene in ('error_full', 'boot_arrow', 'boot_honmaru', 'loading'):
+                nav._boot_to_home()
+            report = repair_team_stream(nav, watch, team_no, use_speedup=False, blacklist=blacklist)
+            if report.unconfirmed:
+                raise jp_sally.SallyStop('未确认这些刀已进入手入：' + '、'.join(report.unconfirmed))
+    except (jp_sally.SallyStop, jp_vision.TemplateNotFound, jp_party.PartyWatchError,
+            jp_browser.BrowserError, TimeoutError) as exc:
+        raise FlowAborted(str(exc)) from exc
+    yield from ()
 
 
 # ==================== 【待标定清单】 ====================
@@ -647,12 +722,6 @@ def _read_repair_state(payload: dict) -> dict[str, dict] | None:
 #   4. 慢修开工有无确认窗（决定 _await_back_to_room 保守停车加不加
 #      白名单）；开工后画面变化（槽位变 repairing 态 → slot-empty
 #      之外的占用态模板）。
-#   5. _read_repair_state 探针：手入前后各 dump 一份 /conquest（或
-#      /sally）对比 status/recovered_at 哪个翻转（实证记录已写进探针
-#      docstring，payload 样例在仓库 debug/jp_repair_payload.json）。
-#   6. 全流程实跑：repair_team_stream 修一刀（continue 档用札秒修，
-#      消耗 1 枚写清日志；repair_stop 档慢修），盯每个裁决点；
-#      E2E 首修完成前模块日志必须带「首修待验证」心态，成绩单不许假绿。
 #
 # 标定工具：debug/jp_repair_cal.py（snap/watch/repair/slot/shiki/back/
 # home 子命令；帧存 JP_DATA_DIR/debug/frames/rcal-*.png）。

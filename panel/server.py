@@ -1740,6 +1740,20 @@ register_script("jp-inbox-scan", "日服收件箱体检",
                 _build_jp_inbox_scan, hidden=True, server="jp")
 
 
+def _build_jp_repair(config_path, params):
+    from touken import jp_repair
+    return jp_repair.run_script(config_path, params)
+
+
+register_script("jp-repair", "日服手入",
+                "检查指定部队，只把受伤的成员送入空闲手入位。按手入黑名单跳过，使用普通手入。",
+                _build_jp_repair,
+                params=[{"key": "team_no", "type": "select", "label": "部队",
+                         "options": [[str(i), f"部队{'一二三四五'[i - 1]}"] for i in range(1, 6)],
+                         "default": "2"}],
+                hidden=True, server="jp")
+
+
 # 日服远征收取 v1：公共循环（flows/expedition_collect.py）+ 日服画面适配
 # （flows/expedition_collect_jp.py）。只收不派，结算字段诚实记 unknown。
 def _build_jp_expedition_collect(config_path, params):

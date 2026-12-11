@@ -49,7 +49,7 @@ from __future__ import annotations
 
 import time
 
-from . import jp_browser, jp_formation, jp_game_device, jp_party, jp_repair
+from . import jp_browser, jp_expedition, jp_formation, jp_game_device, jp_party, jp_repair
 from . import jp_sally, jp_vision
 from . import team_state
 
@@ -65,6 +65,7 @@ _ERROR_FULL_SCREEN = ('error_full', ('error/screen-full',))
 # 其余沿用 Sally（普通出阵的时代/小图/部队屏锚点都是 Sally 自带的）。
 SCREENS = (jp_sally.SCREENS[:6]
            + (_ERROR_SCREEN, _ERROR_FULL_SCREEN)
+           + jp_expedition.EXPEDITION_SCREENS
            + jp_sally.SCREENS[6:9]
            + jp_repair.REPAIR_SCREENS
            + jp_sally.SCREENS[9:])
@@ -80,6 +81,9 @@ SORTIE_ROUTE = {k: v for k, v in jp_sally.SALLY_ROUTE.items()
 # common/back 瞎点）。shiki_menu 是指挥菜单浮层，不在这条路线里：
 # 起手撞见属于怪现场，交给 _navigate 安全停车。
 HOME_ROUTE = {
+    **jp_repair.HOME_ROUTE,
+    'expedition': ('hit', 'common/back', '远征页返回箭头'),
+    'expedition-team': ('hit', 'common/back', '远征选队返回箭头'),
     'directory': ('hit', 'directory/home', '目录本丸瓦'),
     'formation': ('near', 'formation/label', jp_sally.BACK_ARROW_OFFSET,
                   '编成页返回箭头'),
@@ -165,6 +169,10 @@ class JpSortie(jp_sally.Sally):
 
     def _go_home(self) -> None:
         """回本丸：目録大页走「本丸」瓦（目录的关闭按钮回的是打开它的屏）。"""
+        screen = self.classify(self.device.screenshot(force=True))
+        if screen in ('repair', 'repair_select'):
+            jp_repair._back_from_room(self, screen)
+            return
         self._navigate(HOME_ROUTE, frozenset({'home'}), '回本丸')
 
     # ==================== 选图（状态驱动，不认死流程） ====================
@@ -300,14 +308,24 @@ class JpSortie(jp_sally.Sally):
 
         调用时应在时代/小图/部队屏；先经目録本丸瓦回本丸，拿完数据
         留在本丸，由调用方重新导航进图。"""
-        from . import jp_expedition
         self.log('去远征画面拿一次队伍数据…')
+        image = self.device.screenshot(force=True)
+        if self.classify(image) == 'expedition':
+            self._click_hit('common/back', '远征页返回箭头', image=image)
+            self._wait(frozenset({'home'}), jp_sally.NAV_TIMEOUT,
+                       frozenset({'expedition', 'loading', 'unknown'}), '离开远征画面')
         self._go_home()
-        self._navigate(jp_expedition.EXPEDITION_ROUTE,
-                       frozenset({'expedition'}), '去拿队伍数据')
-        latest = self._await_party_data(watch)     # 等 /conquest 落袋
-        self._click_hit('common/back', '远征页返回箭头')   # expedition → home
-        time.sleep(2.0)
+        self._click_hit('home/catalog', '目录按钮')
+        self._wait(frozenset({'directory'}), jp_sally.NAV_TIMEOUT,
+                   frozenset({'home', 'loading', 'unknown'}), '打开目录')
+        requested_at = time.time()
+        self._click_hit('directory/expedition', '目录远征入口')
+        self._wait(frozenset({'expedition'}), jp_sally.NAV_TIMEOUT,
+                   frozenset({'directory', 'home', 'loading', 'unknown', 'map'}), '打开远征')
+        latest = self._await_party_data(watch, after=requested_at)
+        self._click_hit('common/back', '远征页返回箭头')
+        self._wait(frozenset({'home'}), jp_sally.NAV_TIMEOUT,
+                   frozenset({'expedition', 'loading', 'unknown'}), '远征画面回本丸')
         return latest
 
     def _check_fatigue(self, latest, team_no: int, threshold: int) -> None:

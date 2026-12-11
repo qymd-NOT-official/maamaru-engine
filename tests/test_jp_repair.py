@@ -62,6 +62,9 @@ class FakeNav:
         self.navigate_calls.append((route, frozenset(targets), what))
         return next(iter(targets))
 
+    def _wait(self, targets, timeout, passable, what):
+        return next(iter(targets))
+
     def _await_party_data(self, watch):
         return watch.latest()
 
@@ -124,13 +127,6 @@ def test_preflight_green_on_calibrated_templates():
     assert jp_repair.preflight() == []
 
 
-def test_read_repair_state_probe_is_honest_unknown():
-    # 探针不可用（0 伤刀实证不了手入中字段，见探针 docstring）：返回
-    # None（调用方按「没能确认」如实报），绝不猜
-    assert jp_repair._read_repair_state(
-        {'sword': {'sword': {'101': {'serial_id': 101}}}}) is None
-
-
 def test_missing_calibration_lists_and_stops_before_touching_device(monkeypatch):
     def _boom(name):
         raise jp_vision.TemplateNotFound(f'{name}（模拟缺失）')
@@ -157,6 +153,29 @@ def test_no_injury_returns_without_navigation(calibrated):
     assert nav.navigate_calls == []
     assert nav.device.clicks == []
     assert any('没有受伤' in line for line in nav.logs)
+
+
+def test_protected_member_is_skipped_before_opening_repair(calibrated):
+    payload = _payload(teams={1: [(1, 101, 30, 45, 3)]})
+    name = jp_repair.jp_party._sword_name(3)
+    nav = FakeNav()
+    report = jp_repair.repair_team_stream(
+        nav, FakeWatch((time.time(), payload)), 1, use_speedup=False, blacklist=(name,))
+    assert report.slow_running == ()
+    assert nav.navigate_calls == []
+    assert any('黑名单' in line for line in nav.logs)
+
+
+def test_slow_repair_records_work_confirmed_in_the_room(calibrated, monkeypatch):
+    nav = FakeNav()
+    monkeypatch.setattr(jp_repair, '_count_free_slots', lambda nav: 2)
+    monkeypatch.setattr(jp_repair, '_repair_one_member',
+                        lambda nav, member, speedup, needed, occurrence: not speedup)
+    report = jp_repair.repair_team_stream(
+        nav, FakeWatch((time.time(), _payload())), 1, use_speedup=False)
+    assert report.slow_running == (jp_repair.jp_party._sword_name(5),)
+    assert not report.unconfirmed
+    assert not any(event == 'resource.change' for event, _ in nav.events)
 
 
 def test_repairs_only_hurt_members_one_by_one_and_goes_home(calibrated,
@@ -263,10 +282,12 @@ def test_speedup_ticket_shortage_stops_before_starting(calibrated,
                               (3, 103, 10, 45, 7)]})
     nav = FakeNav()
     monkeypatch.setattr(jp_repair, '_count_free_slots', lambda nav: 2)
+    monkeypatch.setattr(jp_repair, '_free_slots', lambda nav, image: [Point(10, 10)])
     monkeypatch.setattr(jp_repair, '_locate_member_row',
                         lambda nav, m, image, occ: Point(10, 20))
     monkeypatch.setattr(jp_repair, '_await_select_detail',
                         lambda nav, label: None)
+    monkeypatch.setattr(jp_repair, '_verify_selected_sword', lambda *args: None)
     monkeypatch.setattr(jp_repair, '_read_speedup_count', lambda nav: 0)
     with pytest.raises(jp_sally.SallyStop, match='手伝い札只剩 0 张'):
         jp_repair.repair_team_stream(
@@ -289,6 +310,7 @@ def test_unknown_screen_during_select_stops(calibrated, monkeypatch):
     nav = FakeNav()
     nav.classify = lambda image: 'battle'
     monkeypatch.setattr(jp_repair, '_count_free_slots', lambda nav: 4)
+    monkeypatch.setattr(jp_repair, '_free_slots', lambda nav, image: [Point(10, 10)])
     monkeypatch.setattr(jp_repair, '_locate_member_row',
                         lambda nav, m, image, occ: Point(1, 2))
     with pytest.raises(jp_sally.SallyStop, match='不认识的画面'):

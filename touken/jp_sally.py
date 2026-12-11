@@ -540,7 +540,7 @@ class Sally(JpNavigator):
             time.sleep(self.poll)
         raise SallyStop('行军超过 25 分钟仍未回本丸，已停止；请人工查看游戏')
 
-    def _await_party_data(self, watch):
+    def _await_party_data(self, watch, *, after=None):
         """等一份新鲜的队伍数据；宽限内没等到返回 None。
 
         队伍数据随「进出阵菜单」由游戏自己拉取：正常导航到部队页时它
@@ -549,7 +549,8 @@ class Sally(JpNavigator):
         deadline = time.monotonic() + PARTY_DATA_WAIT
         while True:
             latest = watch.latest()
-            if latest and 0 <= time.time() - latest[0] <= PARTY_DATA_MAX_AGE:
+            if (latest and (after is None or latest[0] > after)
+                    and 0 <= time.time() - latest[0] <= PARTY_DATA_MAX_AGE):
                 return latest
             if time.monotonic() >= deadline:
                 return None

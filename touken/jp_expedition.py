@@ -107,6 +107,10 @@ def _optional_confirm_refs(pack) -> dict:
     return assets
 
 
+EXPEDITION_SCREENS = (('expedition-team', ('expedition/team-screen',)),
+                      ('expedition', ('expedition/screen',)))
+
+
 class JpExpedition(jp_sally.JpNavigator):
     """日服远征宿主：既是 flow_engine 的 agent（navigate_to_stream /
     两个远征积木方法 / record_event / team_state_reader），也是走
@@ -115,8 +119,7 @@ class JpExpedition(jp_sally.JpNavigator):
     # 远征画面/远征部队页插在覆盖层（前 6 条）之后、出阵各屏之前：
     # 弹窗/公告永远优先认，避免盖在页面上时被当成底层画面。
     SCREENS = (jp_sally.SCREENS[:6]
-               + (('expedition-team', ('expedition/team-screen',)),
-                  ('expedition', ('expedition/screen',)))
+               + EXPEDITION_SCREENS
                + jp_sally.SCREENS[6:])
 
     def __init__(self, device, watch=None, log=print, poll: float = 2.0,
