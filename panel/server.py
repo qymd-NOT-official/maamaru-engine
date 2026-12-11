@@ -1716,6 +1716,20 @@ register_script("jp-task-rewards", "日服任务奖励",
                 _build_jp_task_rewards, hidden=True, server="jp")
 
 
+def _build_jp_duty(config_path, params):
+    from touken import jp_duty
+    return jp_duty.run_script(config_path, params)
+
+
+register_script("jp-duty", "日服内番",
+                "收取上一轮内番结果。开启续派时，沿用游戏里排好的人选开始下一轮。",
+                _build_jp_duty,
+                params=[{"key": "restart", "type": "toggle", "label": "收完后续派",
+                         "default": True,
+                         "help": "沿用游戏里的人选。内番已在进行时会跳过。"}],
+                hidden=True, server="jp")
+
+
 # 日服远征收取 v1：公共循环（flows/expedition_collect.py）+ 日服画面适配
 # （flows/expedition_collect_jp.py）。只收不派，结算字段诚实记 unknown。
 def _build_jp_expedition_collect(config_path, params):

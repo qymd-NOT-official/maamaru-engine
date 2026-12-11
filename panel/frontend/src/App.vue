@@ -135,7 +135,7 @@ const taskIcons: Record<string, string> = {
   sugar: 'sugar.png', snapshot: 'snapshot.png', repair: 'repair-tools.png', workflow: 'workflow.svg',
   'jp-sortie': 'sortie.png', 'jp-expedition': 'expedition.png', 'jp-practice': 'practice.png',
   'jp-expedition-collect': 'expedition.png', 'jp-pumpkin': 'pumpkin.png', 'jp-edocastle': 'edocastle.png',
-  'jp-task-rewards': 'daily.png',
+  'jp-task-rewards': 'daily.png', 'jp-duty': 'digging.png',
 }
 
 const selectedInfo = computed(() => scripts.value[selected.value])

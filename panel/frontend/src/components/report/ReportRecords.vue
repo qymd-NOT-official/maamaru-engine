@@ -41,6 +41,7 @@ const eventNames: Record<string, string> = {
   'task_rewards.claimed': '领取任务奖励', 'task_rewards.none': '任务奖励已清空',
   'task_rewards.unconfirmed': '任务奖励状态未确认', 'inventory.captured': '保存库存快照',
   'sword.obtained': '刀剑男士来本丸', 'naihanka.gains': '内番收工',
+  'naihanka.started': '内番开始', 'naihanka.completed': '内番收工',
   'sword.inbox_received': '收件箱领取刀剑',
   'dismantle.completed': '刀解完成', 'equipment.restored': '恢复刀装',
   'ticket.refilled': '补充活动手形', 'yosari.ticket_refilled': '补充异去提灯',
