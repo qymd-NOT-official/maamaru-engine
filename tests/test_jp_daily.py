@@ -1,3 +1,5 @@
+from unittest.mock import Mock
+
 import pytest
 
 from touken import jp_daily
@@ -52,3 +54,26 @@ def test_daily_stops_when_the_game_page_cannot_be_recovered(monkeypatch):
     with pytest.raises(FlowAborted, match='后续项目已停止'):
         list(jp_daily.run(None, {'steps': ['内番', '任务奖励']}, dispatch))
     assert calls == ['jp-duty']
+
+
+def test_boot_can_skip_the_duty_report_and_its_confirmation(monkeypatch):
+    from touken import jp_duty
+    from touken.device_adapter import Point
+
+    device = Mock()
+    device.ocr.return_value = Point(900, 640)
+    nav = jp_daily._DailyNavigator(device)
+    frame = Mock()
+    monkeypatch.setattr(jp_duty, '_text', Mock(side_effect=[
+        '手合せ', '手合世', '現在再生中の演出をスキップしますか？',
+        '手合せ', 'この内容でよろしいですか？', '回想',
+    ]))
+    monkeypatch.setattr(jp_duty.jp_ocr, 'read_tokens',
+                        lambda _: [('スキッフ', .98, 143, 83)])
+
+    assert nav._handle_boot_interruption(frame, 'story')
+    assert nav._handle_boot_interruption(frame, 'dialog')
+    assert not nav._handle_boot_interruption(frame, 'dialog')
+    assert not nav._handle_boot_interruption(frame, 'story')
+    assert [call.args[0] for call in device.click.call_args_list] == [
+        Point(988, 628), Point(900, 640)]

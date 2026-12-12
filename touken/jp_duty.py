@@ -6,7 +6,7 @@ import re
 import time
 
 from . import jp_browser, jp_game_device, jp_ocr, jp_vision
-from .device_adapter import Point
+from .device_adapter import Point, Region
 from .flow_control import FlowAborted
 from .jp_sally import JpNavigator, NAV_TIMEOUT, STORY_TAP_LIMIT, SallyStop, SCREENS
 from .telemetry import get_jp_telemetry_store
@@ -35,6 +35,27 @@ def _is_start_prompt(image):
 
 def _has_no_fertilizer(image):
     return _text(image, (699, 621, 788, 668)) == 'なし'
+
+
+def skip_result_dialogue(nav, image, screen):
+    """Skip only the hand-to-hand duty report, using its heading and skip button."""
+    title = _text(image, (100, 95, 265, 375))
+    if screen == 'dialog':
+        prompt = _text(image, (475, 409, 1015, 486))
+        if title not in {'手合せ', '手合世'} or '演出をスキップしますか' not in prompt:
+            return False
+        yes = nav.device.ocr('はい', Region(790, 590, 220, 85), match_mode='exact')
+        if yes is None or not nav.device.click(yes):
+            raise SallyStop('未确认内番汇报的跳过按钮')
+        nav.log('已确认跳过手合せ内番汇报')
+        return True
+    if title != '手合せ':
+        return False
+    x, y = 845, 545
+    for label, score, cx, cy in jp_ocr.read_tokens(image.crop((x, y, 1030, 640))):
+        if score >= .85 and label in {'スキップ', 'スキッフ'}:
+            return nav.device.click(Point(x + round(cx), y + round(cy)))
+    return False
 
 
 class JpDuty(JpNavigator):

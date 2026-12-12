@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from . import jp_browser, jp_browser_probe, jp_game_device, jp_inbox, jp_listener, jp_practice, jp_repair, jp_sally, jp_task_rewards, jp_vision
+from . import jp_browser, jp_browser_probe, jp_duty, jp_game_device, jp_inbox, jp_listener, jp_practice, jp_repair, jp_sally, jp_task_rewards, jp_vision
 from .flow_control import FlowAborted
 from .jp_sortie import JpSortie
 from .telemetry import get_jp_telemetry_store
@@ -31,6 +31,17 @@ class _DailyNavigator(JpSortie):
     SCREENS = (JpSortie.SCREENS[:6] + jp_inbox._INBOX_SCREENS + jp_task_rewards._MISSION_SCREENS
                + jp_practice._PRACTICE_SCREENS + (('duty_table', ('duty/table',)),)
                + JpSortie.SCREENS[6:])
+    _duty_skip_attempts = 0
+
+    def _handle_boot_interruption(self, image, screen):
+        if screen not in ('story', 'dialog'):
+            return False
+        if self._duty_skip_attempts >= 6:
+            raise jp_sally.SallyStop('内番汇报跳过后未确认回到本丸')
+        if not jp_duty.skip_result_dialogue(self, image, screen):
+            return False
+        self._duty_skip_attempts += 1
+        return True
 
 
 def _home(*, startup=False, scheduled=False):
@@ -43,6 +54,9 @@ def _home(*, startup=False, scheduled=False):
             return
         if scene in ('repair', 'repair_select'):
             jp_repair._back_from_room(nav, scene)
+            return
+        if startup and nav._handle_boot_interruption(image, scene):
+            nav._boot_to_home()
             return
         if startup and (scene == 'error_full' or (scene == 'unknown'
                         and jp_vision.find(image, 'error/frame-unavailable', threshold=.96))):

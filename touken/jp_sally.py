@@ -263,6 +263,9 @@ class JpNavigator:
             self._check_startup_download(image)
         return image, screen
 
+    def _handle_boot_interruption(self, image, screen):
+        return False
+
     def _boot_to_home(self) -> None:
         """刷新后的启动序列：音量注意 → 标题页「本丸」按钮 → 进本丸。
 
@@ -292,6 +295,9 @@ class JpNavigator:
                 else:
                     self.log('游戏已重新进入本丸')
                     return
+                if self._handle_boot_interruption(image, screen):
+                    time.sleep(self.poll)
+                    continue
                 if screen == 'dialog':
                     raise SallyStop('游戏重新启动时出现了确认弹窗，已停止；请人工查看游戏')
                 if screen == 'boot_arrow':
