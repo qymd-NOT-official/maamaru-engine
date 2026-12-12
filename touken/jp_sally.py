@@ -150,10 +150,14 @@ class JpNavigator:
                     # 同一公告面板左上白框。只在关闭钮左侧的预期范围找。
                     close = hits[0]
                     x, y = close.nx - .71, close.ny - .03
-                    if x >= 0 and y >= 0 and jp_vision.match(
-                            normalized, jp_vision.load_template('notice/login-corner'),
-                            roi=(x, y, .09, .08)):
-                        return name
+                    if x >= 0 and y >= 0:
+                        roi = (x, y, .09, .08)
+                        if jp_vision.match(normalized, jp_vision.load_template('notice/login-corner'), roi=roi):
+                            return name
+                        # DMM 的外层广告可能遮住「今後表示しない」。此款公告保留白色边框。
+                        if jp_vision.match(normalized, jp_vision.load_template('notice/login-frame-corner'),
+                                           roi=roi, threshold=.94):
+                            return name
             except jp_vision.TemplateNotFound:
                 continue
             if hits and all(hits):

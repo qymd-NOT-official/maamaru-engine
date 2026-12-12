@@ -38,6 +38,7 @@ class TaskRewardsLoopMixin:
 
         # 2. 领取各标签页奖励
         close_config = task_config.get("popup_close")
+        unconfirmed = []
         for tab_name, tab_coord in task_config.get("tabs", {}).items():
             # JSON 预检先行：/mission/index 确认没有「达成待领」任务时，这
             # 一页的一键领取点了也是白点（空 tab 瞎点就是这么来的）。任务行
@@ -127,6 +128,7 @@ class TaskRewardsLoopMixin:
                     evidence = "游戏结果" if outcome is True else "按钮变灰" if button_confirmed else "报酬弹窗"
                     yield f"[TASK] {tab_name} 领取成功，已确认{evidence}"
                 else:
+                    unconfirmed.append(tab_name)
                     if hasattr(self, "record_event"):
                         self.record_event(
                             "task_rewards.unconfirmed", tab=tab_name,
@@ -138,6 +140,7 @@ class TaskRewardsLoopMixin:
                     self.record_event("task_rewards.none", tab=tab_name)
                 yield f"[TASK] {tab_name} 已确认没有可领奖励，跳过"
             else:
+                unconfirmed.append(tab_name)
                 if hasattr(self, "record_event"):
                     self.record_event(
                         "task_rewards.unconfirmed", tab=tab_name,
@@ -149,5 +152,8 @@ class TaskRewardsLoopMixin:
         for msg in self._task_reward_close_list(task_config):
             yield msg
 
+        if unconfirmed:
+            yield "[TASK] 未确认领取结果：" + "、".join(unconfirmed)
+            return
         yield "[TASK] 所有任务奖励领取完毕"
         return

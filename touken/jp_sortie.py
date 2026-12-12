@@ -64,7 +64,7 @@ _ERROR_FULL_SCREEN = ('error_full', ('error/screen-full',))
 # repair_select 在前——选人面板会盖住手入室标题锚点），
 # 其余沿用 Sally（普通出阵的时代/小图/部队屏锚点都是 Sally 自带的）。
 SCREENS = (jp_sally.SCREENS[:6]
-           + (_ERROR_SCREEN, _ERROR_FULL_SCREEN)
+           + (_ERROR_SCREEN, _ERROR_FULL_SCREEN, ('error_full', ('error/session-expired',)))
            + jp_expedition.EXPEDITION_SCREENS
            + jp_sally.SCREENS[6:9]
            + jp_repair.REPAIR_SCREENS

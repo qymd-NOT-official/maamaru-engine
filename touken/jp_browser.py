@@ -220,6 +220,21 @@ class JpBrowser:
                 socket.close()
         return _wasm_download_failure(socket.backlog, self._reload_started_at) if socket else None
 
+    def close_dmm_campaign_banner(self) -> bool:
+        """关闭挡住游戏右下角的 DMM 活动浮窗。"""
+        result = self._call('Runtime.evaluate', {
+            'expression': """(() => {
+                if (!['play.games.dmm.com', 'pc-play.games.dmm.com'].includes(location.hostname)) return false;
+                const buttons = document.querySelectorAll(
+                    'button[aria-label="close"][data-gtm-action-detail="switch_cp-banner-close"]');
+                if (buttons.length !== 1 || !buttons[0].getClientRects().length) return false;
+                buttons[0].click();
+                return true;
+            })()""",
+            'returnByValue': True,
+        }, timeout=5)
+        return result.get('result', {}).get('value') is True
+
     def _wait_view_stable(self, timeout: float = 20.0) -> dict:
         """刷新后等视口尺寸读数稳定下来再锁存基线。
 

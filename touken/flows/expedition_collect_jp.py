@@ -64,12 +64,20 @@ class JpExpeditionCollectViewMixin:
         if self.current_location != "远征":
             yield "[收菜] 没能到达远征界面，停"
             return False
-        for nav_msg in self.navigate_to_stream("本丸"):
-            yield nav_msg
-        if self.current_location != "本丸":
-            yield "[收菜] 没能回到本丸，停"
-            return False
-        return True
+        frame = self.device.screenshot(force=True)
+        if self.classify(frame) != 'expedition':
+            raise jp_sally.SallyStop('没确认到远征列表，已停止')
+        self._click_hit('common/back', '远征页返回箭头', image=frame)
+        deadline = time.monotonic() + jp_sally.NAV_TIMEOUT
+        while time.monotonic() < deadline:
+            frame = self.device.screenshot(force=True)
+            if (self.classify(frame) == 'home' or self._collect_at_settlement()
+                    or self._collect_at_banner()):
+                self.current_location = "本丸"
+                return True
+            time.sleep(self.poll)
+        self._save_debug(frame)
+        raise jp_sally.SallyStop('远征列表返回后没确认本丸或归来画面')
 
     def _collect_refresh_frame(self):
         self.device.screenshot(force=True)
@@ -172,22 +180,19 @@ class JpExpeditionCollect(JpExpeditionCollectViewMixin,
     日服画面钩子 + 公共循环。v1 只收不派（结算字段阅读未标定）。"""
 
 
-def run_script(config_path=None, params: dict | None = None) -> None:
-    """面板脚本入口（jp-expedition-collect）：普通函数，日志走 print
-    （worker 捕获 stdout，与 jp_sally/jp_expedition 同款）。
-    注意不能写成 generator：面板 builder 只调用不迭代，函数体整段不执行。
-
-    v1 只收不派：传了 redispatch 如实提示并忽略，不假装支持。"""
+def run_script(config_path=None, params: dict | None = None):
+    """面板脚本入口。只收不派，并将未确认结果交给上层处理。"""
     from ..flow_control import FlowAborted
     params = params or {}
     redispatch = params.get("redispatch")
     if redispatch:
-        print("[收菜] 日服顺手再派尚未实装（结算字段阅读未标定），本次只收不派")
+        yield "[收菜] 日服顺手再派尚未实装（结算字段阅读未标定），本次只收不派"
         redispatch = None
     try:
         with jp_game_device.JpGameDevice(jp_browser.JpBrowser()) as device:
             host = JpExpeditionCollect(device)
-            for message in host.collect_expedition_stream(redispatch=redispatch):
-                print(message)
+            completed = yield from host.collect_expedition_stream(redispatch=redispatch)
+            if completed is False:
+                raise FlowAborted('日服远征收取未确认')
     except jp_sally.SallyStop as exc:
         raise FlowAborted(str(exc)) from exc

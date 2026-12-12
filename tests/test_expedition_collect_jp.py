@@ -10,6 +10,7 @@ import json
 from unittest.mock import patch
 
 from PIL import Image
+import pytest
 
 import touken.flows.expedition_collect_jp as jp_collect
 from touken.flows.expedition_collect import ExpeditionCollectMixin
@@ -68,13 +69,24 @@ class JpHost(jp_collect.JpExpeditionCollectViewMixin, ExpeditionCollectMixin):
         self.device = device
         self.reach_home = reach_home
         self.current_location = "本丸"
+        self.poll = 0
 
     def navigate_to_stream(self, target):
-        if target == "本丸" and not self.reach_home:
-            yield "[导航] ✗ 没能回本丸"
-            return
+        assert target == "远征"
+        self.device.screens.insert(0, "expedition")
         self.current_location = target
         yield f"[导航] ✓ 已到达 {target}"
+
+    def classify(self, frame):
+        return self.device.current
+
+    def _click_hit(self, template, what, image=None):
+        assert template == 'common/back'
+        if self.reach_home:
+            self.device.click(jp_collect.Point(200, 180))
+
+    def _save_debug(self, frame):
+        pass
 
 
 def run(host, redispatch=None):
@@ -188,7 +200,7 @@ def test_full_collect_loop_visual_fallback(tmp_path, monkeypatch):
     assert "[收菜] 远征归来横幅，点过" in messages
     assert "[收菜] 已翻过第1份远征结算" in messages
     assert "[收菜] ✅ 收了 1 份远征奖励" in messages
-    assert len(device.clicks) == 2
+    assert len(device.clicks) == 3
     # 收据为空 → 视觉流水账顶账
     lines = (tmp_path / "collect_journal.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1
@@ -206,9 +218,11 @@ def test_same_settlement_not_double_counted(tmp_path, monkeypatch):
     assert len(lines) == 1
 
 
-def test_not_reaching_home_stops_early():
+def test_not_reaching_home_stops_early(monkeypatch):
     device = FakeDevice(["home"])
     host = JpHost(device, reach_home=False)
-    messages = run(host)
-    assert messages[-1] == "[收菜] 没能回到本丸，停"
+    ticks = iter([0, jp_collect.jp_sally.NAV_TIMEOUT + 1])
+    monkeypatch.setattr(jp_collect.time, 'monotonic', lambda: next(ticks))
+    with pytest.raises(jp_collect.jp_sally.SallyStop, match='没确认本丸或归来画面'):
+        run(host)
     assert device.clicks == []

@@ -32,7 +32,11 @@ import type { HomeLayoutEntry, ScriptInfo, ScriptParams, WorkflowPreset, Workflo
 // （后端只放行日服脚本），状态轮询与参数保存都带 server=jp，渲染复用通用任务卡，
 // 每加一个日服脚本前端零改动。
 const jpMode = appServer === 'jp'
-const jpScriptKeys = computed(() => (jpMode ? Object.keys(scripts.value) : []))
+const jpScriptKeys = computed(() => {
+  if (!jpMode) return []
+  const keys = Object.keys(scripts.value)
+  return keys.includes('jp-daily') ? ['jp-daily', ...keys.filter(key => key !== 'jp-daily')] : keys
+})
 
 const scripts = ref<Record<string, ScriptInfo>>({})
 const params = ref<Record<string, ScriptParams>>({})
@@ -136,7 +140,7 @@ const taskIcons: Record<string, string> = {
   'jp-sortie': 'sortie.png', 'jp-expedition': 'expedition.png', 'jp-practice': 'practice.png',
   'jp-expedition-collect': 'expedition.png', 'jp-pumpkin': 'pumpkin.png', 'jp-edocastle': 'edocastle.png',
   'jp-task-rewards': 'daily.png', 'jp-duty': 'digging.png', 'jp-inbox-scan': 'request-token.png',
-  'jp-repair': 'repair-tools.png',
+  'jp-repair': 'repair-tools.png', 'jp-daily': 'daily.png', 'jp-inbox-supplies': 'request-token.png',
 }
 
 const selectedInfo = computed(() => scripts.value[selected.value])
@@ -393,7 +397,7 @@ async function load() {
         key,
         { ...defaults(info), ...(saved.params?.[key] || {}) },
       ]))
-      if (!scripts.value[selected.value]) selected.value = Object.keys(scripts.value)[0] || ''
+      if (!scripts.value[selected.value]) selected.value = jpScriptKeys.value[0] || ''
       return
     }
     const mode = await api.appMode()

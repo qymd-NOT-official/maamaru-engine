@@ -33,7 +33,7 @@ def test_combat_stops_on_confirmation_without_clicking():
         host._wait_for_result(0)
 
 
-def test_combat_advances_the_result_and_reads_the_returned_row(monkeypatch):
+def test_auto_formation_waits_for_result_and_reads_the_returned_row(monkeypatch):
     class Device:
         def __init__(self):
             self.clicks = []
@@ -46,8 +46,10 @@ def test_combat_advances_the_result_and_reads_the_returned_row(monkeypatch):
 
     device = Device()
     host = jp_practice.JpPractice(device, poll=0)
-    scenes = iter(('result', 'practice_list'))
+    scenes = iter(('unknown', 'result', 'practice_list'))
     host.classify = lambda frame: next(scenes)
+    monkeypatch.setattr(jp_practice.jp_vision, 'find',
+                        lambda image, template: template == 'formation/picker-title')
     monkeypatch.setattr(jp_practice, '_text', lambda *args: '敗北')
 
     assert host._wait_for_result(1) == 'lose'

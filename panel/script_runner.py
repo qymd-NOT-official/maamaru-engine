@@ -55,6 +55,13 @@ def register_script(name: str, label: str, desc: str,
                       "params": params or [], "hidden": hidden, "server": server}
 
 
+def _telemetry_for_script(name):
+    from touken.telemetry import get_jp_telemetry_store, get_telemetry_store
+    if _SCRIPTS.get(name, {}).get("server") == "jp":
+        return get_jp_telemetry_store()
+    return get_telemetry_store()
+
+
 def list_scripts(server: str = "") -> dict:
     # hidden 只是「不进默认任务列表」；日服列表放行的恰恰是日服脚本（含 hidden），
     # 默认（国服）列表照旧排除 hidden，也不放行任何日服脚本。
@@ -169,12 +176,14 @@ class ScriptRunner:
                 if (params or {}).get("workflow_wait_root"):
                     from .workflow_waits import segment_started
                     segment_started(params["workflow_wait_root"], run_id)
-                from touken.telemetry import get_telemetry_store
                 workflow_label = (self._current_workflow or {}).get("name") or None
                 if script_name == "scheduled_gameplay":
                     gameplay = _SCRIPTS.get((params or {}).get("script"), {})
                     workflow_label = f"今日{gameplay.get('label', '玩法')} · {(params or {}).get('runs', '?')} 次"
-                get_telemetry_store().start_run(
+                script_info = _SCRIPTS[script_name]
+                if script_info.get("server") == "jp":
+                    workflow_label = script_info["label"]
+                _telemetry_for_script(script_name).start_run(
                     run_id, script_name, self._current_started, label=workflow_label)
             except Exception as exc:
                 self._proc = None
@@ -316,8 +325,7 @@ class ScriptRunner:
         from .workflow_waits import finish
         finish(run_id, status)
         try:
-            from touken.telemetry import get_telemetry_store
-            telemetry = get_telemetry_store()
+            telemetry = _telemetry_for_script(script_name)
             telemetry.finish_run(run_id, status)
             summary = telemetry.run_summary(run_id)
             result = self._format_result(summary)

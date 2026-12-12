@@ -41,7 +41,7 @@ class ExpeditionCollectMixin:
         gate_error = self._collect_gate()
         if gate_error:
             yield gate_error
-            return
+            return False
 
         baseline = self._collection_facts(0) or []
         excluded = {receipt["payload"]["receipt_key"] for receipt in baseline}
@@ -51,7 +51,7 @@ class ExpeditionCollectMixin:
         # ========== 1. 换场景回本丸，触发归来动画 ==========
         reached = yield from self._collect_trigger_return_animation()
         if not reached:
-            return
+            return False
 
         # ========== 2. 收菜循环 ==========
         collected = 0        # 点掉的结算界面的数量
@@ -125,17 +125,17 @@ class ExpeditionCollectMixin:
                 self._record_visual_settlement(obs, sequence)
         if screen_unresolved:
             yield "[收菜] ⚠️ 当前页面未确认回到本丸，结算记录已保留，暂不再派"
-            return
+            return False
 
         if collected > 0:
             yield f"[收菜] ✅ 收了 {collected} 份远征奖励"
         else:
             yield "[收菜] ✓ 没有远征回来，本丸风平浪静～"
-            return
+            return True
 
         # ========== 3. 顺手再派 ==========
         if not redispatch or not settlements:
-            return
+            return True
 
         if redispatch != "same":
             pick = self._pick_map_for_goal(redispatch)

@@ -1740,6 +1740,47 @@ register_script("jp-inbox-scan", "日服收件箱体检",
                 _build_jp_inbox_scan, hidden=True, server="jp")
 
 
+def _build_jp_inbox_supplies(config_path, params):
+    from touken import jp_inbox
+    return jp_inbox.run_supplies_script(config_path, params)
+
+
+register_script("jp-inbox-supplies", "日服收杂物箱",
+                "领取受取箱里的资源、小判和便利道具。刀剑邮件留在受取箱。",
+                _build_jp_inbox_supplies, hidden=True, server="jp")
+
+
+def _build_jp_daily(config_path, params):
+    from touken import jp_daily
+
+    def dispatch(script, path, settings):
+        return _SCRIPTS[script]["fn"](path, settings)
+
+    return jp_daily.run(config_path, params, dispatch)
+
+
+from touken.jp_daily import STEP_LABELS as JP_DAILY_STEPS, DEFAULT_STEPS as JP_DAILY_DEFAULTS
+
+register_script("jp-daily", "日服一键日课",
+                "回到本丸后按顺序执行勾选项。每步完成后核对是否回到本丸，再接下一项。",
+                _build_jp_daily,
+                params=[{"key": "steps", "type": "checks", "label": "日课项目",
+                         "options": JP_DAILY_STEPS, "default": JP_DAILY_DEFAULTS},
+                        {"key": "duty_restart", "type": "toggle", "label": "内番收完后续派",
+                         "default": True},
+                        {"key": "practice_preview", "type": "toggle", "label": "演练只看阵容",
+                         "default": False},
+                        {"key": "practice_team", "type": "select", "label": "演练部队",
+                         "options": [[str(i), f"部队{'一二三四五'[i - 1]}"] for i in range(1, 6)],
+                         "default": "2"},
+                        {"key": "practice_wins", "type": "number", "label": "演练目标胜场",
+                         "default": 3, "min": 1, "max": 5},
+                        {"key": "repair_team", "type": "select", "label": "手入部队",
+                         "options": [[str(i), f"部队{'一二三四五'[i - 1]}"] for i in range(1, 6)],
+                         "default": "2"}],
+                hidden=True, server="jp")
+
+
 def _build_jp_repair(config_path, params):
     from touken import jp_repair
     return jp_repair.run_script(config_path, params)
@@ -1758,8 +1799,7 @@ register_script("jp-repair", "日服手入",
 # （flows/expedition_collect_jp.py）。只收不派，结算字段诚实记 unknown。
 def _build_jp_expedition_collect(config_path, params):
     from touken.flows import expedition_collect_jp
-    expedition_collect_jp.run_script(config_path, params)
-    yield from ()
+    return expedition_collect_jp.run_script(config_path, params)
 
 
 register_script("jp-expedition-collect", "日服收远征",

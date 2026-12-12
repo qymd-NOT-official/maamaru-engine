@@ -30,8 +30,11 @@ _ROUTE = {
 }
 
 
-def _text(image, box):
-    return ''.join(value for value, _ in jp_ocr.read(image.crop(box), min_score=.65))
+def _text(image, box, scale=1):
+    crop = image.crop(box)
+    if scale != 1:
+        crop = crop.resize((crop.width * scale, crop.height * scale))
+    return ''.join(value for value, _ in jp_ocr.read(crop, min_score=.65))
 
 
 def _region(image, box):
@@ -63,7 +66,7 @@ class JpPractice(JpNavigator, PracticeLoopMixin):
     @staticmethod
     def _result(image, row):
         y = _LIST_Y[row]
-        result = _text(image, (1200, y - 42, 1426, y + 44))
+        result = _text(image, (1349, y - 59, 1427, y + 51), 2)
         if '勝利' in result:
             return 'win'
         if '敗北' in result:
@@ -189,9 +192,12 @@ class JpPractice(JpNavigator, PracticeLoopMixin):
             elif scene == 'result':
                 # 实机经验值页在中央翻页。回到列表时，该位置也避开右侧的挑战按钮。
                 self.device.click(Point(image.width // 2, 470))
-            elif jp_vision.find(image, 'formation/picker-title'):
-                if not formation_selected:
-                    self._click_near('practice/gyakko', (-165, 0), '逆行阵', image=image)
+            elif not formation_selected and jp_vision.find(image, 'formation/picker-title'):
+                # 游戏开着自动选阵时也会闪过标题，阵形按钮未出现就继续等战斗。
+                hit = jp_vision.find(image, 'practice/gyakko')
+                if hit:
+                    self.device.click(Point(int(hit.nx * image.width - 165),
+                                            int(hit.ny * image.height)))
                     formation_selected = True
             time.sleep(self.poll)
         if image is not None:
