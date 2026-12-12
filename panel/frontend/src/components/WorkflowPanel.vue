@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import JpWorkflowSimulation from './JpWorkflowSimulation.vue'
+import { jpNodes, jpPresets, saveJpPreset, deleteJpPreset } from '../jpWorkflow'
 import { api } from '../api'
 import PaperCard from './PaperCard.vue'
 import PixelControl from './PixelControl.vue'
@@ -7,7 +9,7 @@ import ParamField from './ParamField.vue'
 import type { ParamField as Field, WorkflowNode, WorkflowNodeCategory, WorkflowNodeDef, WorkflowPreset, WorkflowIdentity } from '../types'
 import { matchesRule } from '../visibility'
 
-const props = withDefaults(defineProps<{ embedded?: boolean; running?: boolean; current?: string | null; stopping?: boolean; busy?: boolean; runningWorkflow?: WorkflowIdentity | null; dailyEntry?: number; presetJump?: { id: string; tick: number } | null; active?: boolean }>(), { embedded: false, running: false, current: null, stopping: false, busy: false, runningWorkflow: null, dailyEntry: 0, presetJump: null, active: true })
+const props = withDefaults(defineProps<{ jpOffline?: boolean; embedded?: boolean; running?: boolean; current?: string | null; stopping?: boolean; busy?: boolean; runningWorkflow?: WorkflowIdentity | null; dailyEntry?: number; presetJump?: { id: string; tick: number } | null; active?: boolean }>(), { embedded: false, running: false, current: null, stopping: false, busy: false, runningWorkflow: null, dailyEntry: 0, presetJump: null, active: true })
 const emit = defineEmits<{ started: [identity: WorkflowIdentity]; saved: [preset: WorkflowPreset]; stop: []; office: [] }>()
 // Keep the draft in the parent so switching pages does not discard edits.
 const draft = defineModel<WorkflowPreset | null>('draft', { default: null })
@@ -121,9 +123,16 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const [workflowData, nodeData] = await Promise.all([api.workflows(), api.workflowNodes()])
-    presets.value = (workflowData.presets || []).filter(preset => preset.id !== 'builtin-daily')
-    defs.value = nodeData.nodes || []
+    if (props.jpOffline) {
+      // Keep the original saved version while editing so another tab's update
+      // cannot silently become the expected version of a stale draft.
+      if (!keepEdits || !draft.value?.id) presets.value = jpPresets()
+      defs.value = jpNodes
+    } else {
+      const [workflowData, nodeData] = await Promise.all([api.workflows(), api.workflowNodes()])
+      presets.value = (workflowData.presets || []).filter(preset => preset.id !== 'builtin-daily')
+      defs.value = nodeData.nodes || []
+    }
     if (draft.value?.id === 'builtin-daily') draft.value = null
     if (!draft.value) setDraft(presets.value[0] || { id: '', name: '', nodes: [] })
     else if (!keepEdits) {
@@ -182,8 +191,11 @@ async function remove(preset: WorkflowPreset) {
   if (!window.confirm(`删除「${preset.name}」？这条已保存的流程将无法恢复。`)) return
   saving.value = true
   try {
-    const result = await api.deleteWorkflow(preset.id)
-    if (!result.ok) throw new Error('没有删除成功，请重试')
+    if (props.jpOffline) deleteJpPreset(preset)
+    else {
+      const result = await api.deleteWorkflow(preset.id)
+      if (!result.ok) throw new Error('没有删除成功，请重试')
+    }
     presets.value = presets.value.filter(item => item.id !== preset.id)
     if (draft.value?.id === preset.id) setDraft(presets.value[0] || { id: '', name: '', nodes: [] })
     tell(`已删除「${preset.name}」`)
@@ -237,7 +249,9 @@ async function save(): Promise<boolean> {
   const snapshot = clone(draft.value)
   snapshot.name = snapshot.name.trim()
   try {
-    if (snapshot.id) {
+    if (props.jpOffline) {
+      snapshot.id = saveJpPreset(snapshot, presets.value.find(item => item.id === snapshot.id))
+    } else if (snapshot.id) {
       const result = await api.updateWorkflow(snapshot)
       if (!result.ok) throw new Error('没有保存成功，请重试')
     } else {
@@ -252,7 +266,7 @@ async function save(): Promise<boolean> {
     else presets.value.push(clone(snapshot))
     draft.value.id = snapshot.id
     draft.value.name = snapshot.name
-    emit('saved', clone(snapshot))
+    if (!props.jpOffline) emit('saved', clone(snapshot))
     tell('流程已保存')
     return true
   } catch (error) {
@@ -261,7 +275,7 @@ async function save(): Promise<boolean> {
   } finally { saving.value = false }
 }
 async function run() {
-  if (props.running || locked.value || !valid.value) return
+  if (props.jpOffline || props.running || locked.value || !valid.value) return
   starting.value = true
   try {
     if (dirty.value && !await save()) return
@@ -328,6 +342,7 @@ onBeforeUnmount(() => { window.removeEventListener('beforeunload', protectDraft)
                   <p v-if="node.type === 'raid'" class="wf-inherited">直接运行任务流时，按这里的圈数执行。只有在时间表选「联队战」并指定这份任务流时，才会用时间表填写的圈数替换本次执行；这里的设置不变。</p>
                   <div class="fields wf-params"><ParamField v-for="field in (defOf(node.type)?.params || []).filter(item => isVisible(item, node))" :key="field.key" :field="field" :model-value="valueFor(node, field.key)" @update:model-value="node.params[field.key] = $event" /></div>
                   <p v-if="draft.daily_mode && node.type === 'login'" class="wf-inherited">登录未成功时，会停止后面的日课安排。</p>
+                  <p v-else-if="jpOffline" class="wf-inherited">模拟失败或结果未知时，后续步骤停止。</p>
                   <p v-else class="wf-inherited">出错时会跳过这一步，同时尝试返回本丸，成功返回本丸后进行下一步。</p>
                 </div>
               </article>
@@ -335,17 +350,18 @@ onBeforeUnmount(() => { window.removeEventListener('beforeunload', protectDraft)
             <button type="button" class="wf-button wf-add" :disabled="draft.nodes.length >= maxNodes" @click="openPicker(draft.nodes.length)">{{ draft.nodes.length >= maxNodes ? '已达到 30 步上限' : '＋ 添加下一步' }}</button>
           </div>
           <div v-if="removed" class="wf-undo" role="status">已移除「{{ defOf(removed.node.type)?.label || removed.node.type }}」<button type="button" :disabled="draft.nodes.length >= maxNodes" @click="undoRemove">撤销</button></div>
-          <div class="wf-finish">
+          <div v-if="!jpOffline" class="wf-finish">
             <label>结束后做什么<PixelControl as="select" :model-value="draft.after || 'none'" :disabled="draft.nodes.some(node => node.type === 'logout')" @update:model-value="draft.after = $event as WorkflowPreset['after']"><option value="none">留在本丸</option><option value="logout">退出游戏</option><option value="shutdown">退出游戏并关闭模拟器</option><option value="sleep">退出游戏、关闭模拟器并休眠电脑</option></PixelControl></label>
             <p v-if="draft.nodes.some(node => node.type === 'logout')">这份旧流程仍有下班步骤。移除它后，就可以在这里统一安排收尾。</p>
             <p v-else>走完最后一步才会执行；中途停止时不会退出游戏或休眠。</p>
           </div>
         </fieldset>
+        <JpWorkflowSimulation v-if="jpOffline" :draft="draft" :active="active" />
         <footer class="wf-toolbar">
           <span class="wf-save-state" :class="{ unsaved: dirty }">{{ dirty ? '● 尚未保存' : '✓ 已保存' }}</span>
-          <div class="wf-actions"><button type="button" class="wf-button" :disabled="!dirty || !valid || locked" @click="save">{{ saving ? '保存中…' : '保存流程' }}</button><button v-if="current === 'workflow'" type="button" class="wf-button wf-danger" :disabled="stopping" @click="emit('stop')">{{ stopping ? '正在停止…' : '停止工作流' }}</button><button v-else type="button" class="wf-button wf-primary" :disabled="running || locked || !valid" @click="run">{{ starting ? '正在启动…' : dirty ? '保存并运行' : '运行这条' }}<span aria-hidden="true"> →</span></button></div>
+          <div class="wf-actions"><button type="button" class="wf-button" :disabled="!dirty || !valid || locked" @click="save">{{ saving ? '保存中…' : '保存流程' }}</button><template v-if="!jpOffline"><button v-if="current === 'workflow'" type="button" class="wf-button wf-danger" :disabled="stopping" @click="emit('stop')">{{ stopping ? '正在停止…' : '停止工作流' }}</button><button v-else type="button" class="wf-button wf-primary" :disabled="running || locked || !valid" @click="run">{{ starting ? '正在启动…' : dirty ? '保存并运行' : '运行这条' }}<span aria-hidden="true"> →</span></button></template></div>
         </footer>
-        <div v-if="running" class="wf-running"><span v-if="current !== 'workflow'">当前有其他任务在执行，结束后可运行这份安排</span><button type="button" class="wf-text-button" @click="emit('office')">去执务台看实况 →</button></div>
+        <div v-if="running && !jpOffline" class="wf-running"><span v-if="current !== 'workflow'">当前有其他任务在执行，结束后可运行这份安排</span><button type="button" class="wf-text-button" @click="emit('office')">去执务台看实况 →</button></div>
         <p v-if="message" class="wf-message" :class="{ 'wf-danger': failed }" :role="failed ? 'alert' : 'status'">{{ message }}</p>
       </PaperCard>
     </div>
