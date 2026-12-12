@@ -660,27 +660,36 @@ def run_script(config_path=None, params: dict | None = None):
         raise ValueError('小图卡位应在 1-4 之间')
     map_name = str(params.get('map_name') or DEFAULT_MAP_NAME).strip()
 
-    flow = copy.deepcopy(_load_official_expedition_flow())
-    for step in flow.get('steps', []):
-        step_params = step.get('params') or {}
-        if step_params.get('name') == 'expedition_pick_map':
-            step_params.update(era=era, map_slot=map_slot, map_name=map_name)
-        elif step_params.get('name') == 'expedition_safe_dispatch':
-            step_params.update(team_no=team_no, era=era, map_slot=map_slot,
-                               map_name=map_name)
-
     try:
         with jp_game_device.JpGameDevice(jp_browser.JpBrowser()) as device:
             try:
                 with jp_party.PartyWatch() as watch:
                     host = JpExpedition(device, watch=watch)
-                    for message in _run_flow(host, flow, server='jp'):
+                    finished = False
+                    flow = dispatch_stream(host, team_no, era, map_slot, map_name)
+                    while True:
+                        try:
+                            message = next(flow)
+                        except StopIteration as result:
+                            finished = result.value
+                            break
                         print(message)
+                    if not finished:
+                        raise FlowAborted('日服远征未确认派遣成功')
             except jp_party.PartyWatchError as exc:
                 raise FlowAborted(str(exc)) from exc
     except jp_sally.SallyStop as exc:
         raise FlowAborted(str(exc)) from exc
     yield from ()
+
+
+def dispatch_stream(host, team_no, era, map_slot, map_name):
+    flow = copy.deepcopy(_load_official_expedition_flow())
+    for step in flow.get('steps', []):
+        params = step.get('params') or {}
+        if params.get('name') in ('expedition_pick_map', 'expedition_safe_dispatch'):
+            params.update(team_no=team_no, era=era, map_slot=map_slot, map_name=map_name)
+    return _run_flow(host, flow, server='jp')
 
 
 def _run_flow(host, flow, server):

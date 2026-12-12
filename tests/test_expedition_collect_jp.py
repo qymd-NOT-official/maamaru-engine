@@ -94,6 +94,27 @@ def run(host, redispatch=None):
         return list(host.collect_expedition_stream(redispatch=redispatch))
 
 
+def test_redispatch_uses_only_returned_teams_with_matching_current_route():
+    before = {
+        "party": {"2": {"status": 2}, "3": {"status": 2}, "4": {"status": 1}},
+        "conquest_summary": [
+            {"party_no": 2, "field_id": 5},
+            {"party_no": 3, "field_id": 7},
+        ],
+    }
+    after = {"party": {"2": {"status": 1}, "3": {"status": 1}, "4": {"status": 1}}}
+    records = {
+        "2": {"era": 2, "slot": 1, "map_name": "鳥羽・伏見"},
+        "3": {"era": 2, "slot": 1, "map_name": "別の記録"},
+        "4": {"era": 2, "slot": 1, "map_name": "遠征に出ていない"},
+    }
+    assert jp_collect._confirmed_original_routes(before, after, records, 2) == {
+        2: (2, 1, "鳥羽・伏見")}
+    assert jp_collect._confirmed_original_routes(before, after, records, 1) == {}
+    assert jp_collect._confirmed_original_routes(before, {}, records, 2) == {}
+    assert jp_collect._confirmed_original_routes({"party": before["party"]}, after, records, 2) == {}
+
+
 # ==================== 钩子行为 ====================
 
 def test_gate_requires_device():

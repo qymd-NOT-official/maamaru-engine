@@ -13,7 +13,7 @@
   标定**。认不出的失败方向是「画面未确认→停在本丸、不再派」，安全。
 - 日服收据通道（JSON 收据仲裁）未建：_collection_facts 恒返回 []，
   结算一律走视觉流水账（JP_DATA_DIR/collect_journal.jsonl，认不出
-  的字段诚实记 unknown，不臆造），顺手再派暂不开放。
+  的字段诚实记 unknown，不臆造）。再派另行用游戏前后两次队伍状态核对。
 """
 from __future__ import annotations
 
@@ -21,7 +21,9 @@ import hashlib
 import json
 import time
 
-from .. import jp_browser, jp_expedition, jp_game_device, jp_sally
+from contextlib import ExitStack
+
+from .. import jp_browser, jp_expedition, jp_game_device, jp_party, jp_sally
 from ..device_adapter import Point, Region
 from ..runtime_paths import JP_DATA_DIR
 from .expedition_collect import ExpeditionCollectMixin
@@ -45,6 +47,34 @@ _HOME_TEMPLATE = "home/catalog"
 _FINGERPRINT_CROP = (0.25, 0.15, 0.75, 0.85)
 
 
+def _confirmed_original_routes(before, after, records, settlements):
+    returned = {team for team in range(1, 6)
+                if jp_party.party_status(before, team) == 2
+                and jp_party.party_status(after, team) == 1}
+    if not returned or len(returned) != settlements:
+        return {}
+    summary = before.get("conquest_summary")
+    if isinstance(summary, dict):
+        summary = list(summary.values())
+    if not isinstance(summary, list):
+        return {}
+    routes = {}
+    for team in sorted(returned):
+        rows = [row for row in summary
+                if isinstance(row, dict) and str(row.get("party_no")) == str(team)]
+        saved = records.get(str(team))
+        if len(rows) != 1 or not isinstance(saved, dict):
+            continue
+        era, slot, name = saved.get("era"), saved.get("slot"), saved.get("map_name")
+        if (type(era) is not int or era not in range(1, 6)
+                or type(slot) is not int or slot not in range(1, 5)
+                or not isinstance(name, str) or not name.strip()):
+            continue
+        if str(rows[0].get("field_id")) == str((era - 1) * 4 + slot):
+            routes[team] = (era, slot, name)
+    return routes
+
+
 class JpExpeditionCollectViewMixin:
     """日服远征收取的画面钩子与结算流水账。宿主需提供 device。"""
 
@@ -59,6 +89,7 @@ class JpExpeditionCollectViewMixin:
     def _collect_trigger_return_animation(self):
         """远征界面 → 回本丸，强制换场景勾出归来动画；到位返回 True。"""
         yield "[收菜] 🧺 先绕去远征界面再回本丸，勾一下归来动画..."
+        boundary = time.time()
         for nav_msg in self.navigate_to_stream("远征"):
             yield nav_msg
         if self.current_location != "远征":
@@ -67,6 +98,8 @@ class JpExpeditionCollectViewMixin:
         frame = self.device.screenshot(force=True)
         if self.classify(frame) != 'expedition':
             raise jp_sally.SallyStop('没确认到远征列表，已停止')
+        if getattr(self, "watch", None) is not None:
+            self._before_collection = self._fresh_party(boundary)
         self._click_hit('common/back', '远征页返回箭头', image=frame)
         deadline = time.monotonic() + jp_sally.NAV_TIMEOUT
         while time.monotonic() < deadline:
@@ -151,6 +184,44 @@ class JpExpeditionCollectViewMixin:
         JP_DATA_DIR.mkdir(parents=True, exist_ok=True)
         with open(JP_DATA_DIR / "collect_journal.jsonl", "a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+        self._settlement_count = sequence
+
+    def _fresh_party(self, since):
+        deadline = time.monotonic() + jp_sally.PARTY_DATA_WAIT
+        while time.monotonic() < deadline:
+            latest = self.watch.latest()
+            if latest and latest[0] >= since:
+                return latest[1]
+            time.sleep(.3)
+        return {}
+
+    def redispatch_stream(self):
+        if not getattr(self, "_settlement_count", 0):
+            return
+        before = getattr(self, "_before_collection", {})
+        if not before:
+            yield "[收菜] 未确认收取前的远征队伍，本次跳过再派"
+            return
+        try:
+            records = json.loads((JP_DATA_DIR / "state" / "expeditions.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            records = {}
+        if not isinstance(records, dict) or not records:
+            yield "[收菜] 没有可核对的原图记录，本次跳过再派"
+            return
+        boundary = time.time()
+        yield from self.navigate_to_stream("远征")
+        after = self._fresh_party(boundary)
+        routes = _confirmed_original_routes(before, after, records, self._settlement_count)
+        if not routes:
+            yield "[收菜] 没有同时核对上归来队伍和原图，本次跳过再派"
+            return
+        if len(routes) < self._settlement_count:
+            yield "[收菜] 有归来队伍的原图未核实，只再派核对成功的队伍"
+        for team, (era, slot, name) in routes.items():
+            yield f"[收菜] 部队{team}确认归来，派回「{name}」"
+            if not (yield from jp_expedition.dispatch_stream(self, team, era, slot, name)):
+                raise jp_sally.SallyStop(f'部队{team}再派未确认成功')
 
     # ==================== 内部 ====================
 
@@ -177,22 +248,28 @@ class JpExpeditionCollect(JpExpeditionCollectViewMixin,
                           jp_expedition.JpExpedition,
                           ExpeditionCollectMixin):
     """日服远征收取宿主：JpExpedition 的导航/设备/屏幕识别 +
-    日服画面钩子 + 公共循环。v1 只收不派（结算字段阅读未标定）。"""
+    日服画面钩子 + 公共循环。"""
 
 
 def run_script(config_path=None, params: dict | None = None):
-    """面板脚本入口。只收不派，并将未确认结果交给上层处理。"""
+    """面板脚本入口。打开再派时才同步队伍，收取失败时不派。"""
     from ..flow_control import FlowAborted
     params = params or {}
-    redispatch = params.get("redispatch")
-    if redispatch:
-        yield "[收菜] 日服顺手再派尚未实装（结算字段阅读未标定），本次只收不派"
-        redispatch = None
+    redispatch = params.get("redispatch") in (True, "same")
     try:
-        with jp_game_device.JpGameDevice(jp_browser.JpBrowser()) as device:
-            host = JpExpeditionCollect(device)
-            completed = yield from host.collect_expedition_stream(redispatch=redispatch)
+        with (jp_game_device.JpGameDevice(jp_browser.JpBrowser()) as device,
+              ExitStack() as stack):
+            watch = None
+            if redispatch:
+                try:
+                    watch = stack.enter_context(jp_party.PartyWatch())
+                except jp_party.PartyWatchError:
+                    yield "[收菜] 日服队伍数据未连上，本次只收远征"
+            host = JpExpeditionCollect(device, watch=watch)
+            completed = yield from host.collect_expedition_stream()
             if completed is False:
                 raise FlowAborted('日服远征收取未确认')
+            if watch is not None:
+                yield from host.redispatch_stream()
     except jp_sally.SallyStop as exc:
         raise FlowAborted(str(exc)) from exc

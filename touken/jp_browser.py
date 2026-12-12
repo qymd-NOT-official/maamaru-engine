@@ -269,13 +269,14 @@ class JpBrowser:
         stack = [tree]
         while stack:
             node = stack.pop()
-            url = node['frame'].get('url', '')
+            url = urlsplit(node['frame'].get('url', ''))
             # 游戏本体跑在 gadget 里的 webgl 子框架；它已经在了就是活着。
             # 加载失败的框架 url 是 chrome-error://，不会匹配这两个特征，
             # 自然落到「找不到 → False」；其余无关框架（统计挂件等）忽略。
-            if 'touken-ranbu.jp/webgl/' in url:
+            if url.hostname == 'www.touken-ranbu.jp' and url.path.startswith('/webgl/'):
                 game_up = True
-            elif 'osapi.dmm.com/gadgets/' in url:
+            elif (url.hostname in ('osapi.dmm.com', 'osapi.games.dmm.com')
+                  and url.path.startswith('/gadgets/')):
                 gadget_id = node['frame']['id']
             stack.extend(node.get('childFrames') or [])
         if game_up:

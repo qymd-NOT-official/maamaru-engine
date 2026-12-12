@@ -37,7 +37,8 @@ def test_jp_scripts_list_only_jp_scripts():
         "repair_on_injury"}
     collect = data["scripts"]["jp-expedition-collect"]
     assert collect["label"] == "日服收远征"
-    assert collect["params"] == []
+    assert collect["params"][0]["key"] == "redispatch"
+    assert collect["params"][0]["default"] is False
     practice = data["scripts"]["jp-practice"]
     assert practice["label"] == "日服演练"
     assert {field["key"]: field["default"] for field in practice["params"]} == {

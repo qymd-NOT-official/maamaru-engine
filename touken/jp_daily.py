@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from . import jp_browser, jp_game_device, jp_inbox, jp_practice, jp_repair, jp_sally, jp_task_rewards, jp_vision
+from . import jp_browser, jp_browser_probe, jp_game_device, jp_inbox, jp_listener, jp_practice, jp_repair, jp_sally, jp_task_rewards, jp_vision
 from .flow_control import FlowAborted
 from .jp_sortie import JpSortie
 from .telemetry import get_jp_telemetry_store
@@ -33,7 +33,7 @@ class _DailyNavigator(JpSortie):
                + JpSortie.SCREENS[6:])
 
 
-def _home(*, startup=False):
+def _home(*, startup=False, scheduled=False):
     browser = jp_browser.JpBrowser()
     with jp_game_device.JpGameDevice(browser) as device:
         browser.close_dmm_campaign_banner()
@@ -50,7 +50,8 @@ def _home(*, startup=False):
             nav._boot_to_home()
             browser.close_dmm_campaign_banner()
             return
-        if startup and scene in ('boot_arrow', 'boot_honmaru', 'notice', 'loading'):
+        if startup and (scene in ('boot_arrow', 'boot_honmaru', 'notice', 'loading')
+                        or (scheduled and scene == 'unknown')):
             nav._boot_to_home()
             browser.close_dmm_campaign_banner()
             return
@@ -71,6 +72,15 @@ def _record(event_type, **payload):
     get_jp_telemetry_store().record_event(event_type, {'server': 'jp', **payload})
 
 
+def _wait_for_browser():
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        if any(jp_browser_probe.is_game_page(row) for row in jp_listener._http_json('/json/list') or ()):
+            return
+        time.sleep(2)
+    raise jp_browser.BrowserError('等了 90 秒仍未找到日服游戏页面')
+
+
 def run(config_path, params, dispatch):
     """只在确认回到本丸后启下一项。单项失败会写明并保留失败状态。"""
     params = params or {}
@@ -79,6 +89,7 @@ def run(config_path, params, dispatch):
             or any(not isinstance(label, str) or label not in STEP_LABELS for label in selected)):
         raise FlowAborted('请勾选有效的日服日课项目')
     overrides = {
+        'jp-expedition-collect': {'redispatch': params.get('expedition_redispatch') is True},
         'jp-duty': {'restart': params.get('duty_restart', True)},
         'jp-practice': {'team_no': params.get('practice_team', 2),
                         'max_wins': params.get('practice_wins', 3),
@@ -88,7 +99,12 @@ def run(config_path, params, dispatch):
     expected_failures = (FlowAborted, jp_sally.SallyStop, jp_browser.BrowserError,
                          jp_vision.TemplateNotFound, TimeoutError)
     try:
-        _home(startup=True)
+        if params.get('_scheduled_start') is True:
+            yield '[日服日课] 到点开工，等待日服游戏页面'
+            _wait_for_browser()
+            _home(startup=True, scheduled=True)
+        else:
+            _home(startup=True)
     except expected_failures as exc:
         raise FlowAborted(f'日服日课无法进入本丸：{exc}') from exc
 

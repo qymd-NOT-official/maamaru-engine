@@ -294,8 +294,11 @@ DEAD_TREE = {'frame': {'id': 'root', 'url': GAME['url']}, 'childFrames': [
 ]}
 
 
-def test_kick_startup_evaluates_in_gadget_frame(fake):
-    fake['frame_tree'] = GADGET_TREE
+@pytest.mark.parametrize('host', ['osapi.dmm.com', 'osapi.games.dmm.com'])
+def test_kick_startup_evaluates_in_gadget_frame(fake, host):
+    fake['frame_tree'] = {**GADGET_TREE, 'childFrames': [
+        {'frame': {'id': 'gadget1', 'url': f'https://{host}/gadgets/ifr?aid=825012'}},
+    ]}
     browser = jp_browser.JpBrowser().connect()
     assert browser.kick_startup() is True
     socket = fake['sockets'][0]

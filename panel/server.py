@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 import traceback
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
 from functools import partial
 from pathlib import Path
@@ -79,7 +79,21 @@ async def _lifespan(_app):
         except OSError:
             pass
         raise
-    yield
+    clock = None
+    if _jp_mode() and not _ledger_mode():
+        from .jp_daily_schedule import run_clock
+        from touken.jp_listener import start_listener
+        clock = asyncio.create_task(run_clock(
+            str(_CONFIG_PATH), get_runner("jp"),
+            lambda: (_load_panel_settings("jp").get("params", {}).get("jp-daily") or {}),
+            start_listener))
+    try:
+        yield
+    finally:
+        if clock is not None:
+            clock.cancel()
+            with suppress(asyncio.CancelledError):
+                await clock
 
 
 app = FastAPI(title="まあ丸 近侍面板", lifespan=_lifespan)
@@ -1752,6 +1766,8 @@ register_script("jp-daily", "日服一键日课",
                          "options": JP_DAILY_STEPS, "default": JP_DAILY_DEFAULTS},
                         {"key": "duty_restart", "type": "toggle", "label": "内番收完后续派",
                          "default": True},
+                        {"key": "expedition_redispatch", "type": "toggle", "label": "收完远征再派",
+                         "default": False, "help": "核对游戏里的归来部队和麻麻露保存的原图后，再派回同一地点。"},
                         {"key": "practice_preview", "type": "toggle", "label": "演练只看阵容",
                          "default": False},
                         {"key": "practice_team", "type": "select", "label": "演练部队",
@@ -1780,17 +1796,17 @@ register_script("jp-repair", "日服手入",
 
 
 # 日服远征收取 v1：公共循环（flows/expedition_collect.py）+ 日服画面适配
-# （flows/expedition_collect_jp.py）。只收不派，结算字段诚实记 unknown。
+# （flows/expedition_collect_jp.py）。默认只收；再派时另核对部队和原图。
 def _build_jp_expedition_collect(config_path, params):
     from touken.flows import expedition_collect_jp
     return expedition_collect_jp.run_script(config_path, params)
 
 
 register_script("jp-expedition-collect", "日服收远征",
-                "日服远征收取：勾出归来动画后逐屏确认结算，只收不派。"
-                "认不出的字段诚实记 unknown 进日服流水账，认不出画面就停在本丸",
+                "收取日服远征结算。开启再派后，会核对归来部队和原远征地点。",
                 _build_jp_expedition_collect,
-                params=[],
+                params=[{"key": "redispatch", "type": "toggle", "label": "收完远征再派",
+                         "default": False}],
                 hidden=True, server="jp")
 
 
@@ -2228,6 +2244,27 @@ async def api_app_mode():
         "mode": "ledger" if _ledger_mode() else "jp" if _jp_mode() else "automation",
         "automation_enabled": not _ledger_mode(),
     }
+
+
+@app.get("/api/jp-daily-schedule")
+async def api_get_jp_daily_schedule():
+    from . import jp_daily_schedule
+    return {**jp_daily_schedule.load(), "available": _jp_mode() and not _ledger_mode()}
+
+
+@app.put("/api/jp-daily-schedule")
+async def api_save_jp_daily_schedule(request: Request):
+    if not _jp_mode() or _ledger_mode():
+        raise HTTPException(403, "请从启动器打开独立的日服本丸")
+    from . import jp_daily_schedule
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "日服日课时间格式有误")
+    try:
+        schedule = jp_daily_schedule.save(body.get("enabled"), body.get("time"))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {**schedule, "available": True}
 
 # 概览页常用功能的活动联动隐藏名单：/api/scripts 每 2 秒被轮询一次，
 # 名单本身按分钟级缓存，别每趟都去读卡片和日历文件。

@@ -1310,11 +1310,11 @@ def run_flow(agent, flow, server: str = "cn"):
         pack = load_server_pack(server)
     except ValueError as exc:
         yield f"[{name}] ✗ 素材包（{server}）加载翻车：{exc}，流程不跑"
-        return
+        return False
     if device_base is not None and tuple(device_base) != tuple(pack.base_size):
         yield (f"[{name}] ✗ 设备基准分辨率 {tuple(device_base)} 与 {server} "
                f"素材包基准 {tuple(pack.base_size)} 不一致，流程不跑")
-        return
+        return False
     index_of = {s["id"]: pos for pos, s in enumerate(steps)}
     ctx = {"check": None, "flow_name": f"[{name}]", "pack": pack,
            "server": server}
@@ -1405,3 +1405,4 @@ def run_flow(agent, flow, server: str = "cn"):
         yield f"  {step_name}: {status}"
     yield (f"[{name}] 全部跑完，全绿" if not fails
            else f"[{name}] 跑完了，但有翻车项：{'、'.join(fails)}")
+    return not fails
