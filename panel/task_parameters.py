@@ -74,3 +74,14 @@ def isolate_presets(presets, registry, saved, practice_fallback, expedition):
                               **copy.deepcopy(inherited), **node.get("params", {})}
         preset["parameter_version"] = 1
     return result
+
+
+def forge_params(values):
+    """旧十连按总把数向上取整。仅在读取时投影，保留原文件。"""
+    result = dict(values or {})
+    if result.get("forge_limited") == "true" and "ten_batches" not in result and "times" in result:
+        raw = str(result.get("times", 3))
+        total = int(raw) if raw.isdecimal() and len(raw) <= 3 else 0
+        result.update(times=3, ten_batches=(total + 9) // 10 if 1 <= total <= 200 else 0)
+        result.setdefault("ten_speedup", True)
+    return result

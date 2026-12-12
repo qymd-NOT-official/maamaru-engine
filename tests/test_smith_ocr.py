@@ -206,13 +206,22 @@ class _ForgeHost(SmithMixin):
         self.collect_calls[cy] = self.collect_calls.get(cy, 0) + 1
         if self.collect_calls[cy] == 1:
             return (False, None)  # 刀位满，弹氪金窗
+        self.freed = False
         self.completed.remove(cy)
         return (True, None)
 
     def dismantle_stream(self, max_dismantle=1, _from_forge=False):
         yield "分解完成 1 把"
 
-    def _start_forge(self, cy, recipe=None):
+    def _read_capacity(self):
+        return (200, 200) if self.completed and not getattr(self, "freed", False) else (199, 200)
+
+    def _back_to_status(self):
+        self.freed = True
+        return True
+
+    def _start_forge(self, cy, recipe=None, *, ten=False):
+
         self.ignited += 1
         return True
 
@@ -227,7 +236,7 @@ class ForgeAttemptBudgetTests(unittest.TestCase):
     def test_full_inventory_collects_still_leave_budget_to_ignite(self):
         host = _ForgeHost()
         with patch("touken.flows.smith.time.sleep"):
-            messages = list(host.forge_stream(times=3))
+            messages = list(host.forge_stream(times=3, capacity_action="dismantle"))
 
         self.assertEqual(host.completed, [])      # 三炉都收了
         self.assertEqual(host.ignited, 3)         # 且三炉都点了火（旧上限下这里是 0）
@@ -253,7 +262,7 @@ class ForgeStartedPayloadTests(unittest.TestCase):
 
         host = Host()
         with patch("touken.flows.smith.time.sleep"):
-            list(host.forge_stream(times=3))
+            list(host.forge_stream(times=3, capacity_action="dismantle"))
 
         started = [kw for kind, kw in host.events if kind == "forge.started"]
         self.assertEqual(len(started), 3)
@@ -294,6 +303,8 @@ class _LimitedForgeMaa:
         # 配比页四行当前值都是 700（与默认配方一致 → _apply_recipe 全部跳过）
         if 690 <= roi.to_list()[0] <= 700:
             return [("700", Point(800, 200))]
+        if roi.to_list()[0] == 1150:
+            return [("42", Point(1200, 480))]
         if roi.to_list() == [150, 150, 630, 110] and not self.popup:
             return [("01:30:00", Point(400, 205))]
         return []
@@ -718,8 +729,10 @@ class PanelLimitedFieldTests(unittest.TestCase):
         for key in ("forge_limited", "watch_names", "stop_on_hit"):
             self.assertIn(key, fields, f"forge 缺 {key}")
         self.assertEqual(fields["capacity_action"]["default"], "stop")
-        self.assertEqual(fields["watch"]["visibleWhen"],
-                         {"key": "forge_limited", "is": "false"})
+        self.assertNotIn("visibleWhen", fields["capacity_action"])
+        self.assertFalse(fields["single_speedup"]["default"])
+        self.assertFalse(fields["ten_speedup"]["default"])
+        self.assertEqual(fields["ten_batches"]["max"], 20)
 
     def test_build_forge_routes_limited(self):
         from panel import server
@@ -740,14 +753,14 @@ class PanelLimitedFieldTests(unittest.TestCase):
             "recipe_charcoal": 950, "recipe_steel": 950,
             "recipe_coolant": 950, "recipe_whetstone": 950,
             "watch_names": "小狐丸, 山姥切国广", "stop_on_hit": True}))
-        self.assertEqual(calls, [{"total": 50, "recipe": [950, 950, 950, 950],
+        self.assertEqual(calls, [{"total": 50, "batch_size": 10, "recipe": [950, 950, 950, 950],
                                   "watch_names": ["小狐丸", "山姥切国广"],
                                   "stop_on_hit": True,
                                   "capacity_action": "stop"}])
 
         calls.clear()
         list(server._build_forge(_Agent(), None, {"times": "3"}))
-        self.assertEqual(calls, [{"normal": {"times": 3, "watch": [],
+        self.assertEqual(calls, [{"normal": {"times": 3, "watch": [], "capacity_action": "stop", "ten": False,
                                              "recipe": None}}])
 
 

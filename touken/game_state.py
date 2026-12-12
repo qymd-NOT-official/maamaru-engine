@@ -463,7 +463,9 @@ def operation_result(events, boundary, operation, serial=None):
                            if slot > 0 and all(value >= 0 for value in recipe) else None)
             else:
                 count = youzu_log._int(body.get("finish_count"), -1)
-                outcome = count == 10 if count >= 0 else None
+                outcome = count == boundary.get("forge_count", 10) if count >= 0 else None
+                if outcome:
+                    boundary["result_body"] = body
             continue
         material_key = {"union": "material_serial_id", "compose": "material_id"}.get(operation, "serial_ids")
         base_key = "base_id" if operation == "compose" else "base_serial_id"

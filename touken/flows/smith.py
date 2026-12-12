@@ -2,19 +2,8 @@
 """
 上层业务：锻刀 + 刀解（俩界面挨着，互相救场，放一起）
 
-锻刀规矩（用户亲授）：
-  1. 配方默认 700×4（配置 forge.recipe 或面板字段可改，点火前自动在
-     配比页数字键盘设值，账目跟着配方走），加速符不勾（省着）
-  2. 有"完成"的炉子顺手收刀；刀位满了会蹦氪金弹窗——
-     关掉，去刀解一把白名单腾出位置，再回来收
-  3. 每日锻 3 次做日课
-
-限锻十连规矩（2026-09-11 真机科研，限锻赌刀专用，与日常锻刀截然相反）：
-  1. 状况页空闲炉行内「十连锻刀」→ 配比页十连模式，勾「使用加速符」
-  2. 一发十连 = 委托符 -9（十连优惠）+ 加速符 -10 + 配方×10 四资源，
-     瞬间完成，十把刀直接进刀位；加速符不可再生，跑前必须核库存
-  3. 每发的金色结算榜（5×2 卡牌）整版 OCR 认人，竖排刀名实测 10/10；
-     揭示动画有时攒着等离开页面才播，收尾退出时一路快进+读榜
+单锻、十连分别支持自然计时和加速出货。刀位不足默认停止，
+明确选择刀解或习合后才处理，随后复查刀位。
 
 刀解规矩（白名单模式）：
   1. 只解白名单里的不稀有刀（任务奖励加速符），每天一把
@@ -133,7 +122,7 @@ class SmithMixin:
     # ==================== 锻刀 ====================
 
     def forge_stream(self, times: int = 3, watch: list | None = None,
-                     recipe: list | None = None):
+                     recipe: list | None = None, *, ten=False, capacity_action="stop"):
         """
         流式锻刀：收完成的炉，给空闲炉点火，一天锻 times 次
 
@@ -159,9 +148,10 @@ class SmithMixin:
         time.sleep(1.0)
 
         forged = 0
+        handled = set()
         slot_durations = {}  # 炉号 → 点火时的倒计时文本（本轮点火的才有；跨轮收的炉时长在昨天的 forge.started 里）
-        # 刀位满时收一刀要烧 2 次循环（收失败→刀解腾位→再收），上限按双倍成本留余量
-        for attempt in range(times * 2 + 4):
+        # 三座炉可能都需要腾位后再收。
+        for _ in range(times + 2 * len(_SLOT_CY)):
             if forged >= times:
                 break
             self.device.screenshot(force=True)
@@ -173,20 +163,17 @@ class SmithMixin:
             if kind == "完成":
                 yield f"[锻刀] 收一炉（y={cy}）"
                 collected, sword = self._collect_slot(cy)
+                if collected is None:
+                    yield "[锻刀] ✗ 未确认收炉结果，停止后续操作"
+                    break
                 if not collected:
-                    # 刀位满了：刀解一把白名单腾位置再收
-                    yield "[锻刀] 刀位满了！去刀解一把白名单腾位置..."
-                    freed = False
-                    for msg in self.dismantle_stream(max_dismantle=1, _from_forge=True):
-                        yield msg
-                        if "分解完成" in msg:
-                            freed = True
-                    if not freed:
-                        yield "[锻刀] 刀解腾位置失败，这炉先不收"
+                    # 已完成的炉可能来自其他任务，不按当前所选模式猜需要腾几格。
+                    if capacity_action not in ("dismantle", "sugar") or cy in handled:
+                        yield "[锻刀] ✗ 刀位不足，停止收炉"
                         break
-                    for nav_msg in self.navigate_to_stream("锻刀"):
-                        yield nav_msg
-                    time.sleep(1.0)
+                    handled.add(cy)
+                    if not (yield from self._ensure_forge_capacity(1, capacity_action)):
+                        break
                 else:
                     if sword:
                         yield f"[锻刀] 🎉 收到【{sword['name']}】"
@@ -203,7 +190,12 @@ class SmithMixin:
 
             if kind == "空闲中":
                 yield f"[锻刀] 给炉子点火（第 {forged + 1}/{times} 炉）"
-                if self._start_forge(cy, recipe):
+                if ten:
+                    counts = self._read_sidebar_counts()
+                    if (counts.get("委托符") or 0) < 9:
+                        yield "[锻刀] ✗ 未确认有 9 张委托符，停止十连"
+                        break
+                if self._start_forge(cy, recipe, ten=ten):
                     forged += 1
                     slot_no = _SLOT_CY.index(cy) + 1
                     countdown = self._read_countdown(cy)
@@ -212,7 +204,7 @@ class SmithMixin:
                         slot_durations[slot_no] = countdown[0]
                     if hasattr(self, "record_event"):
                         started_payload = {"slot": slot_no, "sequence": forged,
-                                           "target_hit": hit}
+                                           "target_hit": hit, "count": 10 if ten else 1}
                         # 配方进事件：锻刀手记的配方展示/成本估算全靠它
                         # （曾只记 slot，履历配方全是 ?/?/?/?）
                         for key, value in zip(("charcoal", "steel", "coolant", "file"),
@@ -223,7 +215,10 @@ class SmithMixin:
                             started_payload["duration_secs"] = countdown[1]
                         started_id = self.record_event("forge.started",
                                                        **started_payload)
-                        self._emit_forge_costs(started_id, recipe)
+                        if ten:
+                            self._emit_tenren_costs(started_id, recipe, speedup=False)
+                        else:
+                            self._emit_forge_costs(started_id, recipe)
                     if hit:
                         yield f"[锻刀] 🎉🎉🎉 喜报！这炉倒计时 {hit}，目标时长命中！快去看！"
                         try:
@@ -234,7 +229,7 @@ class SmithMixin:
                         except Exception:
                             pass
                 else:
-                    yield "[锻刀] 点火失败，停"
+                    yield "[锻刀] ✗ 未确认配方、加速符状态或点火结果，停止且不补点"
                     break
                 continue
 
@@ -281,10 +276,14 @@ class SmithMixin:
                 return (False, None)
             if self.device.ocr("锻刀状况", roi_4to4(400, 45, 880, 110)):
                 return (True, self._sword_from_forge_log(slot_no, clicked_at))
+            if self._board_visible():
+                self.device.click(Point(*self._BOARD_TAP))
+                time.sleep(1.5)
+                continue
             # 安全点：点穿获得动画；回到状况界面这点是空地，点不坏
             self.device.click(Point(290, 600))
             time.sleep(1.5)
-        return (True, self._sword_from_forge_log(slot_no, clicked_at))  # 超时也当收了，别卡死
+        return (None, None)  # 超时不推断为刀位满，避免误触发刀解
 
     def _sword_from_forge_log(self, slot_no, clicked_at):
         """收炉认人走游戏落盘日志：/forge/complete 响应直接带 sword_id。
@@ -311,21 +310,23 @@ class SmithMixin:
                 "serial_id": hit["serial_id"],
                 "is_first_get_sword": hit["is_first_get_sword"]}
 
-    def _start_forge(self, cy: int, recipe: list | None = None) -> bool:
+    def _start_forge(self, cy: int, recipe: list | None = None, *, ten=False) -> bool:
         """给空闲炉点火：进配比界面 → 设配方 → 点锻刀 → 等回到状况界面"""
-        self.device.click(Point(850, cy))  # 该行锻刀按钮
+        self.device.click(Point(self._TENREN_ROW_BTN_X if ten else 850, cy))
         time.sleep(2.5)
         self.device.screenshot(force=True)
         if not self.device.ocr("锻刀资源投入", roi_4to4(400, 45, 880, 110)):
             return False
+        if bool(self.device.ocr("节省", roi_4to4(1140, 200, 1278, 280))) != ten:
+            return False
         # 点火前把配比设成配置配方；游戏会记住上次值，一致时自动跳过
-        if not self._apply_recipe(recipe):
+        if not self._apply_recipe(recipe) or not self._ensure_speedup(False, 10 if ten else 1):
             return False
         from ..game_state import begin_operation, confirm_operation
         boundary = begin_operation(self.device)
         boundary.update(forge_slot=_SLOT_CY.index(cy) + 1,
                         forge_recipe=self._forge_recipe(recipe))
-        self.device.click(Point(1146, 608))  # 锻刀（不勾加速符）
+        self.device.click(Point(*self._TENREN_FIRE) if ten else Point(1146, 608))
         # 过场与确认弹窗按原流程处理，随后统一核对游戏结果
         returned = False
         for _ in range(12):
@@ -407,17 +408,20 @@ class SmithMixin:
                 return False
         return True
 
-    def _emit_forge_costs(self, started_event_id, recipe=None):
+    def _emit_forge_costs(self, started_event_id, recipe=None, *, speedup=False):
         """点火成功的资源记账：四资源按配方负扣 + 委托符 -1。
 
-        配方是配置已知值（不勾加速符是流程定死的），不用 OCR，
+        配方和加速符选择已核对，不用 OCR，
         attribution=confirmed / evidence=known_recipe。
         """
-        payload = {"source": "forge.started", "attribution": "confirmed",
+        payload = {"source": "forge.fast" if speedup else "forge.started", "attribution": "confirmed",
                    "evidence": "known_recipe", "script": "forge"}
         if isinstance(started_event_id, int):
             payload["source_event_id"] = started_event_id
-        for name, cost in zip(_FORGE_RES, self._forge_recipe(recipe)):
+        costs = list(zip(_FORGE_RES, self._forge_recipe(recipe)))
+        if speedup:
+            costs.append(("加速符", 1))
+        for name, cost in costs:
             if hasattr(self, "record_resource_change"):
                 self.record_resource_change(name, -cost, **payload)
             else:
@@ -492,15 +496,66 @@ class SmithMixin:
     _SIDE_COUNT_ROIS = (("委托符", (1140, 345, 1275, 385)),
                         ("加速符", (1140, 508, 1275, 548)))
 
+    def _ensure_forge_capacity(self, size, capacity_action):
+        # 刀位是不可省略的点火门闩：读不出来就停，绝不能把 OCR 失败
+        # 当作“空间足够”。每发都从状况页重新读取，上一发的旧值不复用。
+        self.device.screenshot(force=True)
+        cap = self._read_capacity()
+        if cap is None or not 0 <= cap[0] <= cap[1] or cap[1] <= 0:
+            yield "[限锻] ✗ 刀位数量读不出来，不敢点火，收摊"
+            return None
+        free_slots = cap[1] - cap[0]
+        if free_slots < size:
+            need = size - free_slots
+            if capacity_action not in ("dismantle", "sugar"):
+                yield (f"[限锻] ✗ 刀位只剩 {free_slots} 个，一发需要 {size} 个；"
+                       "按设定停下，不自动处理刀剑")
+                return None
+            if capacity_action == "dismantle":
+                yield (f"[限锻] 刀位只剩 {free_slots} 个，按白名单刀解 "
+                       f"{need} 把，只腾本发所需位置...")
+                for msg in self.dismantle_stream(
+                        max_dismantle=need, _from_forge=True):
+                    yield msg
+                if not self._back_to_status():
+                    yield "[限锻] ✗ 刀解后回不到锻刀状况，收摊"
+                    return None
+            else:
+                yield (f"[限锻] 刀位只剩 {free_slots} 个，按设定先习合现有重刀，"
+                       "完成后重新核对刀位...")
+                if not hasattr(self, "_shugo_loop_stream"):
+                    yield "[限锻] ✗ 当前流程没有习合能力，收摊"
+                    return None
+                fed = yield from self._shugo_loop_stream(False)
+                yield f"[限锻] 习合完成 {int(fed or 0)} 轮，返回锻刀复查"
+                for nav_msg in self.navigate_to_stream("锻刀"):
+                    yield nav_msg
+                if self.current_location != "锻刀":
+                    yield "[限锻] ✗ 习合后回不到锻刀状况，收摊"
+                    return None
+                time.sleep(1.0)
+            self.device.screenshot(force=True)
+            cap = self._read_capacity()
+            if cap is None or not 0 <= cap[0] <= cap[1]:
+                yield "[限锻] ✗ 处理后仍读不出刀位，不敢点火，收摊"
+                return None
+            free_slots = cap[1] - cap[0]
+            if free_slots < size:
+                yield (f"[限锻] ✗ 处理后仍只有 {free_slots} 个空位，"
+                       "没有继续点火")
+                return None
+
+        return cap
+
     def limited_forge_stream(self, total: int = 50, recipe: list | None = None,
                              watch_names: list | None = None,
                              stop_on_hit: bool = True,
-                             capacity_action: str = "stop"):
+                             capacity_action: str = "stop", batch_size: int = 10):
         """
-        限锻十连：十连锻刀+加速符瞬间出货，限锻活动期间集中赌刀专用。
+        加速锻刀，单锻和十连分别核对预览、出货与消耗。
 
         Args:
-            total: 要锻多少把（按十连取整，如 50=5 发；10~200）
+            total: 总把数，按 batch_size 取整。单锻每炉 1 把，十连每组 10 把。
             recipe: 点火配方，None 读配置 forge.recipe
             watch_names: 目标刀名清单，出货命中报喜（中/日名都行，过名册校正）
             stop_on_hit: 命中目标立刻收手（保住剩下的加速符）
@@ -510,17 +565,21 @@ class SmithMixin:
             str: 执行状态消息
         """
         recipe = self._forge_recipe(recipe)
-        total = max(10, min(int(total or 50), 200))
-        batches = (total + 9) // 10
+        if batch_size not in (1, 10) or not 1 <= int(total) <= 200:
+            yield "[限锻] ✗ 锻刀数量无效"
+            return
+        batches = (int(total) + batch_size - 1) // batch_size
+        tickets = 9 if batch_size == 10 else 1
+        mode = "十连" if batch_size == 10 else "单锻"
         watch_ids, watch_raw = self._resolve_watch_names(watch_names)
         capacity_action = str(capacity_action or "stop")
         if capacity_action not in {"stop", "dismantle", "sugar"}:
             capacity_action = "stop"
 
-        yield (f"[限锻] 目标 {batches * 10} 把（{batches} 发十连），"
+        yield (f"[限锻] 目标 {batches * batch_size} 把（{batches} 发{mode}），"
                f"配方 {'/'.join(str(v) for v in recipe)}")
-        yield (f"[限锻] 账单预告：委托符 {9 * batches} + 加速符 {10 * batches} "
-               f"+ 四资源各 {'/'.join(str(v * 10) for v in recipe)}")
+        yield (f"[限锻] 账单预告：委托符 {tickets * batches} + 加速符 {batch_size * batches} "
+               f"+ 四资源各 {'/'.join(str(v * batch_size) for v in recipe)}")
         if watch_raw:
             yield f"[限锻] 🎯 目标刀剑：{'、'.join(watch_raw)}"
 
@@ -538,9 +597,9 @@ class SmithMixin:
             yield "[限锻] ✗ 库存读不出来（委托符/加速符），不敢动手"
             return
         yield (f"[限锻] 库存：委托符 {counts['委托符']}、加速符 {counts['加速符']}")
-        if counts["委托符"] < 9 * batches or counts["加速符"] < 10 * batches:
-            yield (f"[限锻] ✗ 库存不够：需要委托符 {9 * batches}、加速符 "
-                   f"{10 * batches}，差得远呢，收摊")
+        if counts["委托符"] < tickets * batches or counts["加速符"] < batch_size * batches:
+            yield (f"[限锻] ✗ 库存不够：需要委托符 {tickets * batches}、加速符 "
+                   f"{batch_size * batches}，差得远呢，收摊")
             return
 
         done = 0
@@ -548,72 +607,28 @@ class SmithMixin:
         hit_names = []
 
         for batch in range(batches):
-            # 刀位是不可省略的点火门闩：读不出来就停，绝不能把 OCR 失败
-            # 当作“空间足够”。每发都从状况页重新读取，上一发的旧值不复用。
-            self.device.screenshot(force=True)
-            cap = self._read_capacity()
-            if cap is None:
-                yield "[限锻] ✗ 刀位数量读不出来，不敢点火，收摊"
+            cap = yield from self._ensure_forge_capacity(batch_size, capacity_action)
+            if not cap:
                 break
-            free_slots = cap[1] - cap[0]
-            if free_slots < 10:
-                need = 10 - free_slots
-                if capacity_action == "stop":
-                    yield (f"[限锻] ✗ 刀位只剩 {free_slots} 个，一发需要 10 个；"
-                           "按设定停下，不自动处理刀剑")
-                    break
-                if capacity_action == "dismantle":
-                    yield (f"[限锻] 刀位只剩 {free_slots} 个，按白名单刀解 "
-                           f"{need} 把，只腾本发所需位置...")
-                    for msg in self.dismantle_stream(
-                            max_dismantle=need, _from_forge=True):
-                        yield msg
-                    if not self._back_to_status():
-                        yield "[限锻] ✗ 刀解后回不到锻刀状况，收摊"
-                        break
-                else:
-                    yield (f"[限锻] 刀位只剩 {free_slots} 个，按设定先习合现有重刀，"
-                           "完成后重新核对刀位...")
-                    if not hasattr(self, "_shugo_loop_stream"):
-                        yield "[限锻] ✗ 当前流程没有习合能力，收摊"
-                        break
-                    fed = yield from self._shugo_loop_stream(False)
-                    yield f"[限锻] 习合完成 {int(fed or 0)} 轮，返回锻刀复查"
-                    for nav_msg in self.navigate_to_stream("锻刀"):
-                        yield nav_msg
-                    if self.current_location != "锻刀":
-                        yield "[限锻] ✗ 习合后回不到锻刀状况，收摊"
-                        break
-                    time.sleep(1.0)
-                self.device.screenshot(force=True)
-                cap = self._read_capacity()
-                if cap is None:
-                    yield "[限锻] ✗ 处理后仍读不出刀位，不敢点火，收摊"
-                    break
-                free_slots = cap[1] - cap[0]
-                if free_slots < 10:
-                    yield (f"[限锻] ✗ 处理后仍只有 {free_slots} 个空位，"
-                           "没有继续点火")
-                    break
-
-            if not self._enter_tenren():
-                yield "[限锻] ✗ 没有空闲炉能进十连（炉子都在烧？），收摊"
+            if not self._enter_fast_forge(batch_size):
+                yield "[限锻] ✗ 没有确认空闲炉和锻刀方式（炉子都在烧？），收摊"
                 break
             if not self._apply_recipe(recipe):
                 yield "[限锻] ✗ 配方没设上，收摊"
                 yield from self._leave_tenren(0, [])
                 break
-            if not self._ensure_speedup():
+            if not self._ensure_speedup(True, batch_size):
                 yield "[限锻] ✗ 「使用加速符」勾不上，收摊（不勾就烧时间了，不干）"
                 yield from self._leave_tenren(0, [])
                 break
 
-            yield f"[限锻] 第 {batch + 1}/{batches} 发十连，点火！"
+            yield f"[限锻] 第 {batch + 1}/{batches} 发{mode}，点火！"
             out = {"ok": False, "swords": [], "board_seen": False,
                    "uncertain": False}
             from ..game_state import begin_operation, confirm_operation
             boundary = begin_operation(self.device)
-            for msg in self._tenren_batch(cap, out):
+            boundary["forge_count"] = batch_size
+            for msg in self._fast_batch(cap, out, batch_size):
                 yield msg
             outcome = confirm_operation(self.device, boundary, "forge_ten")
             if outcome is not None:
@@ -633,7 +648,7 @@ class SmithMixin:
                     cap_after = self._read_capacity() if left_status else None
                     out["ok"] = bool(
                         recovery["boards_seen"] > 0
-                        or (cap_after and cap_after[0] == cap[0] + 10))
+                        or (cap_after and cap_after[0] == cap[0] + batch_size))
                     out["board_seen"] = recovery["boards_seen"] > 0
                 if not out["ok"]:
                     if not left_status:
@@ -648,14 +663,32 @@ class SmithMixin:
                     pending, batch_swords, recovery)
 
             done += 1
+            if batch_size == 1:
+                # 加速单锻有时直接回状况页，优先使用本次点火确认的成员。
+                member = boundary.get("result_body", {}).get("sword")
+                if isinstance(member, list) and len(member) == 1:
+                    member = member[0]
+                if isinstance(member, dict) and str(member.get("sword_id")).isdigit():
+                    found = sword_db.find_game_sword(int(member["sword_id"]))
+                    if found:
+                        catalog, info, _ = found
+                        batch_swords = [{"sword_id": catalog, "name_jp": info["name"],
+                                         "name": info.get("name_zh") or info["name"]}]
             swords = batch_swords
             if swords:
                 got.extend(swords)
             if hasattr(self, "record_event"):
                 event_id = self.record_event(
-                    "forge.tenren", batch=batch + 1, recipe=recipe,
+                    "forge.tenren" if batch_size == 10 else "forge.fast",
+                    batch=batch + 1, recipe=recipe,
                     swords=[s["name"] for s in swords])
-                self._emit_tenren_costs(event_id, recipe)
+                if batch_size == 10:
+                    self._emit_tenren_costs(event_id, recipe)
+                else:
+                    self._emit_forge_costs(event_id, recipe, speedup=True)
+            if batch_size == 1 and len(swords) != 1 and watch_raw and stop_on_hit:
+                yield "[限锻] ✗ 未认出单锻结果，停止后续批次，请核对刀帐"
+                break
             hits = [s for s in swords if self._watch_name_hit(s, watch_ids, watch_raw)]
             if hits:
                 names = "、".join(f"【{s['name']}】" for s in hits)
@@ -676,7 +709,7 @@ class SmithMixin:
                 break
 
         names = "、".join(f"【{s}】" for s in hit_names)
-        yield (f"[限锻] 收工：锻了 {done * 10} 把（{done} 发十连），"
+        yield (f"[限锻] 收工：锻了 {done * batch_size} 把（{done} 发{mode}），"
                f"认出 {len(got)} 把" + (f"，目标命中 {names}" if hit_names else ""))
         for msg in self._capture_inventory(phase="forge"):
             yield msg
@@ -734,8 +767,8 @@ class SmithMixin:
             counts[name] = int(m.group()) if m else None
         return counts
 
-    def _enter_tenren(self) -> bool:
-        """状况页找空闲炉点「十连锻刀」进十连配比页。
+    def _enter_fast_forge(self, size) -> bool:
+        """状况页找空闲炉，按选择进入单锻或十连配比页。
         十连模式的身份证是委托符预览上的「节省1枚！」标签（十连优惠）——
         按钮本身的「十连锻刀」是竖排四字，OCR 实机会读成「十整刀」，不可靠"""
         self.device.screenshot(force=True)
@@ -743,30 +776,35 @@ class SmithMixin:
             tokens = self.device.ocr_all(roi_4to4(150, cy - 55, 780, cy + 55))
             if "空闲" not in "".join(str(t) for t, _ in tokens):
                 continue
-            self.device.click(Point(self._TENREN_ROW_BTN_X, cy))
+            self.device.click(Point(self._TENREN_ROW_BTN_X if size == 10 else 850, cy))
             time.sleep(2.5)
             self.device.screenshot(force=True)
-            if (self.device.ocr("锻刀资源投入", roi_4to4(400, 45, 880, 110))
-                    and self.device.ocr("节省", roi_4to4(1140, 200, 1278, 280))):
-                return True
+            return bool(self.device.ocr("锻刀资源投入", roi_4to4(400, 45, 880, 110))
+                        and bool(self.device.ocr("节省", roi_4to4(1140, 200, 1278, 280))) == (size == 10))
         return False
 
-    def _speedup_checked(self) -> bool:
-        """加速符勾没勾：预览框勾了是两个数（现值▼扣后），没勾只有一个。
-        按「纯数字 token」数，不 join 后再数——join 会把两个数黏成一个"""
+    def _speedup_checked(self, size):
+        """只接受单个余额，或差值恰好等于本次用量的两项预览。"""
+        self.device.screenshot(force=True)
         tokens = self.device.ocr_all(roi_4to4(*self._SPEEDUP_PREVIEW_ROI))
-        nums = [t for t, _ in tokens if re.fullmatch(r"\d+", str(t).strip())]
-        return len(nums) >= 2
-
-    def _ensure_speedup(self) -> bool:
-        """确保「使用加速符」勾上；勾不上返回 False"""
-        self.device.screenshot(force=True)
-        if self._speedup_checked():
+        numeric = [str(t).strip() for t, _ in tokens if re.search(r"\d", str(t))]
+        if any(not text.isdecimal() for text in numeric):
+            return None
+        nums = list(map(int, numeric))
+        if len(nums) == 1:
+            return False
+        if len(nums) == 2 and nums[0] - nums[1] == size:
             return True
-        self.device.click(Point(*self._SPEEDUP_BOX))
-        time.sleep(1.5)
-        self.device.screenshot(force=True)
-        return self._speedup_checked()
+        return None
+
+    def _ensure_speedup(self, enabled=True, size=10):
+        state = self._speedup_checked(size)
+        if state is None:
+            return False
+        if state != enabled:
+            self.device.click(Point(*self._SPEEDUP_BOX))
+            time.sleep(1.5)
+        return self._speedup_checked(size) is enabled
 
     def _board_visible(self) -> bool:
         """金色结算榜：右下「显现积分」在，且没有配比页标题（配比页右侧也有积分区）"""
@@ -795,11 +833,11 @@ class SmithMixin:
         self.device.click(pt if pt else Point(1062, 70))
         time.sleep(1.5)
 
-    def _tenren_batch(self, cap_before, out):
-        """打一发十连的状态机：点火 → 快进动画 → 读榜 → 回配比页确认刀位 +10。
+    def _fast_batch(self, cap_before, out, size):
+        """加速点火后快进动画、读榜，按本次数量核对刀位增量。
         out 填 ok/swords。结果不明时只回报 uncertain，由上层退出揭榜确认；
         加速符不可再生，这里绝不重复点火。"""
-        self.device.click(Point(*self._TENREN_FIRE))
+        self.device.click(Point(*self._TENREN_FIRE) if size == 10 else Point(1146, 608))
         time.sleep(1.0)
         stale = 0
         swords = None
@@ -826,6 +864,10 @@ class SmithMixin:
                 yield "[限锻] 弹了「不足」窗，库存见底，落跑"
                 self._dismiss_popup()
                 return
+            if size == 1 and self.device.ocr("锻刀状况", roi_4to4(400, 45, 880, 110)):
+                cap = self._read_capacity()
+                out.update(ok=bool(cap and cap[0] == cap_before[0] + 1), swords=swords or [])
+                return
             if self._board_visible():
                 out["board_seen"] = True
                 swords = self._read_tenren_board()
@@ -833,13 +875,13 @@ class SmithMixin:
                     yield ("[限锻] 揭榜："
                            + "、".join(f"【{s['name']}】" for s in swords))
                 else:
-                    yield "[限锻] 揭榜（一个名字都没认出来，照记十把）"
+                    yield "[限锻] 揭榜（未认出刀名）"
                 self.device.click(Point(*self._BOARD_TAP))
                 time.sleep(1.5)
                 continue
             if self.device.ocr("锻刀资源投入", roi_4to4(400, 45, 880, 110)):
                 cap = self._read_capacity()
-                if cap_before and cap and cap[0] == cap_before[0] + 10:
+                if cap_before and cap and cap[0] == cap_before[0] + size:
                     out["ok"] = True
                     out["swords"] = swords or []
                     return
@@ -892,15 +934,17 @@ class SmithMixin:
         yield "[限锻] ⚠ 退出时动画没播完，直接回状况页超时了"
         return False
 
-    def _emit_tenren_costs(self, event_id, recipe=None):
-        """一发十连的记账：四资源按配方×10 负扣 + 委托符 -9（十连优惠）+ 加速符 -10。
+    def _emit_tenren_costs(self, event_id, recipe=None, *, speedup=True):
+        """十连按配方×10 和委托符 9 张记账，只有加速时扣 10 张加速符。
         成本全是真机实测的固定规则，attribution=confirmed / evidence=tenren_cost。"""
-        payload = {"source": "forge.tenren", "attribution": "confirmed",
+        payload = {"source": "forge.tenren" if speedup else "forge.started", "attribution": "confirmed",
                    "evidence": "tenren_cost", "script": "forge10"}
         if isinstance(event_id, int):
             payload["source_event_id"] = event_id
         costs = list(zip(_FORGE_RES, self._forge_recipe(recipe)))
-        costs += [("委托符", 0.9), ("加速符", 1.0)]
+        costs.append(("委托符", 0.9))
+        if speedup:
+            costs.append(("加速符", 1.0))
         for name, per in costs:
             amount = -int(round(per * 10))
             if hasattr(self, "record_resource_change"):

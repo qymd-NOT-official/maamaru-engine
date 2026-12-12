@@ -119,8 +119,8 @@ def install_daily_template(workflow, scripts, *, _load_settings, config, daily_s
         yield from agent._daily_repair_step()
 
     def daily_forge(agent, params, config_path):
-        # 十连限锻（烧加速符）和盯时长都走锻刀积木自己的 run，参数那边全认
-        if params.get("watch") or str(params.get("forge_limited")) == "true":
+        if (params.get("watch") or params.get("forge_limited") == "true"
+                or params.get("single_speedup") or params.get("capacity_action")):
             yield from workflow.NODE_REGISTRY["forge"]["run"](agent, params, config_path)
         else:
             yield from agent.forge_stream(times=int(params.get("times", 3)),

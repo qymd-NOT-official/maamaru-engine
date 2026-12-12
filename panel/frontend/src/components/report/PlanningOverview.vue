@@ -49,7 +49,7 @@ function fmt(value: number | null | undefined) {
         <div><small>锻刀资源</small><h3 v-if="watch?.forge_capacity != null">还能{{ forgeMode === 'ten' ? '十连锻' : '锻' }} {{ fmt(watch.forge_capacity) }} {{ forgeMode === 'ten' ? '次' : '炉' }}</h3><h3 v-else>锻刀余量未知</h3></div>
         <div class="forge-modes" role="group" aria-label="锻刀方式">
           <button type="button" :aria-pressed="forgeMode === 'normal'" @click="forgeMode = 'normal'">普通锻刀</button>
-          <button v-if="planning.resource_watch?.ten_forge" type="button" :aria-pressed="forgeMode === 'ten'" @click="forgeMode = 'ten'">十连限锻</button>
+          <button v-if="planning.resource_watch?.ten_forge" type="button" :aria-pressed="forgeMode === 'ten'" @click="forgeMode = 'ten'">加速十连</button>
         </div>
       </header>
       <div v-if="watch?.forge_capacity != null" class="watch-verdict">
@@ -66,7 +66,7 @@ function fmt(value: number | null | undefined) {
           <small v-else>尚未观察</small>
         </p>
       </div>
-      <p class="forge-note">{{ forgeMode === 'ten' ? '每次十连消耗四材料各 10 份、委托符 9 张、加速符 10 张。' : '普通锻刀每炉用委托符 1 张；加速符按实际选择使用。' }}</p>
+      <p class="forge-note">{{ forgeMode === 'ten' ? '此处按开启加速符估算，每次十连消耗四材料各 10 份、委托符 9 张、加速符 10 张。' : '普通锻刀每炉用委托符 1 张；加速符按实际选择使用。' }}</p>
     </article>
 
     <article class="koban-watch">

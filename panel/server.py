@@ -787,8 +787,22 @@ def _build_sword_inventory(agent, config_path, params):
 
 
 def _build_forge(agent, config_path, params):
-    if str(params.get("forge_limited")) == "true":
-        yield from _build_forge_limited(agent, config_path, params)
+    from .task_parameters import forge_params
+    params = forge_params(params)
+    if params.get("forge_limited", "false") not in ("true", "false"):
+        yield "[锻刀] ✗ 锻刀方式不明确，未点火"
+        return
+    ten = params.get("forge_limited") == "true"
+    amount = params.get("ten_batches", 1) if ten else params.get("times", 3)
+    if not str(amount).isdecimal() or len(str(amount)) > 3 or not 1 <= int(amount) <= (20 if ten else 200):
+        yield "[锻刀] ✗ 请检查十连组数（1～20）或单锻炉数（1～200）"
+        return
+    speedup = params.get("ten_speedup" if ten else "single_speedup", False)
+    if type(speedup) is not bool:
+        yield "[锻刀] ✗ 加速符设置不明确，未点火"
+        return
+    if speedup:
+        yield from _build_forge_limited(agent, config_path, params, ten=ten)
         return
     watch_raw = params.get("watch") or ""
     if isinstance(watch_raw, list):
@@ -798,19 +812,20 @@ def _build_forge(agent, config_path, params):
         # 面板传的是字符串 "03:20:00, 04:00:00"
         watch = [w.strip() for w in re.split(r"[，,、;；\s]+", str(watch_raw)) if w.strip()]
     yield from agent.forge_stream(
-        times=_i(params, "times", 3), watch=watch,
-        recipe=recipe_from_params(params))
+        times=int(amount), watch=watch, recipe=recipe_from_params(params),
+        capacity_action=params.get("capacity_action", "stop"), ten=ten)
 
 
-def _build_forge_limited(agent, config_path, params):
-    """十连限锻：times 字段此时是总把数（按十连取整），watch_names 是目标刀名"""
+def _build_forge_limited(agent, config_path, params, *, ten=True):
+    """加速锻刀，按单炉或整组结算。"""
     names_raw = params.get("watch_names") or ""
     if isinstance(names_raw, list):
         names = [str(w).strip() for w in names_raw if str(w).strip()]
     else:
         names = [w.strip() for w in re.split(r"[，,、;；\s]+", str(names_raw)) if w.strip()]
     yield from agent.limited_forge_stream(
-        total=_i(params, "times", 50),
+        total=int(params.get("ten_batches", 1)) * 10 if ten else int(params.get("times", 3)),
+        batch_size=10 if ten else 1,
         recipe=recipe_from_params(params),
         watch_names=names,
         stop_on_hit=_bool(params.get("stop_on_hit", True)),
@@ -1373,38 +1388,51 @@ def _map_select_field():
 register_script("dispatch", "派遣远征", "立刻派一支部队去指定远征图",
                 _wrap_inventory("派遣", _build_dispatch, scheduled_startup=True),
                 params=[_team_field("2"), _map_select_field()], hidden=True)
-register_script("forge", "锻刀", "收完成的刀，再给空闲炉点火；普通锻刀不使用加速符，十连限锻才烧",
+_forge_fast = {"any": [
+    {"all": [{"key": "forge_limited", "is": mode}, {"key": key, "is": True}]}
+    for mode, key in (("false", "single_speedup"), ("true", "ten_speedup"))]}
+_forge_timed = {"any": [
+    {"all": [{"key": "forge_limited", "is": mode}, {"key": key, "not": True}]}
+    for mode, key in (("false", "single_speedup"), ("true", "ten_speedup"))]}
+
+register_script("forge", "锻刀", "单锻和十连分别记住数量及加速符选择。不加速时只点空闲炉，不等待。",
                 _wrap_inventory("锻刀", _build_forge),
-                params=[{"key": "times", "type": "number", "label": "锻刀数量",
+                params=[{"key": "forge_limited", "type": "select", "label": "锻刀方式",
+                         "options": [["false", "单锻"], ["true", "十连锻刀"]], "default": "false"},
+                        {"key": "times", "type": "number", "label": "单锻炉数",
                          "default": 3, "min": 1, "max": 200,
-                         "help": "普通锻刀：目标炉数，只使用空闲炉、不消耗加速符，炉位不够时实际次数会少于设定值。十连限锻：要锻的总把数，按十连取整（50=5发十连，不足10把按一发算）。"},
-                        {"key": "forge_limited", "type": "select", "label": "锻刀方式",
-                         "options": [["false", "普通锻刀（等炉子，不烧加速符）"],
-                                     ["true", "十连限锻（瞬间出货，烧加速符）"]],
-                         "default": "false",
-                         "help": "十连限锻是限锻活动期间冲目标刀用的：每发十连=9委托符+10加速符+配方×10的四资源，十把刀直接进刀位。加速符不可再生，下手前看好库存。"},
+                         "visibleWhen": {"key": "forge_limited", "is": "false"}},
+                        {"key": "ten_batches", "type": "number", "label": "十连组数",
+                         "default": 1, "min": 1, "max": 20,
+                         "help": "每组 10 把，消耗 9 张委托符和 10 份配方资源。",
+                         "visibleWhen": {"key": "forge_limited", "is": "true"}},
+                        {"key": "single_speedup", "type": "toggle", "label": "单锻使用加速符",
+                         "default": False, "help": "每炉消耗 1 张加速符。",
+                         "visibleWhen": {"key": "forge_limited", "is": "false"}},
+                        {"key": "ten_speedup", "type": "toggle", "label": "十连使用加速符",
+                         "default": False, "help": "每组消耗 10 张加速符。",
+                         "visibleWhen": {"key": "forge_limited", "is": "true"}},
                         *recipe_fields(),
                         {"key": "watch", "type": "duration-list",
                          "label": "目标时长（命中时手机报喜，不添加则不盯）",
                          "default": "",
-                         "visibleWhen": {"key": "forge_limited", "is": "false"}},
+                         "visibleWhen": _forge_timed},
                         {"key": "watch_names", "type": "text",
                          "label": "目标刀剑（锻出就手机报喜）",
                          "swords": True, "default": "",
                          "placeholder": "多个名字用逗号分隔",
-                         "visibleWhen": {"key": "forge_limited", "is": "true"}},
+                         "visibleWhen": _forge_fast},
                         {"key": "stop_on_hit", "type": "toggle",
                          "label": "锻出目标就收手", "default": True,
-                         "help": "每发十连都会先揭榜确认；开着时目标刀一出货就停，保住剩下的加速符。关着则锻满设定把数。",
-                         "visibleWhen": {"key": "forge_limited", "is": "true"}},
+                         "help": "每次加速锻刀后核对结果，开着时目标刀一出货就停，保住剩下的加速符。关着则锻满设定数量。",
+                         "visibleWhen": _forge_fast},
                         {"key": "capacity_action", "type": "select",
                          "label": "刀位不足时",
                          "options": [["stop", "停下等我（最安全）"],
                                      ["dismantle", "按白名单刀解所需数量"],
                                      ["sugar", "习合现有重刀后复查"]],
                          "default": "stop",
-                         "help": "默认不会擅自动刀。刀解只尝试腾出下一发所缺的位置；习合只使用当前刀帐里的可用重刀，不会收取邮箱。处理后仍会重新读取刀位，不够或读不清都不会点火。",
-                         "visibleWhen": {"key": "forge_limited", "is": "true"}}])
+                         "help": "默认不会擅自动刀。刀解只尝试腾出本次所缺的位置；习合只使用当前刀帐里的可用重刀，不会收取邮箱。处理后仍会重新读取刀位，不够或读不清都不会点火。"}])
 register_script("repair", "手入", "单独扫描受伤刀剑；黑名单跳过，其余按部队决定是否加速",
                 _wrap_inventory("手入", _build_repair),
                 params=[{"key": "dry_run", "type": "select",
@@ -1874,6 +1902,9 @@ def _wf_node(script, builder, category, snapshot_saved=False, detail=None):
 
     def _run(agent, params, config_path):
         from .task_parameters import field_defaults
+        if script == "forge":
+            from .task_parameters import forge_params
+            params = forge_params(params)
         merged = {**field_defaults(info["params"]), **(params or {})}
         yield from builder(agent, config_path, merged)
 
@@ -4952,7 +4983,11 @@ async def api_save_gameplay_settings(script: str, request: Request):
 @app.get("/api/saved-settings")
 async def api_get_saved_settings(server: str = ""):
     """获取服务器端保存的面板设置（所有脚本的参数记忆）"""
-    return _load_panel_settings(server)
+    from .task_parameters import forge_params
+    settings = _load_panel_settings(server)
+    if server != "jp" and "forge" in settings.get("params", {}):
+        settings["params"]["forge"] = forge_params(settings["params"]["forge"])
+    return settings
 
 
 @app.post("/api/saved-settings")

@@ -382,6 +382,16 @@ def present_preset(preset):
     """兼容旧流程，仅将唯一且位于末尾的下班步骤投影为结束安排；读取不改文件。"""
     result = copy.deepcopy(preset)
     nodes = result.get("nodes") or []
+    from .task_parameters import forge_params
+    rows = (result.get("daily_ui") or {}).get("rows") or []
+    for group in [nodes, *(row.get("nodes", []) for row in rows)]:
+        for node in group:
+            if node.get("type") == "forge":
+                params = forge_params(node.get("params"))
+                # 旧单锻首次切换十连时也要明确组数，不能按旧十连解释并开启加速符。
+                params.setdefault("ten_batches", 1)
+                node["params"] = params
+
     if "after" not in result and len(nodes) > 1 and sum(n.get("type") == "logout" for n in nodes) == 1 and nodes[-1].get("type") == "logout":
         mode = (nodes[-1].get("params") or {}).get("mode") or "logout"
         if mode in VALID_AFTER[1:]:
