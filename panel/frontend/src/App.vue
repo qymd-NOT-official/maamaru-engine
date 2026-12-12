@@ -555,7 +555,7 @@ async function runScript(scriptKey: string) {
   }
   startingScript.value = scriptKey
   try {
-    const result = await api.run(scriptKey, params.value[scriptKey] || {})
+    const result = await api.run(scriptKey, params.value[scriptKey] || {}, appServer)
     if (!result.ok) throw new Error(`${info.label}没有启动，请重试`)
     running.value = true
     current.value = scriptKey
@@ -579,7 +579,7 @@ async function stop() {
   statusRevision++
   stopping.value = true
   try {
-    const result = await api.stop()
+    const result = await api.stop(appServer)
     if (!result.ok) throw new Error('停止请求未成功，请重试')
     // 保持当前任务，直到下一次状态轮询确认停止，避免提前显示“空闲”。
     message.value = '已发送停止请求'

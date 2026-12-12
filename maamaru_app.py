@@ -54,10 +54,10 @@ def _available_port(preferred: int) -> int:
     raise OSError("找不到可用的本机端口")
 
 
-def _run_server(port: int = AUTOMATION_PORT, ledger_mode: bool = False):
+def _run_server(port: int = AUTOMATION_PORT, ledger_mode: bool = False, *, jp_mode: bool = False):
     import uvicorn
     from panel import server
-    server.configure_app_mode(ledger_mode)
+    server.configure_app_mode(ledger_mode, jp_mode=jp_mode)
     # 单机启动器只服务自己的原生窗口。绑定本机地址可以避开防火墙、
     # 公共网络策略以及部分新装 Windows 对全网监听的限制。
     uvicorn.run(server.app, host=HOST, port=port, log_level="warning")

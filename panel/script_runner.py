@@ -55,9 +55,14 @@ def register_script(name: str, label: str, desc: str,
                       "params": params or [], "hidden": hidden, "server": server}
 
 
+def script_server(name: str) -> str | None:
+    script = _SCRIPTS.get(name)
+    return (script.get("server") or "cn") if script is not None else None
+
+
 def _telemetry_for_script(name):
     from touken.telemetry import get_jp_telemetry_store, get_telemetry_store
-    if _SCRIPTS.get(name, {}).get("server") == "jp":
+    if script_server(name) == "jp":
         return get_jp_telemetry_store()
     return get_telemetry_store()
 
@@ -78,7 +83,8 @@ def list_scripts(server: str = "") -> dict:
 class ScriptRunner:
     """在子进程里跑一个脚本，stdout 逐行回收"""
 
-    def __init__(self):
+    def __init__(self, server: str = "cn"):
+        self._server = server
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
         self._current_run_id: str | None = None
@@ -136,7 +142,7 @@ class ScriptRunner:
     def start(self, script_name: str, config_path: str, params: dict | None = None) -> str | None:
         """启动脚本。返回 run_id 或 None（不支持/已在跑/子进程没起来）"""
         with self._lock:
-            if self.is_running:
+            if self.is_running or script_server(script_name) != self._server:
                 return None
             from .plan_control import plan_is_authorized
             if not plan_is_authorized((params or {}).get('plan_id')):
@@ -145,9 +151,6 @@ class ScriptRunner:
                 from .workflow_waits import load
                 if load().get(params["workflow_wait_root"], {}).get("status") != "launching":
                     return None
-            if script_name not in _SCRIPTS:
-                return None
-
             run_id = uuid.uuid4().hex[:12]
             self._current_run_id = run_id
             self._current_script = script_name
@@ -234,7 +237,7 @@ class ScriptRunner:
     def stop(self, cancel_waits=True):
         """紧急停止 = 直接杀子进程（真停，不用等它下次开口）"""
         from .workflow_waits import cancel
-        if cancel_waits:
+        if cancel_waits and self._server == "cn":
             cancel()
             if self._current_run_id and self._current_script in {"workflow", "scheduled_gameplay"}:
                 cancel(self._current_run_id, remember=True)
@@ -322,8 +325,9 @@ class ScriptRunner:
         status = ("stopped" if stop_reason == "user" else
                   "watchdog" if stop_reason == "watchdog" else
                   "completed" if rc == 0 else "waiting" if rc == 44 else "failed")
-        from .workflow_waits import finish
-        finish(run_id, status)
+        if script_server(script_name) != "jp":
+            from .workflow_waits import finish
+            finish(run_id, status)
         try:
             telemetry = _telemetry_for_script(script_name)
             telemetry.finish_run(run_id, status)
@@ -427,15 +431,12 @@ class ScriptRunner:
             self._on_message(payload)
 
 
-# 全局单例
-_runner: ScriptRunner | None = None
+_runners: dict[str, ScriptRunner] = {}
 _runner_lock = threading.Lock()
 
 
-def get_runner() -> ScriptRunner:
-    global _runner
-    if _runner is None:
-        with _runner_lock:
-            if _runner is None:
-                _runner = ScriptRunner()
-    return _runner
+def get_runner(server: str = "cn") -> ScriptRunner:
+    with _runner_lock:
+        if server not in _runners:
+            _runners[server] = ScriptRunner(server)
+        return _runners[server]

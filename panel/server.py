@@ -14,6 +14,7 @@ import threading
 import time
 import traceback
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from functools import partial
 from pathlib import Path
 from urllib.parse import quote
@@ -23,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .log_store import get_store
@@ -31,7 +32,7 @@ from .honmaru_home import create_home_router
 from .template_lab import create_template_lab_router
 from .flow_lab import create_flow_lab_router
 from .event_briefing_api import create_event_briefing_router
-from .script_runner import _SCRIPTS, get_runner, list_scripts, register_script, ScriptRunner
+from .script_runner import _SCRIPTS, get_runner, list_scripts, register_script, script_server, ScriptRunner
 from .daily_workflow import install_daily_template, recipe_fields, recipe_from_params
 from touken.diagnostics import (
     build_diagnostic_bundle, create_diagnostic_bundle, reveal_file_in_explorer,
@@ -86,27 +87,30 @@ app.include_router(create_home_router(STATUS_DIR / "honmaru_home.json", JP_DATA_
 app.include_router(create_template_lab_router())
 app.include_router(create_flow_lab_router())
 app.include_router(create_event_briefing_router())
-_server_mode = threading.local()
+_server_mode: ContextVar[tuple[bool | None, bool]] = ContextVar(
+    "panel_mode", default=(None, False))
 
 
-def configure_app_mode(ledger_mode: bool | None) -> None:
-    """Pin one Uvicorn server thread to its own mode.
+def configure_app_mode(ledger_mode: bool | None, *, jp_mode: bool = False) -> None:
+    """Pin the mode to the Uvicorn thread serving this panel."""
+    _server_mode.set((ledger_mode, jp_mode))
 
-    The launcher can keep the ledger and automation servers alive together.
-    A process-wide environment variable cannot distinguish those two threads.
-    Passing ``None`` restores the environment-backed default used by tests and
-    direct module launches.
-    """
-    if ledger_mode is None:
-        if hasattr(_server_mode, "ledger"):
-            del _server_mode.ledger
-        return
-    _server_mode.ledger = bool(ledger_mode)
+
+def _jp_mode() -> bool:
+    return _server_mode.get()[1]
+
+
+def _game_server(server: str = "") -> str:
+    if server not in ("", "cn", "jp"):
+        raise HTTPException(400, "没有这个本丸")
+    if _jp_mode() and server == "cn":
+        raise HTTPException(403, "这里是日服本丸")
+    return "jp" if _jp_mode() or server == "jp" else "cn"
 
 
 def _ledger_mode() -> bool:
     """纯净账房模式只开放数据与规划，不启动任何游戏控制设施。"""
-    configured = getattr(_server_mode, "ledger", None)
+    configured = _server_mode.get()[0]
     if configured is not None:
         return configured
     return os.environ.get("MAAMARU_LEDGER_MODE", "").strip().lower() in {
@@ -117,28 +121,8 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"],
 app.mount("/static", StaticFiles(directory=str(_STATIC)), name="static")
 
 # SSE 广播队列（全局，所有订阅者共享）
-_broadcast_queue: asyncio.Queue | None = None
-
-
-def _start_broadcast():
-    global _broadcast_queue
-    if _broadcast_queue is None:
-        _broadcast_queue = asyncio.Queue()
-
-
 def _on_script_message(payload: dict):
-    """脚本消息回调：从工作线程推到 asyncio 队列"""
-    if _broadcast_queue is not None:
-        try:
-            # 在非 async 上下文推入 async 队列
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                loop.call_soon_threadsafe(_broadcast_queue.put_nowait, payload)
-            else:
-                loop.run_until_complete(_broadcast_queue.put(payload))
-        except RuntimeError:
-            pass  # 没有事件循环时静默丢弃
-
+    """送出国服任务播报并记录异常。"""
     # 事件播报器：狐之助主动开口（QQ/ntfy）。播报挂了不许拖累日志管道
     try:
         from .broadcaster import get_broadcaster
@@ -2056,14 +2040,11 @@ def _migrate_task_parameters():
 
 
 async def _startup():
-    if _ledger_mode():
-        # 账房模式必须能在模拟器、ADB 全都没开的情况下独立使用。
-        # 广播、远征调度和机器人都可能间接触发自动化或额外网络连接，
-        # 因此这里不初始化；账本、规划与手动录入 API 仍照常可用。
+    if _ledger_mode() or _jp_mode():
+        # 日服和独立账房都不初始化国服调度、收件箱体检、机器人和播报。
         return
 
     _migrate_task_parameters()
-    _start_broadcast()
     runner = get_runner()
     runner.set_message_callback(_on_script_message)
 
@@ -2121,7 +2102,9 @@ async def _startup():
 # ── 静态文件 ──
 
 @app.get("/")
-async def index():
+async def index(server: str = ""):
+    if _jp_mode() and server != "jp":
+        return RedirectResponse("/?server=jp")
     built = _STATIC / "vue" / "index.html"
     if built.exists():
         return FileResponse(str(built))
@@ -2155,10 +2138,10 @@ async def favicon():
 # ── API：日志 ──
 
 @app.get("/api/logs")
-async def get_logs(limit: int = 100, after_id: int = 0, run_id: str = ""):
+async def get_logs(limit: int = 100, after_id: int = 0, run_id: str = "", server: str = ""):
     store = get_store()
     logs = store.get_recent(limit=limit, after_id=after_id,
-                            run_id=run_id or None)
+                            run_id=run_id or None, server=_game_server(server))
     last_id = store.get_last_id()
     return {"logs": logs, "last_id": last_id}
 
@@ -2217,26 +2200,22 @@ def export_diagnostics_local():
 
 
 @app.get("/api/logs/stream")
-async def stream_logs(request: Request):
+async def stream_logs(request: Request, server: str = ""):
     """SSE 日志流"""
+    game_server = _game_server(server)
+
     async def event_generator():
         store = get_store()
         last_id = store.get_last_id()
-        while True:
-            if await request.is_disconnected():
-                break
-            try:
-                # 从广播队列取（实时消息）
-                msg = await asyncio.wait_for(_broadcast_queue.get(), timeout=2.0)
-                yield f"data: {json.dumps(msg, ensure_ascii=False)}\n\n"
-            except asyncio.TimeoutError:
-                # 新消息检查：取 after_id 之后落盘的日志
-                logs = store.get_recent(limit=50, after_id=last_id)
-                for log in logs:
-                    if log["id"] > last_id:
-                        yield f"data: {json.dumps(log, ensure_ascii=False)}\n\n"
-                        last_id = log["id"]
+        while not await request.is_disconnected():
+            logs = store.get_recent(limit=200, after_id=last_id, server=game_server,
+                                    chronological=True)
+            for log in logs:
+                yield f"data: {json.dumps(log, ensure_ascii=False)}\n\n"
+                last_id = log["id"]
+            if len(logs) < 200:
                 yield ": heartbeat\n\n"
+                await asyncio.sleep(2)
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
@@ -2246,7 +2225,7 @@ async def stream_logs(request: Request):
 @app.get("/api/app-mode")
 async def api_app_mode():
     return {
-        "mode": "ledger" if _ledger_mode() else "automation",
+        "mode": "ledger" if _ledger_mode() else "jp" if _jp_mode() else "automation",
         "automation_enabled": not _ledger_mode(),
     }
 
@@ -2296,8 +2275,7 @@ def _scripts_with_preset_options(scripts: dict) -> dict:
 
 @app.get("/api/scripts")
 async def api_scripts(server: str = ""):
-    if server not in ("", "cn", "jp"):
-        raise HTTPException(400, "没有这个本丸")
+    server = _game_server(server)
     if _ledger_mode():
         return {
             "scripts": {},
@@ -2307,7 +2285,7 @@ async def api_scripts(server: str = ""):
             "workflow": None,
             "event_hidden": [],
         }
-    runner = get_runner()
+    runner = get_runner("jp") if server == "jp" else get_runner()
     scripts = list_scripts(server)
     # 预设编队是国服功能，日服脚本只收数字部队号，不拼预设选项
     if server != "jp":
@@ -2319,12 +2297,12 @@ async def api_scripts(server: str = ""):
         "run_id": runner.current_run_id if runner.is_running else None,
         "workflow": runner.current_workflow,
         # 概览页「常用功能」联动：绑活动的脚本没开放就先收起来（配置页不受影响）
-        "event_hidden": _event_hidden_scripts(),
+        "event_hidden": [] if server == "jp" else _event_hidden_scripts(),
     }
 
 
 @app.post("/api/scripts/run")
-async def api_run_script(request: Request):
+async def api_run_script(request: Request, server: str = ""):
     if _ledger_mode():
         return JSONResponse(
             {"ok": False, "reason": "纯净账房模式不连接游戏"},
@@ -2333,7 +2311,11 @@ async def api_run_script(request: Request):
     body = await request.json()
     script_name = body.get("script", "")
     params = body.get("params", {})
-    runner = get_runner()
+    game_server = _game_server(server)
+    registered_server = script_server(script_name)
+    if registered_server is not None and registered_server != game_server:
+        return JSONResponse({"ok": False, "reason": "该任务属于另一个本丸"}, status_code=403)
+    runner = get_runner("jp") if game_server == "jp" else get_runner()
     run_id = runner.start(script_name, str(_CONFIG_PATH), params=params)
     if run_id is None:
         return JSONResponse({"ok": False, "reason": "不支持或正在运行"}, status_code=400)
@@ -2341,7 +2323,15 @@ async def api_run_script(request: Request):
 
 
 @app.post("/api/scripts/stop")
-async def api_stop_script():
+async def api_stop_script(server: str = ""):
+    if _ledger_mode():
+        raise HTTPException(403, "纯净账房模式不连接游戏")
+    if _game_server(server) == "jp":
+        runner = get_runner("jp")
+        if not runner.is_running:
+            return {"ok": False, "reason": "没有在运行的日服任务"}
+        runner.stop(cancel_waits=False)
+        return {"ok": True}
     runner = get_runner()
     from .workflow_waits import load
     if not runner.is_running and not any(r.get("status") == "waiting" for r in load().values()):
@@ -2352,6 +2342,7 @@ async def api_stop_script():
 
 @app.post("/api/workflows/waits/{root}/cancel")
 async def api_cancel_workflow_wait(root: str):
+    _game_server("cn")
     from .workflow_waits import load, cancel
     record = load().get(root, {})
     runner = get_runner()
@@ -2363,6 +2354,7 @@ async def api_cancel_workflow_wait(root: str):
 
 @app.post("/api/workflows/breakpoint/resume")
 async def api_resume_workflow_breakpoint():
+    _game_server("cn")
     if _ledger_mode():
         return JSONResponse(
             {"ok": False, "reason": "纯净账房模式不连接游戏"},
@@ -2874,6 +2866,7 @@ def _day_timeline_payload():
 
 @app.post("/api/today/execute")
 def api_execute_today():
+    _game_server("cn")
     if _ledger_mode():
         raise HTTPException(403, "纯净账房模式不能自动开工")
     from .today_execution import execute_today
@@ -2891,12 +2884,14 @@ def api_execute_today():
 
 @app.post("/api/today/stop")
 def api_stop_today():
+    _game_server("cn")
     from .plan_control import stop_today
     return stop_today(get_runner())
 
 
 @app.post("/api/expedition-stop")
 def api_stop_expeditions():
+    _game_server("cn")
     from .plan_control import cancel_expeditions
     cancel_expeditions(get_runner(), disable_schedule=True)
     return {'ok': True, 'message': '远征安排已关闭，待派班次已取消；其他任务继续执行。'}
@@ -2904,6 +2899,7 @@ def api_stop_expeditions():
 
 @app.post("/api/day-conductor/resume-raid")
 async def api_resume_day_raid(request: Request):
+    _game_server("cn")
     from .day_conductor import resume_raid
     if _ledger_mode():
         raise HTTPException(403, "纯净账房模式不能自动开工")
@@ -2923,6 +2919,7 @@ async def api_resume_day_raid(request: Request):
 
 @app.put("/api/day-conductor")
 async def api_day_conductor(request: Request):
+    _game_server("cn")
     from .day_conductor import arm
     from .day_plan import load_plan
 
@@ -2958,6 +2955,7 @@ async def api_day_conductor(request: Request):
 
 @app.put("/api/day-timeline/expedition-slot")
 async def api_set_day_expedition_slot(request: Request):
+    _game_server("cn")
     """点按今天的一班远征：自描述班（建议采纳的）直接改 forced 记录；
     排班投影里的班走旧契约（会跑 ↔ 跳过/强制）。
     """
@@ -3235,6 +3233,7 @@ def _clean_schedule_blocks(blocks) -> list[dict]:
 
 @app.post("/api/expedition-schedule")
 async def api_save_schedule(request: Request):
+    _game_server("cn")
     from .scheduler import load_config, save_config
     body = await request.json()
     from .scheduler import CONTROL_LOCK
@@ -3301,6 +3300,7 @@ async def api_save_schedule(request: Request):
 
 @app.post("/api/expedition-pause")
 async def api_pause_expedition(request: Request):
+    _game_server("cn")
     from .scheduler import load_config, save_config
     body = await request.json()
     minutes = int(body.get("minutes", 0))

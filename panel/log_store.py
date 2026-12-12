@@ -70,27 +70,31 @@ class LogStore:
             "ORDER BY id", (run_id,)).fetchall()]
 
     def get_recent(self, limit: int = 100, after_id: int = 0,
-                   run_id: str | None = None) -> list[dict]:
+                   run_id: str | None = None, *, server: str = "",
+                   chronological: bool = False) -> list[dict]:
         """获取最近日志，支持增量拉取（after_id）和按 run 回看（run_id）。"""
         conn = self._get_conn()
+        conditions = []
+        args = []
         if run_id:
-            rows = conn.execute(
-                "SELECT id, ts, run_id, script, message FROM logs "
-                "WHERE run_id = ? AND id > ? ORDER BY id ASC LIMIT ?",
-                (run_id, after_id, max(1, min(int(limit), 5000))),
-            ).fetchall()
-        elif after_id > 0:
-            rows = conn.execute(
-                "SELECT id, ts, run_id, script, message FROM logs "
-                "WHERE id > ? ORDER BY id ASC LIMIT ?",
-                (after_id, limit),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT id, ts, run_id, script, message FROM logs "
-                "ORDER BY id DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
+            conditions.append("run_id = ?")
+            args.append(run_id)
+            limit = max(1, min(int(limit), 5000))
+        if server == "jp":
+            conditions.append("script GLOB 'jp-*'")
+        elif server == "cn":
+            conditions.append("script NOT GLOB 'jp-*'")
+        ascending = bool(run_id or after_id > 0 or chronological)
+        if ascending:
+            conditions.append("id > ?")
+            args.append(after_id)
+        where = "WHERE " + " AND ".join(conditions) if conditions else ""
+        order = "ASC" if ascending else "DESC"
+        rows = conn.execute(
+            f"SELECT id, ts, run_id, script, message FROM logs {where} ORDER BY id {order} LIMIT ?",
+            (*args, limit),
+        ).fetchall()
+        if not ascending:
             rows.reverse()
         return [
             {

@@ -11,14 +11,10 @@ class LedgerModeTests(unittest.IsolatedAsyncioTestCase):
         server.configure_app_mode(None)
 
     async def test_startup_skips_all_automation_services(self):
-        with (
-            patch.dict(os.environ, {"MAAMARU_LEDGER_MODE": "1"}),
-            patch.object(server, "_start_broadcast") as broadcast,
-            patch.object(server, "get_runner") as runner,
-        ):
+        with patch.dict(os.environ, {"MAAMARU_LEDGER_MODE": "1"}), \
+                patch.object(server, "get_runner") as runner:
             await server._startup()
 
-        broadcast.assert_not_called()
         runner.assert_not_called()
 
     async def test_mode_endpoint_reports_ledger(self):

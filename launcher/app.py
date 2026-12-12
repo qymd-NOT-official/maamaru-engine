@@ -140,11 +140,20 @@ async function refresh(){
  const data=await pywebview.api.check();if(data.update_result){alert(data.update_result.ok?data.update_result.message:(data.update_result.message+(data.update_result.rolled_back?'\n旧版程序已经恢复。':'')))}const cleanup=document.querySelector('#cleanupDataButton');cleanup.style.display=data.data_cleanup?'flex':'none';cleanup.dataset.token=data.data_cleanup?.token||'';cleanup.dataset.source=data.data_cleanup?.source||'';
  const issues=renderChecks(data.items);const warnings=issues.filter(x=>x.state==='warn').length;
  if(data.blocked){setState('blocked','还差一步','先处理上方红色项目，处理完成后再重新检查。','×');start.textContent='暂时无法启动'}
- else if(warnings){setState('ready','准备就绪',`${warnings} 项提醒不会阻止打开面板，需要时再处理。`,'✓');start.textContent='启动まあ丸';start.disabled=false;const sj=document.querySelector('#startJp');if(sj)sj.disabled=false}
- else{setState('ready','准备就绪','程序与运行环境均已就绪，可以安心开工。','✓');start.textContent='启动まあ丸';start.disabled=false;const sj=document.querySelector('#startJp');if(sj)sj.disabled=false}
+ else{setState('ready','准备就绪',warnings?`${warnings} 项提醒不会阻止打开面板。`:'国服和日服可以同时打开。','✓');start.textContent='国服本丸';start.disabled=false;startJp.disabled=false}
 }
 function setLaunchStep(index){const steps=[...document.querySelectorAll('#launchProgress span')];document.querySelector('#launchProgress').classList.add('show');steps.forEach((step,i)=>step.className=i<index?'done':i===index?'active':'')}
-async function startApp(mode){const b=document.querySelector(mode==='jp'?'#startJp':'#start');b.disabled=true;b.textContent='正在启动…';setState('','正在打开本丸','这次不需要你盯着黑窗口。','…');setLaunchStep(0);const timer=setTimeout(()=>setLaunchStep(1),500);const r=await pywebview.api.start(mode);clearTimeout(timer);if(!r.ok){document.querySelector('#launchProgress').classList.remove('show');setState('blocked','启动没有完成','错误已经留在启动记录中，可以修复后重试。','×');alert('启动失败：'+r.message);b.disabled=false;b.textContent='重新启动'}else{setLaunchStep(2);b.textContent='✓ 已启动';setState('ready','本丸已经打开','启动器的工作完成了，接下来交给まあ丸。','✓')}}
+async function startApp(mode){
+ const jp=mode==='jp', b=document.querySelector(jp?'#startJp':'#start');
+ b.disabled=true;b.textContent='正在启动…';setState('','正在打开本丸','','…');setLaunchStep(0);
+ const timer=setTimeout(()=>setLaunchStep(1),500);
+ try{
+  const result=await pywebview.api.start(mode);
+  if(!result.ok){setState('blocked','启动没有完成',result.message,'×');return}
+  setLaunchStep(2);setState('ready',result.message,'国服和日服可以同时打开。','✓');
+ }catch(error){setState('blocked','启动没有完成',String(error),'×')}
+ finally{clearTimeout(timer);b.disabled=false;b.textContent=jp?'日服本丸':'国服本丸'}
+}
 async function repair(){setState('','正在修复环境','狐之助正在补齐可以自动恢复的项目。','…');const r=await pywebview.api.repair();alert(r.message);await refresh()}
 async function update(full=false){
  setState('','正在检查更新','正在向まあ丸的 GitHub 发布页确认最新版。','…');const r=await pywebview.api.check_update(full);
@@ -179,12 +188,27 @@ window.addEventListener('pywebviewready',refresh);
 """
 
 
+class PanelWindowApi:
+    def __init__(self, launcher):
+        self._launcher = launcher
+
+    def return_to_launcher(self):
+        return self._launcher.return_to_launcher()
+
+
+_CN_PANEL_PORT = 8080
+_JP_PANEL_PORT = 18083
+
+
 class Api:
     def __init__(self):
         self._pending_update = None
         self._download_state = None
         self._download_thread = None
-        self._ledger_port = None
+        self._launcher_window = None
+        self._panel_windows = {}
+        self._panel_ports = {}
+        self._panel_lock = threading.Lock()
         self._prefer_full_update = False
 
     def check(self):
@@ -209,21 +233,28 @@ class Api:
     def start(self, mode="automation"):
         if mode == "ledger":
             return {"ok": False, "message": "独立账房入口已暂停，请启动まあ丸后打开仓库。"}
+        if mode not in ("automation", "jp"):
+            return {"ok": False, "message": "没有这个本丸入口。"}
+        with self._panel_lock:
+            return self._open_panel(mode)
+
+    def _open_panel(self, mode):
         try:
             jp_mode = mode == "jp"
-            ledger_mode = mode == "ledger"
-            expected_mode = "ledger" if ledger_mode else "automation"
-            if ledger_mode:
-                if self._ledger_port and _panel_mode(self._ledger_port) == "ledger":
-                    port = self._ledger_port
-                else:
-                    port = _available_port(18082)
-                    self._ledger_port = port
-            else:
-                port = 8080
+            title = "日服本丸" if jp_mode else "国服本丸"
+            window = self._panel_windows.get(mode)
+            if window in webview.windows:
+                window.restore()
+                window.show()
+                return {"ok": True, "message": f"{title}已打开"}
+
+            preferred = _JP_PANEL_PORT if jp_mode else _CN_PANEL_PORT
+            port = self._panel_ports.get(mode, preferred)
+            if jp_mode and _panel_mode(port) != mode and _port_alive(port):
+                port = _available_port(preferred)
 
             current_mode = _panel_mode(port)
-            if current_mode != expected_mode:
+            if current_mode != mode:
                 if _port_alive(port):
                     return {
                         "ok": False,
@@ -234,7 +265,7 @@ class Api:
 
                 def run_server():
                     try:
-                        _run_server(port=port, ledger_mode=ledger_mode)
+                        _run_server(port=port, jp_mode=jp_mode)
                     except BaseException:
                         error["traceback"] = traceback.format_exc()
                         _write_launcher_log(error["traceback"])
@@ -242,66 +273,50 @@ class Api:
                 threading.Thread(target=run_server, daemon=True).start()
                 deadline = time.time() + 15
                 while (time.time() < deadline
-                       and _panel_mode(port) != expected_mode
+                       and _panel_mode(port) != mode
                        and not error["traceback"]):
                     time.sleep(0.2)
             observed_mode = _panel_mode(port)
-            if observed_mode != expected_mode:
+            if observed_mode != mode:
                 if error["traceback"]:
                     detail = error["traceback"].strip().splitlines()[-1]
                     message = f"面板服务没有成功启动：{detail}\n错误记录：{LOG_DIR / 'launcher.log'}"
                 elif observed_mode:
                     message = (
                         f"面板启动成了{_mode_label(observed_mode)}，"
-                        f"没有进入{_mode_label(expected_mode)}。请关闭启动器后重试"
+                        f"没有进入{_mode_label(mode)}。请关闭启动器后重试"
                     )
                 else:
                     message = "面板服务启动等待超时；本次没有产生错误记录，请关闭启动器后重试"
                 return {"ok": False, "message": message}
 
-            # pywebview 的 JS 正在等待本次 API 调用返回；此时同步换页会互相等待。
-            # 稍后从独立线程切换，先让“启动”调用顺利结束。
-            def open_panel():
-                time.sleep(0.15)
-                window = webview.windows[0]
-                # 面板的三栏布局需要 ≥1101px，启动时把窗口调到位
-                window.resize(1280, 860)
-                url = f"http://127.0.0.1:{port}"
-                if jp_mode:
-                    url += "/?server=jp"
-                window.load_url(url)
-
-            threading.Thread(target=open_panel, daemon=True).start()
-            return {
-                "ok": True,
-                "message": ("日服本丸已启动" if jp_mode else
-                            "纯净账房已启动" if ledger_mode else "まあ丸已启动"),
-            }
+            self._panel_ports[mode] = port
+            url = f"http://127.0.0.1:{port}" + ("/?server=jp" if jp_mode else "")
+            self._panel_windows[mode] = webview.create_window(
+                f"まあ丸 — {title}", url, js_api=PanelWindowApi(self),
+                width=1280, height=860, min_size=(420, 600), resizable=True)
+            return {"ok": True, "message": f"{title}已打开"}
         except Exception as exc:
             _write_launcher_log(traceback.format_exc())
             return {"ok": False, "message": str(exc)}
 
     def return_to_launcher(self):
-        """把同一个桌面窗口切回启动器，不停止仍在运行的面板或任务。"""
         try:
-            if not webview.windows:
-                raise RuntimeError("启动器窗口已经关闭")
-
-            def open_launcher():
-                try:
-                    # 先让 pywebview 的 API 调用返回，避免换页与当前调用互相等待。
-                    time.sleep(0.15)
-                    window = webview.windows[0]
-                    window.resize(1080, 720)
-                    window.load_html(_launcher_html())
-                except BaseException:
-                    _write_launcher_log(traceback.format_exc())
-
-            threading.Thread(target=open_launcher, daemon=True).start()
+            with self._panel_lock:
+                if self._launcher_window in webview.windows:
+                    self._launcher_window.restore()
+                    self._launcher_window.show()
+                else:
+                    self._create_launcher_window()
             return {"ok": True, "message": "正在返回启动器"}
         except Exception as exc:
             _write_launcher_log(traceback.format_exc())
             return {"ok": False, "message": str(exc)}
+
+    def _create_launcher_window(self):
+        self._launcher_window = webview.create_window(
+            "まあ丸启动器", html=_launcher_html(), js_api=self,
+            width=1080, height=720, min_size=(860, 660), resizable=True)
 
     def repair(self):
         try:
@@ -432,14 +447,24 @@ class Api:
             return {"ok": False, "message": "请先重新检查并下载更新。"}
         installer = UPDATES_DIR / self._pending_update["version"] / self._pending_update["name"]
         try:
-            if _port_alive(8080):
-                with urllib.request.urlopen("http://127.0.0.1:8080/api/scripts", timeout=2) as response:
+            ports = {_CN_PANEL_PORT, *self._panel_ports.values()}
+            if _panel_mode(_JP_PANEL_PORT) == "jp":
+                ports.add(_JP_PANEL_PORT)
+            for port in ports:
+                if not _port_alive(port):
+                    continue
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/scripts", timeout=2) as response:
                     status = json.load(response)
                 if status.get("running") is not False:
                     return {"ok": False, "message": "请先让当前任务收工，再开始更新。"}
             prepare_apply(installer, self._pending_update["digest"].removeprefix("sha256:"),
                           self._pending_update["version"], self._pending_update.get("kind", "installer"))
-            threading.Thread(target=lambda: (time.sleep(0.3), webview.windows[0].destroy()), daemon=True).start()
+            def close_windows():
+                time.sleep(0.3)  # 让更新调用先返回启动器
+                for window in list(webview.windows):
+                    window.destroy()
+
+            threading.Thread(target=close_windows, daemon=True).start()
             return {"ok": True, "message": "まあ丸即将退出并开始更新。"}
         except Exception as exc:
             _write_launcher_log(traceback.format_exc())
@@ -463,7 +488,7 @@ class Api:
 
     def choose_data_location(self):
         try:
-            selected = webview.windows[0].create_file_dialog(webview.FOLDER_DIALOG)
+            selected = self._launcher_window.create_file_dialog(webview.FOLDER_DIALOG)
             if not selected:
                 return {"ok": False, "message": ""}
             folder = selected[0] if isinstance(selected, (list, tuple)) else selected
@@ -478,7 +503,7 @@ class Api:
 
     def choose_emulator(self):
         try:
-            selected = webview.windows[0].create_file_dialog(webview.FOLDER_DIALOG)
+            selected = self._launcher_window.create_file_dialog(webview.FOLDER_DIALOG)
             if not selected:
                 return {"ok": False, "message": ""}
             folder = selected[0] if isinstance(selected, (list, tuple)) else selected
@@ -552,10 +577,7 @@ def _launcher_html() -> str:
 
 def main():
     ensure_runtime_data()
-    html = _launcher_html()
-    webview.create_window("まあ丸启动器", html=html,
-                          js_api=Api(), width=1080, height=720,
-                          min_size=(860, 660), resizable=True)
+    Api()._create_launcher_window()
     webview.start(debug=False, icon=str(_launcher_icon_path()))
 
 
@@ -626,14 +648,14 @@ def _panel_mode(port: int) -> str | None:
         with urllib.request.urlopen(
                 f"http://127.0.0.1:{port}/api/app-mode", timeout=0.8) as response:
             payload = json.loads(response.read().decode("utf-8"))
-        mode = payload.get("mode")
-        return mode if mode in {"automation", "ledger"} else None
+        mode = payload.get("mode") if isinstance(payload, dict) else None
+        return mode if mode in {"automation", "ledger", "jp"} else None
     except (OSError, ValueError, json.JSONDecodeError):
         return None
 
 
 def _mode_label(mode: str) -> str:
-    return "纯净账房" if mode == "ledger" else "正常管家模式"
+    return {"ledger": "纯净账房", "automation": "国服本丸", "jp": "日服本丸"}[mode]
 
 
 def _available_port(preferred: int) -> int:

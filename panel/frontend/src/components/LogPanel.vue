@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api } from '../api'
+import { appServer } from '../server'
 import PanelHeader from './PanelHeader.vue'
 import UiIcon from './UiIcon.vue'
 
@@ -94,9 +95,9 @@ async function exportFeedback() {
 }
 function openIssue() { window.open(issueUrl, '_blank', 'noopener,noreferrer') }
 async function scrollEnd() { await nextTick(); if (autoScroll.value) list.value?.scrollTo({ top: list.value.scrollHeight }) }
-async function load() { entries.value = (await api.logs()).logs || []; scrollEnd() }
+async function load() { entries.value = (await api.logs(200, appServer)).logs || []; scrollEnd() }
 function connect() {
-  source = new EventSource('/api/logs/stream')
+  source = new EventSource(api.logStreamUrl(appServer))
   source.onmessage = event => {
     if (!event.data) return
     try {

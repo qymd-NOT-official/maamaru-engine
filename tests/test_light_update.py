@@ -156,13 +156,20 @@ def test_runtime_fingerprint_ignores_base_library_member_order(tmp_path):
     assert light.installed_manifest(roots[0])['runtime'] == light.installed_manifest(roots[1])['runtime']
 
 
-def test_active_task_blocks_update_before_helper_starts(tmp_path):
+@pytest.mark.parametrize("running_port", [8080, 18083])
+def test_active_task_blocks_update_before_helper_starts(running_port):
     import io
     from launcher import app
     api = app.Api()
     api._pending_update = {'version': '1.4.0', 'name': 'maamaru-setup-v1.4.0.exe'}
+
+    def response(url, **kwargs):
+        if url.endswith('/api/app-mode'):
+            return io.BytesIO(b'{"mode":"jp"}')
+        return io.BytesIO(b'{"running":true}' if f':{running_port}/' in url else b'{"running":false}')
+
     with patch.object(app, '_port_alive', return_value=True), \
-            patch.object(app.urllib.request, 'urlopen', return_value=io.BytesIO(b'{"running":true}')), \
+            patch.object(app.urllib.request, 'urlopen', side_effect=response), \
             patch.object(app, 'prepare_apply') as prepare:
         result = api.apply_update()
     assert not result['ok']

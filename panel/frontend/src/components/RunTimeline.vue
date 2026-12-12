@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '../api'
+import { appServer } from '../server'
 import PanelHeader from './PanelHeader.vue'
 import PixelControl from './PixelControl.vue'
 import { formatClock, formatDuration, parseRun, parseRuns, scriptLabel } from './runTimeline'
@@ -109,7 +110,7 @@ function push(entry: LogEntry) {
 
 async function loadHistory() {
   try {
-    const data = await api.dataRuns(15)
+    const data = await api.dataRuns(15, undefined, undefined, undefined, undefined, appServer)
     history.value = data.items || []
   } catch { /* 结算记录拉不到不挡时间线 */ }
 }
@@ -127,7 +128,7 @@ async function pickRun(runId: string) {
   pinned.value = { runId, fromHistory: true, script: option.script }
   loadingHistoryLines.value = true
   try {
-    const data = await api.logsForRun(runId)
+    const data = await api.logsForRun(runId, BUFFER_LIMIT, appServer)
     historyLines.value = (data.logs || []) as LogEntry[]
     historyNote.value = !historyLines.value.length
   } catch { historyNote.value = true } finally { loadingHistoryLines.value = false }
@@ -139,14 +140,14 @@ async function scrollBottom() {
 }
 
 async function load() {
-  const data = await api.logs(2000)
+  const data = await api.logs(2000, appServer)
   for (const entry of data.logs || []) push(entry as LogEntry)
   await loadHistory()
   scrollBottom()
 }
 
 function connect() {
-  source = new EventSource('/api/logs/stream')
+  source = new EventSource(api.logStreamUrl(appServer))
   source.onmessage = event => {
     if (!event.data) return
     try {

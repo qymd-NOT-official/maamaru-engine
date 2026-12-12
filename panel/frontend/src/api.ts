@@ -44,7 +44,7 @@ export const api = {
   saveHonmaruNote: (body: string, id?: string, server = '') => request<{ note: HonmaruNote }>(`/api/honmaru-home/notes${id ? `/${encodeURIComponent(id)}` : ''}?server=${server}`, {
     method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body }),
   }),
-  appMode: () => request<{ mode: 'automation' | 'ledger'; automation_enabled: boolean }>('/api/app-mode'),
+  appMode: () => request<{ mode: 'automation' | 'ledger' | 'jp'; automation_enabled: boolean }>('/api/app-mode'),
   scripts: (server = '') => request<ScriptsResponse>(`/api/scripts${server ? `?server=${encodeURIComponent(server)}` : ''}`),
   gameplaySettings: (script: string) => request<{ info: ScriptInfo; params: ScriptParams }>(`/api/gameplay-settings/${encodeURIComponent(script)}`),
   saveGameplaySettings: (script: string, params: ScriptParams) => request<{ params: ScriptParams }>(`/api/gameplay-settings/${encodeURIComponent(script)}`, {
@@ -109,7 +109,7 @@ export const api = {
   saveBackdrop: (backdrop: string, server = '') => request<{ ok: boolean }>(`/api/saved-settings${server ? `?server=${encodeURIComponent(server)}` : ''}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ backdrop }),
   }),
-  run: (script: string, params: ScriptParams) => request<{ ok: boolean; run_id?: string; workflow?: WorkflowIdentity | null }>('/api/scripts/run', {
+  run: (script: string, params: ScriptParams, server = '') => request<{ ok: boolean; run_id?: string; workflow?: WorkflowIdentity | null }>(`/api/scripts/run${server ? `?server=${server}` : ''}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ script, params }),
@@ -121,7 +121,7 @@ export const api = {
     method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(record),
   }),
   deleteCustomFormation: (id: string, server = '') => request<{ ok: boolean }>(`/api/custom-formations/${encodeURIComponent(id)}?server=${server}`, { method: 'DELETE' }),
-  stop: () => request<{ ok: boolean }>('/api/scripts/stop', { method: 'POST' }),
+  stop: (server = '') => request<{ ok: boolean }>(`/api/scripts/stop${server ? `?server=${server}` : ''}`, { method: 'POST' }),
   stopToday: () => request<{ ok: boolean; message: string }>('/api/today/stop', { method: 'POST' }),
   stopExpeditions: () => request<{ ok: boolean; message: string }>('/api/expedition-stop', { method: 'POST' }),
   workflows: () => request<{ presets: WorkflowPreset[] }>('/api/workflows'),
@@ -238,8 +238,9 @@ export const api = {
   addGameplayGoal: (value: Record<string, unknown>) => request<{ ok: boolean; goal: any; estimate: any }>('/api/planning/gameplay-goal', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),
   }),
-  logs: (limit = 200) => request<{ logs: any[] }>(`/api/logs?limit=${limit}`),
-  logsForRun: (runId: string, limit = 3000) => request<{ logs: any[] }>(`/api/logs?run_id=${encodeURIComponent(runId)}&limit=${limit}`),
+  logs: (limit = 200, server = '') => request<{ logs: any[] }>(`/api/logs?limit=${limit}&server=${server}`),
+  logsForRun: (runId: string, limit = 3000, server = '') => request<{ logs: any[] }>(`/api/logs?run_id=${encodeURIComponent(runId)}&limit=${limit}&server=${server}`),
+  logStreamUrl: (server: string) => `/api/logs/stream?server=${server}`,
   configLists: (server = '') => request<Record<string, string[]>>(`/api/config-lists${server ? `?server=${encodeURIComponent(server)}` : ''}`),
   swords: () => request<{ swords: Array<{ id: string; name: string; name_zh: string; type: string }> }>('/api/swords'),
   /** 活动开幕参谋：平铺活动字段 + 敌方快枪开关，简报由国服刀帐现场生成 */

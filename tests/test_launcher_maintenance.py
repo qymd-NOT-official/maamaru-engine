@@ -73,24 +73,36 @@ class LauncherMaintenanceTests(unittest.TestCase):
         self.assertFalse(app.Api().start("ledger")["ok"])
         self.assertNotEqual(maamaru_app.LEDGER_PORT, maamaru_app.AUTOMATION_PORT)
 
-    def test_panel_can_return_to_the_same_launcher_window(self):
-        window = Mock()
-        thread = Mock()
-        with patch.object(app.webview, "windows", [window]), \
-                patch.object(app.threading, "Thread", return_value=thread) as thread_factory, \
-                patch.object(app.time, "sleep"):
-            result = app.Api().return_to_launcher()
-            thread_factory.call_args.kwargs["target"]()
+    def test_cn_and_jp_open_in_separate_windows_and_return_to_launcher(self):
+        launcher = Mock()
+        windows = [launcher]
+        api = app.Api()
+        api._launcher_window = launcher
 
-        self.assertTrue(result["ok"])
-        thread.start.assert_called_once_with()
-        window.resize.assert_called_once_with(1080, 720)
-        loaded_html = window.load_html.call_args.args[0]
-        self.assertIn("まあ丸", loaded_html)
-        self.assertNotIn("__ICON_URI__", loaded_html)
-        panel_source = (app._project_root() / "panel" / "frontend" / "src" / "App.vue").read_text(encoding="utf-8")
-        self.assertIn("返回启动器", panel_source)
-        self.assertIn("return_to_launcher", panel_source)
+        def create_window(*args, **kwargs):
+            window = Mock()
+            windows.append(window)
+            return window
+
+        def panel_mode(port):
+            return "jp" if port == app._JP_PANEL_PORT else "automation"
+
+        with patch.object(app.webview, "windows", windows), \
+                patch.object(app.webview, "create_window", side_effect=create_window) as create, \
+                patch.object(app, "_panel_mode", side_effect=panel_mode):
+            self.assertTrue(api.start("jp")["ok"])
+            self.assertTrue(api.start("automation")["ok"])
+            self.assertTrue(api.start("jp")["ok"])
+            self.assertTrue(api.return_to_launcher()["ok"])
+
+        self.assertEqual(len(windows), 3)
+        self.assertEqual([call.args[1] for call in create.call_args_list], [
+            f"http://127.0.0.1:{app._JP_PANEL_PORT}/?server=jp",
+            f"http://127.0.0.1:{app._CN_PANEL_PORT}",
+        ])
+        launcher.show.assert_called_once_with()
+        launcher.load_html.assert_not_called()
+        windows[1].show.assert_called_once_with()
 
     def test_ledger_port_falls_back_when_preferred_is_occupied(self):
         with patch.object(app.socket, "socket", wraps=app.socket.socket):
@@ -109,13 +121,16 @@ class LauncherMaintenanceTests(unittest.TestCase):
                 patch.object(server, "configure_app_mode") as configure_mode:
             maamaru_app._run_server(port=18082, ledger_mode=True)
             maamaru_app._run_server(port=8080, ledger_mode=False)
+            maamaru_app._run_server(port=18083, jp_mode=True)
             self.assertEqual(os.environ["MAAMARU_LEDGER_MODE"], "1")
 
         self.assertEqual(
             [call.args[0] for call in configure_mode.call_args_list],
-            [True, False],
+            [True, False, False],
         )
-        self.assertEqual(uvicorn_run.call_count, 2)
+        self.assertEqual([call.kwargs["jp_mode"] for call in configure_mode.call_args_list],
+                         [False, False, True])
+        self.assertEqual(uvicorn_run.call_count, 3)
 
     def test_non_maamaru_service_is_not_accepted_as_panel(self):
         with patch.object(app.urllib.request, "urlopen", side_effect=OSError):
