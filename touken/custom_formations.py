@@ -378,7 +378,8 @@ def resolve_formation_slots(record: dict, candidate_pool: dict | None = None) ->
 
 
 def apply_formation_preset_stream(agent, record: dict,
-                                  candidate_pool: dict | None = None, *, preserve_unselected=False):
+                                  candidate_pool: dict | None = None, *, preserve_unselected=False,
+                                  allow_cross_team=False, reserved=()):
     """所有玩法/远征/任务流共用的套预设入口。"""
     prepared = resolve_formation_slots(record, candidate_pool=candidate_pool)
     if not prepared.get("ok"):
@@ -388,7 +389,9 @@ def apply_formation_preset_stream(agent, record: dict,
     return (yield from agent.apply_preset_formation_stream(
         int(record["target_team"]), prepared["slots"],
         str(record.get("name") or "部队预设"),
-        **({"preserve_unselected": True} if preserve_unselected else {})))
+        **({"preserve_unselected": True} if preserve_unselected else {}),
+        **({"allow_cross_team": True, "reserved": reserved}
+           if allow_cross_team is True and not preserve_unselected else {})))
 
 
 def persist_client_slots(record: dict, resolved: dict) -> bool:
@@ -414,7 +417,8 @@ def persist_client_slots(record: dict, resolved: dict) -> bool:
 
 
 def apply_formation_preset_by_id_stream(agent, preset_id: str,
-                                        expected_team: int | None = None, *, confirmed_slots=None):
+                                        expected_team: int | None = None, *, confirmed_slots=None,
+                                        allow_cross_team=False, reserved=()):
     """按保存 id 套预设；远征和任务流共用，删除/错队都在点击前拒绝。"""
     record = find_formation(load_formations(), str(preset_id or ""))
     if record is None:
@@ -428,4 +432,5 @@ def apply_formation_preset_by_id_stream(agent, preset_id: str,
         yield "[部队预设] ✗ 预设的位置有变动，请重新确认后再套用，没有动游戏"
         return False
     return (yield from apply_formation_preset_stream(
-        agent, record, preserve_unselected=confirmed_slots is not None))
+        agent, record, preserve_unselected=confirmed_slots is not None,
+        allow_cross_team=allow_cross_team, reserved=reserved))

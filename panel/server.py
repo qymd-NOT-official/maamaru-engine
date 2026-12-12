@@ -28,6 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 
 from . import activity_automation
+from .formation_workflow import CROSS_TEAM
 from .log_store import get_store
 from .honmaru_home import create_home_router
 from .template_lab import create_template_lab_router
@@ -1763,10 +1764,10 @@ def _build_jp_formation_preset(config_path, params):
 
 
 register_script("jp-formation-preset", "日服套用部队预设",
-                "只换入未编队且能唯一确认的成员。空位保持原样，刀装和宝物只记录计划。",
+                "默认只换入未编队成员。开启跨队后可从待命队调人。未指定的位置保持原样，刀装和宝物只记录计划。",
                 _build_jp_formation_preset,
                 params=[{"key": "preset_id", "type": "select", "label": "部队预设",
-                         "options": [], "default": ""}], hidden=True, server="jp")
+                         "options": [], "default": ""}, CROSS_TEAM], hidden=True, server="jp")
 
 
 def _build_jp_daily(config_path, params):
@@ -2384,7 +2385,7 @@ def _jp_preset_scripts(scripts):
         options.extend([selection_key(f), f"{f['name']}（部队{_TEAM_CN[f['target_team']]}）"]
                        for f in load_formations("jp"))
         info = scripts["jp-formation-preset"]
-        info["params"] = [{**info["params"][0], "options": options}]
+        info["params"] = [{**info["params"][0], "options": options}, *info["params"][1:]]
     return scripts
 
 

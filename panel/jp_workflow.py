@@ -45,7 +45,14 @@ def plan(params, scripts):
 
 
 def run(steps, config_path, registry):
+    from .formation_workflow import reservations
+    try:
+        reserved = reservations([(s, p) for s, _, p in steps], registry, jp=True)
+    except ValueError as exc:
+        raise FlowAborted(str(exc)) from exc
     for number, (script, label, settings) in enumerate(steps, 1):
+        if number - 1 in reserved:
+            settings = {**settings, "_reserved": reserved[number - 1]}
         step = f"第{number}/{len(steps)}步 {label}"
         yield f"[日服工作流] {step}"
         try:

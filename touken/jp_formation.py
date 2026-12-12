@@ -105,8 +105,8 @@ _EQUIP_FILL_TEMPLATES = (
 FORMATION_TEAM_TAB_OFFSETS = {
     1: (97, 59), 2: (222, 59), 3: (347, 59), 4: (472, 59), 5: (597, 59),
 }
-# 成员行「入替」「装備」按钮中心：行距 95，行 1 中心 y=+120。
-FORMATION_ROW_DY = 95
+# 成员行「入替」「装備」按钮中心：行距 103，行 1 中心 y=+120。
+FORMATION_ROW_DY = 103  # 日服运行帧 1508×1003，入替按钮中心 y=261..776
 FORMATION_ROW_Y0 = 120
 IREKAE_DX = 1099          # 入替（队内换人 → 选刀列表）
 EQUIP_DX = 1007           # 装備（成员装备面板）
@@ -341,8 +341,12 @@ def _picker_numbers(image, y):
 def _available_row(image, y):
     # 所属部队列必须空白，決定按钮必须可用，防止误抽其他部队成员。
     badge = np.asarray(image.crop((127, y-71, 152, y+7)).convert('RGB'))
+    return badge.min() > 170 and _enabled_button(image, y)
+
+
+def _enabled_button(image, y):
     button = np.asarray(image.crop((1338, y-57, 1390, y)).convert('RGB'))
-    return badge.min() > 170 and ((button[:, :, 0] > 180) &
+    return ((button[:, :, 0] > 180) &
                                   (button[:, :, 2] < 90)).mean() > .55
 
 
@@ -350,7 +354,8 @@ def _picker_candidate(image, name, target):
     if not _picker_title(image):
         raise jp_sally.SallyStop('选刀列表已变化，停止换人')
     hits = []
-    for text, score, cx, cy in jp_ocr.read_tokens(image.crop(PICKER_LIST_ROI)):
+    tokens = jp_ocr.read_tokens(image.crop(PICKER_LIST_ROI))
+    for text, score, cx, cy in tokens:
         y = round(cy + PICKER_LIST_ROI[1])
         if text.strip() != name or not 60 < cx < 295 or not 295 <= y <= 814:
             continue
@@ -366,7 +371,17 @@ def _picker_candidate(image, name, target):
                 continue
             if row_evidence_gaps(row, target, PICKER_FIELDS):
                 raise jp_sally.SallyStop('同名刀的数值未读齐，停止换人')
-            if not _available_row(image, y):
+            if target.get('source'):
+                team, slot = target['source']
+                digits = '〇一二三四五六'
+                badge = digits[team] + 'ノ' + digits[slot]
+                column = image.crop((108, 214, 196, 830))
+                labels = [label for label, confidence, x, by in jp_ocr.read_tokens(column)
+                          if 20 < x < 44 and abs(by + PICKER_LIST_ROI[1] - y + 32) < 18
+                          and confidence >= .88]
+                if labels != [badge] or not _enabled_button(image, y):
+                    raise jp_sally.SallyStop(f'未确认所属位置{badge}或決定按钮')
+            elif not _available_row(image, y):
                 raise jp_sally.SallyStop('未确认该行未编队且可选，停止换人')
         hits.append(y)
     if len(hits) > 1:
@@ -384,7 +399,8 @@ def _picker_pick(nav, name: str, *, verify_row=False, target=None):
             found_y = _picker_candidate(image, name, target)
             if found_y is not None:
                 current = nav.device.screenshot(force=True)
-                box = (125, found_y-81, 1395, found_y+14)
+                # 头像会播放特效。两帧都核对名字、队号与数值，静止区另做逐像素核验。
+                box = (425, found_y-81, 1395, found_y+14)
                 if (_picker_candidate(current, name, target) != found_y
                         or current.crop(box).tobytes() != image.crop(box).tobytes()):
                     raise jp_sally.SallyStop('选刀列表未停稳或目标行不完整，停止换人')

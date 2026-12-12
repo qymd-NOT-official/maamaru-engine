@@ -8,6 +8,7 @@ import time
 
 from . import custom_formations, jp_browser, jp_formation, jp_game_device, jp_party
 from . import jp_vision, sword_db
+from .formation_plan import Conflict, Move, plan_moves
 from .flow_control import FlowAborted
 from .jp_sally import SallyStop
 from .jp_sortie import JpSortie
@@ -36,6 +37,8 @@ def _teams(payload):
         for slot, entry in slots.items():
             if slot not in ('1', '2', '3', '4', '5', '6') or not isinstance(entry, dict):
                 raise SallyStop('部队位置不明确')
+            if 'serial_id' not in entry:
+                raise SallyStop('部队成员编号缺失')
             serial = entry.get('serial_id')
             if serial is None:
                 continue
@@ -45,7 +48,7 @@ def _teams(payload):
     return assignments
 
 
-def _plan(preset, payload):
+def _plan(preset, payload, *, allow=False, reserved=()):
     team = preset['target_team']
     if jp_party.party_status(payload, team) != 1:
         raise SallyStop(f'第{team}部队未确认待命，不能套用预设')
@@ -82,8 +85,6 @@ def _plan(preset, payload):
         desired.add(catalog)
         if current.get((team, int(key))) == serial:
             continue
-        if serial in current.values():
-            raise SallyStop(f'{name}已在其他位置，不自动调位或拆队')
         candidates = by_name[name]
         target = candidates[serial]
         if len(candidates) > 1:
@@ -94,7 +95,19 @@ def _plan(preset, payload):
                 raise SallyStop(f'第{team}部队{key}号位的{name}（{summary}）有同名刀无法区分，'
                                 '请在游戏中确认并手动放到该位置，再重新套用预设')
         changes.append((int(key), serial, name, target))
-    return current, changes
+    ready = {i for i in range(1, 6) if jp_party.party_status(payload, i) == 1}
+    try:
+        moves = plan_moves(current, team, {s: v for s, v, _, _ in changes}, ready,
+                           allow=allow, reserved=reserved)
+    except Conflict as exc:
+        raise SallyStop(str(exc)) from exc
+    rows = {v: (name, target) for _, v, name, target in changes}
+    ordered = []
+    for move in moves:
+        name, target = rows[move.serial]
+        ordered.append((move.dest[1], move.serial, name,
+                        dict(target, source=move.source, destination=move.dest[0])))
+    return current, ordered
 
 
 def _refresh(nav, watch):
@@ -104,15 +117,26 @@ def _refresh(nav, watch):
     latest = nav._await_party_data(watch, after=started)
     if not latest:
         raise SallyStop('未读到本次结成的名单，已停止，请确认当前部队')
+    party = latest[1].get('party')
+    if not isinstance(party, dict) or any(
+            not isinstance(party.get(str(i)), dict)
+            or not isinstance(party[str(i)].get('slot'), dict)
+            or len(party[str(i)]['slot']) != 6 for i in range(1, 6)):
+        raise SallyStop('本次结成未读齐五支部队的位置，已停止')
     return latest[1]
 
 
-def apply_preset(nav, watch, preset):
-    team = preset['target_team']
-    current, changes = _plan(preset, _refresh(nav, watch))
-    while changes:
-        slot, serial, name, target = changes[0]
-        nav.log(f'[日服编队] 第{team}部队{slot}号位换入{name}')
+def apply_preset(nav, watch, preset, *, allow=False, reserved=()):
+    fresh = _refresh(nav, watch)
+    current, changes = _plan(preset, fresh, allow=allow, reserved=reserved)
+    for slot, serial, name, target in changes:
+        team = target['destination']
+        source = target['source']
+        if (jp_party.party_status(fresh, team) != 1 or
+                source and jp_party.party_status(fresh, source[0]) != 1):
+            raise SallyStop('部队待命状态已变化，请重新套用预设')
+        origin = f'（来自第{source[0]}部队{source[1]}号位）' if source else ''
+        nav.log(f'[日服编队] 第{team}部队{slot}号位换入{name}{origin}')
         jp_formation._ensure_team_tab(nav, team)
         jp_formation._open_picker(nav, slot)
         try:
@@ -120,11 +144,14 @@ def apply_preset(nav, watch, preset):
         except SallyStop as exc:
             raise SallyStop(f'第{team}部队{slot}号位的{name}（{jp_formation.describe_identity(target)}）'
                             f'未确认。{exc}。请核对游戏中的成员后再试') from exc
-        expected = {**current, (team, slot): serial}
+        expected = Move((team, slot), serial, source).after(current)
         fresh = _refresh(nav, watch)
         if _teams(fresh) != expected:
             raise SallyStop('换人后部队与预期不符，已停止，请检查游戏里的部队')
-        current, changes = _plan(preset, fresh)
+        current = expected
+    team = preset['target_team']
+    if _plan(preset, fresh)[1]:
+        raise SallyStop('指定位置仍有差异，已停止')
     nav._go_home()
     nav.log(f'[日服编队] 第{team}部队的指定成员已全部核对，装备保持原样')
 
@@ -141,7 +168,9 @@ def run_script(config_path=None, params=None):
     try:
         with jp_game_device.JpGameDevice(jp_browser.JpBrowser()) as device:
             with jp_party.PartyWatch(formation_only=True) as watch:
-                apply_preset(JpSortie(device), watch, preset)
+                apply_preset(JpSortie(device), watch, preset,
+                             allow=params.get('allow_cross_team') is True,
+                             reserved=params.get('_reserved', ()))
     except (jp_party.PartyWatchError, jp_vision.TemplateNotFound, SallyStop) as exc:
         raise FlowAborted(f'{exc}；已完成的换人会保留') from exc
     yield from ()

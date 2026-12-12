@@ -129,3 +129,39 @@ def identity_unique(events, serial, after):
                 return False
         return True
     return False
+
+
+def formation_snapshot(events, now):
+    """仅用最近的完整编队，合并随后确认的换人结果。"""
+    from .formation_plan import Conflict
+    facts = sword_facts(events)
+    current, ready = {}, set()
+    for key, members in facts["parties"].items():
+        team = int(key)
+        if party_home(events, team, now=now) is True:
+            ready.add(team)
+        for index in range(1, 7):
+            slot = str(index)
+            if slot not in members or not 0 <= now - facts["slot_times"][key][slot] <= 300:
+                raise Conflict(f"未读齐第{team}部队当前成员，请重新进入编队")
+            value = members[slot]
+            if value not in (None, 0, "0"):
+                current[team, index] = str(value)
+    return current, ready
+
+
+def formation_moves(events, now, team, slots, allow, reserved):
+    from .formation_plan import Conflict, plan_moves
+    current, ready = formation_snapshot(events, now)
+    desired = {}
+    for key, entry in slots.items():
+        serial = str(entry.get("observation_id") or "").removeprefix("youzu:")
+        desired[int(key)] = serial
+        if current.get((team, int(key))) == serial:
+            continue
+        target = identity_target(events, serial, now - 300)
+        if (not target or target["sword_catalog_id"] != entry.get("sword_catalog_id")
+                or target["level"] is None or target["tou_level"] is None
+                or not identity_unique(events, serial, now - 300)):
+            raise Conflict(f"第{team}部队{key}号位身份不明确，请先在游戏里放好这一振")
+    return current, plan_moves(current, team, desired, ready, allow=allow, reserved=reserved)

@@ -27,6 +27,8 @@ import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .formation_workflow import CROSS_TEAM, reservations
+
 from touken.flows.report_judge import (
     _equip_warning_status,
     _is_fail,
@@ -300,14 +302,18 @@ _stream_node("snapshot", "库存快照", "拍一次完整家底刷新看板", "c
 def _run_apply_formation_preset(agent, params, config_path):
     from touken.custom_formations import apply_formation_preset_by_id_stream
     preset_id = str((params or {}).get("preset_id") or "")
-    yield from apply_formation_preset_by_id_stream(agent, preset_id)
+    applied = yield from apply_formation_preset_by_id_stream(
+        agent, preset_id, allow_cross_team=params.get("allow_cross_team") is True,
+        reserved=params.get("_reserved", ()))
+    if not applied:
+        yield "✗ 部队预设未完成，停止工作流"
 
 
 _node("apply_formation_preset", "套用部队预设",
       "把保存好的成员套到目标部队；整套开工前先检查刀账和同位冲突，没套完就停。后面再接出阵或远征。",
       "battle", _run_apply_formation_preset,
       params=[{"key": "preset_id", "type": "select", "label": "部队预设",
-               "options": [], "default": ""}])
+               "options": [], "default": ""}, CROSS_TEAM])
 
 
 # ── 收尾 ──
@@ -696,6 +702,11 @@ def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
         raise WorkflowError("等待记录与任务流不一致，不能猜着续跑，请重新安排")
     if resume and report and not expedition_resume and not failure_resume:
         report[-1] = (report[-1][0], "✓ 等待结束，已继续")
+    plan_start = start
+    try:
+        reserved = reservations([(n["type"], n["params"]) for n in plan[start:]], NODE_REGISTRY)
+    except ValueError as exc:
+        raise WorkflowError(str(exc)) from exc
     if expedition_resume or failure_resume:
         ok, _ = yield from _run_node(NODE_REGISTRY["boot_emulator"], None, {}, config_path)
         if not ok:
@@ -759,6 +770,8 @@ def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
         except Exception:
             pass
         node_params = node["params"]
+        if node["type"] == "apply_formation_preset":
+            node_params = {**node_params, "_reserved": reserved.get(i - plan_start, ())}
         if expedition_resume and i == start and remaining is not None:
             node_params = {**node_params, **{key: remaining for key in _count_keys(node)}}
             if node['type'] == 'osaka':
@@ -792,7 +805,7 @@ def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
             # 游戏已关、远征接班（必须交还控制权）没有现场可收拾，直接停；
             # 其余先试着导航回本丸——回得去说明现场干净，后续积木继续跑
             # （这块照记翻车）；回不去才是真失控，收摊。
-            recoverable = (node["type"] != "login" and not game_closed
+            recoverable = (node["type"] not in ("login", "apply_formation_preset") and not game_closed
                            and agent is not None and not interrupted
                            and getattr(agent, '_preserve_game_scene', False) is not True)
             if recoverable:

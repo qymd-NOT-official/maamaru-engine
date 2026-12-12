@@ -818,7 +818,8 @@ class FormationEditorMixin:
 
     def ensure_team_member_stream(self, team_no, slot_no, target,
                                   entry_context="auto",
-                                  match_fields=None, max_pages=None, mutable_slots=None):
+                                  match_fields=None, max_pages=None, mutable_slots=None,
+                                  expected_formation=None):
         """把部队 team_no(1~5) 的 slot_no(1~6) 换成明确目标。
 
         entry_context:
@@ -1020,6 +1021,17 @@ class FormationEditorMixin:
                                 entry_shell=shell, before=slot_before,
                                 team_before=team_before)
 
+        if expected_formation is not None:
+            from ..formation_plan import Conflict
+            from ..selection_identity import client_events, formation_snapshot
+            try:
+                actual, ready = formation_snapshot(client_events(self.device), time.time())
+                source = next((t for (t, _), v in actual.items() if v == str(client_serial)), None)
+                if actual != expected_formation or team_no not in ready or source and source not in ready:
+                    raise Conflict("部队或待命状态已变化，未点决定，请重新套用")
+            except Conflict as exc:
+                yield f"[编队] {exc}"
+                return self._finish(UNAVAILABLE, team_no, slot_no, tgt, str(exc), entry_shell=shell)
         selected_at = time.time() - 1
         self.device.click(Point(_DECIDE_X, row["y"] + _DECIDE_DY))
         if not self._wait_list_closed():
@@ -1052,11 +1064,12 @@ class FormationEditorMixin:
                             pages_scanned=len(pages))
 
     def apply_preset_formation_stream(self, team_no: int, slots: dict,
-                                      name: str = "预设编队", *, preserve_unselected=False):
+                                      name: str = "预设编队", *, preserve_unselected=False,
+                                      allow_cross_team=False, reserved=()):
         """把预设编队套到游戏内部队 team_no(1~5)：逐槽 ensure 换人。
 
         导航到编队页并核对当前游戏里的目标队，不根据历史派遣记录拦截。
-        按槽位号升序逐槽 ensure（entry_context="formation"）。任何一槽结果
+        明确编号时先排好顺序，再逐槽 ensure（entry_context="formation"）。任何一槽结果
         不是 changed/already_correct 就停，按已经确认的换人成果汇报，
         不还原、不装绿。
         Returns（yield from 接）: True 全部落妥 / False 没应用完。
@@ -1077,17 +1090,48 @@ class FormationEditorMixin:
         time.sleep(1.5)
 
         changed = already = 0
-        for slot_key in sorted(slots, key=_slot_no):
-            slot_no = _slot_no(slot_key)
+        from ..formation_plan import Conflict
+        from ..selection_identity import client_events, formation_moves, formation_snapshot
+        exact = all(isinstance(row, dict) and
+                    re.fullmatch(r"youzu:\d+", str(row.get("observation_id"))) and
+                    row.get("selection_policy") != "locked_highest_level" for row in slots.values())
+        if allow_cross_team and (not exact or preserve_unselected):
+            yield "[预设编队] ✗ 跨队调人需要明确指定每一振，请更新刀账后重试"
+            return False
+        if exact and not preserve_unselected:
+            try:
+                current, moves = formation_moves(client_events(self.device), time.time(),
+                                                 team_no, slots, allow_cross_team, reserved)
+            except Conflict as exc:
+                yield f"[预设编队] ✗ {exc}，预设没应用完"
+                return False
+            by_serial = {row["observation_id"][6:]: key for key, row in slots.items()}
+            already = len(slots) - sum(m.dest[0] == team_no for m in moves)
+            steps = [(m.dest[0], m.dest[1], by_serial[m.serial], m) for m in moves]
+        else:
+            steps = [(team_no, _slot_no(k), k, None) for k in sorted(slots, key=_slot_no)]
+        for dest, slot_no, slot_key, move in steps:
             # 选择列表没有形态直读通道（行 form 恒 None）：预设槽位里的
             # form_status 是档案结论，放进 match_fields 只会让每行都背上
             # 证据缺口而必判 ambiguous。收窄到列表真正能出示证据的字段；
             # 同名多振靠等级拉开，等级也拉不开就如实 ambiguous 停下。
             result = yield from self.ensure_team_member_stream(
-                team_no, slot_no, slots[slot_key], entry_context="formation",
+                dest, slot_no, slots[slot_key], entry_context="formation",
                 match_fields=("name", "level"),
-                mutable_slots=set(slots) if preserve_unselected else None)
+                mutable_slots=set(slots) if preserve_unselected else None,
+                expected_formation=current if move else None)
             verdict = result.get("result") if isinstance(result, dict) else None
+            if move and verdict in (ALREADY_CORRECT, CHANGED):
+                current = move.after(current)
+                try:
+                    actual, ready = formation_snapshot(client_events(self.device), time.time())
+                    if actual != current or dest not in ready or (move.source and move.source[0] not in ready):
+                        raise Conflict("换人后部队与预期不符，请核对编队")
+                except Conflict as exc:
+                    yield f"[预设编队] ✗ {exc}，预设没应用完"
+                    return False
+                if dest != team_no:
+                    continue
             if verdict == ALREADY_CORRECT:
                 already += 1
                 continue

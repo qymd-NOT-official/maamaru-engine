@@ -221,3 +221,45 @@ def test_recheck_changed_stats_cannot_click(monkeypatch):
     with pytest.raises(SallyStop, match='未停稳'):
         editor._picker_pick(nav, '今剣', verify_row=True, target=target)
     nav.device.click.assert_not_called()
+
+
+def test_cross_team_verifies_both_teams(monkeypatch):
+    initial = _data(10)
+    initial['party']['2']['slot']['6'] = {'serial_id': 11}
+    picker = Mock()
+    monkeypatch.setattr(editor, '_ensure_team_tab', Mock())
+    monkeypatch.setattr(editor, '_open_picker', Mock())
+    monkeypatch.setattr(editor, '_picker_pick', picker)
+    monkeypatch.setattr(presets, '_refresh', Mock(side_effect=[initial, _data(10, 11)]))
+    presets.apply_preset(Mock(), None, _preset(), allow=True)
+    assert picker.call_args.kwargs['target']['source'] == (2, 6)
+    monkeypatch.setattr(presets, '_refresh', Mock(side_effect=[initial, _data(10, 11, 13)]))
+    with pytest.raises(SallyStop, match='预期不符'):
+        presets.apply_preset(Mock(), None, _preset(), allow=True)
+
+
+def test_sixth_position_click_hits_button(monkeypatch):
+    nav = Mock()
+    nav.device.screenshot.return_value = Image.new('RGB', (1508, 1003))
+    monkeypatch.setattr(editor, '_label_hit', lambda *_: Mock(nx=103/1508, ny=142/1003))
+    monkeypatch.setattr(editor, '_picker_title', lambda *_: True)
+    monkeypatch.setattr(editor.time, 'sleep', lambda *_: None)
+    editor._open_picker(nav, 6)
+    assert abs(nav.device.click.call_args.args[0].y - 776) <= 2
+
+
+@pytest.mark.parametrize('badge', ['二ノ五', '二ノ六', ''])
+def test_assigned_row_requires_exact_badge(monkeypatch, badge):
+    monkeypatch.setattr(editor, '_picker_title', lambda im: True)
+    monkeypatch.setattr(editor, '_enabled_button', lambda im, y: True)
+    monkeypatch.setattr(editor.jp_ocr, 'read_tokens', lambda im: (
+        [(badge, .98, 32, 60)] if im.width == 88 else [('今剣', .99, 90, 92)]))
+    numbers = {'level': 1, 'tou_level': 4, 'survival_max': 26}
+    monkeypatch.setattr(editor, '_picker_numbers', lambda *_: numbers)
+    target = dict(numbers, source=(2, 6))
+    image = Image.new('RGB', (1508, 1003))
+    if badge == '二ノ六':
+        assert editor._picker_candidate(image, '今剣', target) == 306
+    else:
+        with pytest.raises(SallyStop, match='未确认所属位置'):
+            editor._picker_candidate(image, '今剣', target)

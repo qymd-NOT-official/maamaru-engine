@@ -246,3 +246,33 @@ def test_missing_name_is_recovered_from_same_frame_white_strip():
     assert target['level'] == 98
     assert target['tou_level'] == 9
     assert target['survival_max'] == 43
+
+
+def test_cn_cross_team_requires_recent_complete_ready_source():
+    import pytest
+    from touken.formation_plan import Conflict
+    from touken.selection_identity import formation_moves, formation_snapshot
+    from touken.sword_db import find_game_sword
+    parties = {str(team): {'status': '1', 'slot': {str(n): {'serial_id': None}
+               for n in range(1, 7)}} for team in [1, 2]}
+    parties['2']['slot']['6']['serial_id'] = '123'
+    board = event({'party': parties, 'sword': {'123': {
+        'sword_id': '3', 'level': '35', 'ranbu_level': '9'}}})
+    slots = {'2': {'observation_id': 'youzu:123', 'sword_catalog_id': find_game_sword(3)[0]}}
+    with patch('touken.selection_identity.youzu_log._event_epoch',
+               side_effect=lambda e: e['epoch_test']):
+        current, moves = formation_moves([board], 102, 1, slots, True, ())
+        assert moves[0].source == (2, 6)
+        update = event({'1': {'slot': {'2': {'serial_id': '123'}}},
+                        '2': {'slot': {'6': {'serial_id': None}}}}, '/party/setsword', 103)
+        assert moves[0].after(current) == formation_snapshot([board, update], 104)[0]
+        with pytest.raises(Conflict):
+            formation_moves([board], 102, 1, slots, False, ())
+        with pytest.raises(Conflict):
+            formation_moves([board], 102, 1, slots, True, {2})
+        parties['2']['status'] = '2'
+        with pytest.raises(Conflict):
+            formation_moves([board], 102, 1, slots, True, ())
+        parties['2']['slot'].pop('6')
+        with pytest.raises(Conflict):
+            formation_moves([board], 102, 1, slots, True, ())
