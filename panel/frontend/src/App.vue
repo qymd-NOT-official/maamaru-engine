@@ -27,6 +27,8 @@ import SwordArchivePanel from './components/SwordArchivePanel.vue'
 import { appServer } from './server'
 import type { HomeLayoutEntry, ScriptInfo, ScriptParams, WorkflowPreset, WorkflowIdentity } from './types'
 import JpDailySchedule from './components/JpDailySchedule.vue'
+import JpWorkflow from './components/JpWorkflow.vue'
+import { stepProblem, workflowSteps } from './jpWorkflow'
 
 // 日服入口共用首页、仓库、刀剑和外观设置；不启用国服自动执行。
 // 日服「功能 · 执务台」与国服共用同一条管线：清单来自 /api/scripts?server=jp
@@ -134,17 +136,24 @@ const logTaskLabel = computed(() => running.value
   : dashboardRun.value?.active ? activityTitle(dashboardRun.value) : '')
 
 const taskIcons: Record<string, string> = {
+  'jp-workflow': 'daily.png',
   // 活动任务也必须使用自己的素材，不能临时借用通用出阵图标后一直漏接。
   daily: 'daily.png', raid: 'raid.png', pumpkin: 'pumpkin.png', edocastle: 'edocastle.png', hanafuda: 'hanafuda.png?v=2', sortie: 'sortie.png', yosari: 'yosari.png', osaka: 'digging.png',
   sakura: 'sakura.png', practice: 'practice.png', expedition: 'expedition.png', smith: 'forge.png',
   sugar: 'sugar.png', snapshot: 'snapshot.png', repair: 'repair-tools.png', workflow: 'workflow.svg',
-  'jp-sortie': 'sortie.png', 'jp-expedition': 'expedition.png', 'jp-practice': 'practice.png',
+  'jp-formation-preset': 'practice.png', 'jp-sortie': 'sortie.png', 'jp-expedition': 'expedition.png', 'jp-practice': 'practice.png',
   'jp-expedition-collect': 'expedition.png', 'jp-pumpkin': 'pumpkin.png', 'jp-edocastle': 'edocastle.png',
   'jp-task-rewards': 'daily.png', 'jp-duty': 'digging.png', 'jp-inbox-scan': 'request-token.png',
   'jp-repair': 'repair-tools.png', 'jp-daily': 'daily.png', 'jp-inbox-supplies': 'request-token.png',
 }
 
-const selectedInfo = computed(() => scripts.value[selected.value])
+const selectedInfo = computed(() => {
+  const info = scripts.value[selected.value]
+  if (!info || selected.value !== 'jp-workflow') return info
+  const steps = workflowSteps(params.value[selected.value]?.nodes)
+  const order = steps.map(step => scripts.value[step.script]?.label || '不可用的任务').join(' → ')
+  return { ...info, desc: order ? info.desc + ' ' + order : '请先在玩法设置中添加步骤。' }
+})
 // 常用功能默认清单：后端布局接口不可用时兜底用，顺序与旧版硬编码一致。
 const fallbackHomeOrder = ['daily', 'sortie', 'yosari', 'hyakki', 'kyouka', 'osaka', 'edocastle', 'hanafuda', 'expedition', 'smith', 'pumpkin', 'raid', 'sugar', 'sakura', 'practice', 'snapshot']
 const homeLayoutEntries = ref<HomeLayoutEntry[]>([])
@@ -483,6 +492,9 @@ async function pollStatus() {
       jpMode ? Promise.resolve(null) : api.dashboard(),
     ])
     if (revision !== statusRevision || startingWorkflow.value || workflowPanel.value?.locked) return
+    if (jpMode && state.scripts?.['jp-formation-preset']) {
+      scripts.value['jp-formation-preset'] = state.scripts['jp-formation-preset']
+    }
     dashboardRun.value = dashboard?.running || null
     clock.value = Date.now()
     const wasRunning = running.value
@@ -549,6 +561,15 @@ async function save() {
 
 async function runScript(scriptKey: string) {
   if (running.value || stopping.value || startingScript.value) return
+  if (scriptKey === 'jp-workflow') {
+    const steps = workflowSteps(params.value[scriptKey]?.nodes)
+    const problem = steps.map(step => stepProblem(step, scripts.value)).find(Boolean)
+    if (!steps.length || problem) {
+      tab.value = 'tasks'
+      message.value = problem || '请先添加步骤'
+      return
+    }
+  }
   const info = scripts.value[scriptKey]
   if (!info) {
     message.value = '这个任务目前不能启动'
@@ -862,8 +883,19 @@ watch(tab, value => {
         <p v-if="message" class="toast" role="status" @click="message = ''">{{ message }}</p>
       </section>
       <section v-else ref="contentEl" class="content">
+        <JpWorkflow
+          v-if="selected === 'jp-workflow' && selectedInfo"
+          :scripts="scripts"
+          :model-value="params[selected] || {}"
+          :running="running && current === selected"
+          :busy="running || !!startingScript || stopping"
+          @update:model-value="params[selected] = $event"
+          @save="save"
+          @run="runScript(selected)"
+          @stop="stop"
+        />
         <TaskForm
-          v-if="selectedInfo"
+          v-else-if="selectedInfo"
           :script-key="selected"
           :info="selectedInfo"
           :model-value="params[selected] || {}"

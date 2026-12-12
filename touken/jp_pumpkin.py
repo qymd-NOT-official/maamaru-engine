@@ -431,8 +431,9 @@ def run_script(config_path=None, params: dict | None = None):
     try:
         with jp_game_device.JpGameDevice(jp_browser.JpBrowser()) as device:
             host = JpPumpkin(device, normalized)
-            for msg in host.pumpkin_stream():
-                print(msg, flush=True)
+            completed = yield from host.pumpkin_stream()
+            if completed is not True:
+                raise FlowAborted('日服南瓜未确认完成，已停止')
     except jp_vision.TemplateNotFound as exc:
         raise FlowAborted(str(exc)) from exc
     except jp_sally.SallyStop as exc:

@@ -215,8 +215,7 @@ class BattleMixin:
 
     def _save_team_record(self, cfg: dict, record_no: int = 1) -> bool:
         """把当前出阵部队保存到固定记录；目前产品只使用记录一。"""
-        from ..expedition_sakura import pending_restore
-        if pending_restore() and not getattr(self, '_expedition_sakura_active', False):
+        if self._pending_expedition_restore():
             return False
         record = self.config.get("team_select", {}).get("team_record", {})
         if not self._open_team_record():
@@ -731,6 +730,10 @@ class BattleMixin:
 
     # ==================== 通用安全出阵链 ====================
 
+    def _pending_expedition_restore(self):
+        from ..expedition_sakura import pending_restore
+        return pending_restore() and not getattr(self, '_expedition_sakura_active', False)
+
     def _safe_depart_stream(self, cfg: dict, team_no: int, tag: str,
                             repair_threshold: str = "light",
                             auto_equip: bool = False,
@@ -771,8 +774,7 @@ class BattleMixin:
         # 调用方已经通过 _wait_for_team_select 确认进入部队选择页，并在
         # 启动时检查过部队坐标。_pick_team 只负责按坐标点两次，本身无法
         # 观察游戏是否真的选中；不要把它的返回值冒充真机选队验证。
-        from ..expedition_sakura import pending_restore
-        if pending_restore() and not getattr(self, '_expedition_sakura_active', False):
+        if self._pending_expedition_restore():
             yield f'{tag} ✗ 远征补花队伍尚未恢复，绝不出阵，请先执行远征管理'
             return False, team_record_saved
         self._pick_team(team_no)
@@ -974,7 +976,8 @@ class BattleMixin:
             return False, team_record_saved
         return True, team_record_saved
 
-    def _confirm_departure(self, cfg: dict, *, text_prompt: dict | None = None) -> bool:
+    def _confirm_departure(self, cfg: dict, *, text_prompt: dict | None = None,
+                           verify_direct=None) -> bool:
         """通用出阵二次确认：认弹窗标题后点确认按钮。
 
         已用专属标题确认弹窗后，模板失配时才允许点实测坐标兜底
@@ -983,6 +986,9 @@ class BattleMixin:
         必须读到按钮文字，不允许退回旧坐标。
         text_prompt 用于限定区域正文确认页，同样必须先认文字再点目标。
         """
+        # 直接进入地图的玩法只验收行军画面，绝不能把警告当作出阵确认。
+        if verify_direct is not None:
+            return verify_direct() is True
         prompt = cfg.get("confirm_ui", {})
         for _ in range(10):
             self.device.screenshot(force=True)

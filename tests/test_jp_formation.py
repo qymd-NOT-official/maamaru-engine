@@ -642,3 +642,22 @@ def test_swap_members_stops_without_scratch(monkeypatch):
     snapshot = _dance_snapshot()
     with pytest.raises(jp_sally.SallyStop, match='空格部队'):
         jp_formation._swap_members(nav, 1, 2, snapshot, FakeWatch())
+
+
+@pytest.mark.parametrize('header,count,selected,empty,accepted', [
+    ('刀装', '×8', True, True, True),
+    ('馬', '×8', True, True, False),
+    ('刀装', '×0', True, True, False),
+    ('刀装', '×8', False, True, False),
+    ('刀装', '×8', True, False, False),
+])
+def test_stock_choice_requires_selected_empty_troop_slot(monkeypatch, header, count, selected, empty, accepted):
+    from PIL import Image
+    image = Image.new('RGB', (1508, 1003), 'white')
+    if selected:
+        image.paste((130, 255, 30), (360, 219, 368, 295))
+    monkeypatch.setattr(jp_formation, '_empty_slot', lambda image, y: empty)
+    monkeypatch.setattr(jp_formation.jp_vision, 'find', lambda *args: True)
+    monkeypatch.setattr(jp_formation.jp_ocr, 'read_tokens', lambda image: [
+        (header, .99, 44, 37), ('軽步兵·特上', .98, 188, 72), (count, .99, 417, 74)])
+    assert bool(jp_formation._stock_choice(image, 257)) is accepted

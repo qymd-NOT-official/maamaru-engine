@@ -10,7 +10,7 @@ def test_jp_scripts_list_only_jp_scripts():
                                     "jp-edocastle", "jp-sortie",
                                     "jp-expedition-collect", "jp-practice", "jp-task-rewards",
                                     "jp-duty", "jp-inbox-scan", "jp-inbox-supplies", "jp-repair",
-                                    "jp-daily"}
+                                    "jp-formation-preset", "jp-daily", "jp-workflow"}
     expedition = data["scripts"]["jp-expedition"]
     assert expedition["label"] == "日服远征"
     assert {field["key"] for field in expedition["params"]} == {
@@ -33,6 +33,7 @@ def test_jp_scripts_list_only_jp_scripts():
     assert {field["key"] for field in sortie["params"]} == {
         "chapter", "map_no", "team_no", "rounds",
         "stop_on_fatigue", "fatigue_threshold", "repair_threshold",
+        "auto_march", "formation_mode", "formation",
         "rotate_captain", "rotate_captain_margin", "auto_equip",
         "repair_on_injury"}
     collect = data["scripts"]["jp-expedition-collect"]

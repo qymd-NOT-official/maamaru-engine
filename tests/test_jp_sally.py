@@ -604,3 +604,20 @@ def test_boot_white_page_kick_no_effect_reloads_once(monkeypatch):
     sally._boot_to_home()
     assert browser.kicks == 2
     assert browser.reloads == 1
+
+
+def test_reload_only_exact_daily_data_update_prompt(monkeypatch):
+    from unittest.mock import Mock
+    from PIL import Image
+    from touken import jp_ocr, jp_sally
+    image = Image.new('RGB', (1508, 1003), 'white')
+    image.putpixel((656, 635), (135, 165, 12))
+    tokens = [('データ更新', .99, 340, 34), ('データが更新されました', .99, 340, 193),
+              ('タイトルへ戻ります', .99, 340, 239), ('再読み込み', .99, 340, 407)]
+    monkeypatch.setattr(jp_ocr, 'read_tokens', lambda frame: tokens)
+    monkeypatch.setattr(jp_sally.time, 'sleep', lambda _: None)
+    nav = jp_sally.Sally(Mock())
+    assert nav._reload_updated_data(image)
+    tokens[2] = ('出陣しますか', .99, 340, 239)
+    assert not nav._reload_updated_data(image)
+    nav.device.click.assert_called_once()

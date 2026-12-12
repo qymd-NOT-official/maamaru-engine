@@ -13,13 +13,14 @@ STEPS = (
     ('收远征', 'jp-expedition-collect'),
     ('内番', 'jp-duty'),
     ('演练', 'jp-practice'),
+    ('出阵', 'jp-sortie'),
     ('手入', 'jp-repair'),
     ('任务奖励', 'jp-task-rewards'),
     ('收杂物箱', 'jp-inbox-supplies'),
     ('收件箱体检', 'jp-inbox-scan'),
 )
 STEP_LABELS = [label for label, _ in STEPS]
-DEFAULT_STEPS = STEP_LABELS[:-1]
+DEFAULT_STEPS = [label for label in STEP_LABELS if label not in ('出阵', '收件箱体检')]
 
 _CATALOG_PAGES = frozenset({
     'duty_table', 'practice_list', 'practice_opponent', 'practice_team',
@@ -55,7 +56,8 @@ def _home(*, startup=False, scheduled=False):
         if scene in ('repair', 'repair_select'):
             jp_repair._back_from_room(nav, scene)
             return
-        if startup and nav._handle_boot_interruption(image, scene):
+        if startup and ((scene == 'unknown' and nav._reload_updated_data(image))
+                        or nav._handle_boot_interruption(image, scene)):
             nav._boot_to_home()
             return
         if startup and (scene == 'error_full' or (scene == 'unknown'
@@ -108,6 +110,15 @@ def run(config_path, params, dispatch):
         'jp-practice': {'team_no': params.get('practice_team', 2),
                         'max_wins': params.get('practice_wins', 3),
                         'dry_run': params.get('practice_preview', False)},
+        'jp-sortie': {
+            'chapter': params.get('sortie_chapter', 1),
+            'map_no': params.get('sortie_map_no', 1),
+            'team_no': params.get('sortie_team_no', 1),
+            'rounds': params.get('sortie_rounds', 1),
+            'repair_threshold': params.get('sortie_repair_threshold', 'light'),
+            'fatigue_threshold': params.get('sortie_fatigue_threshold', 30),
+            'stop_on_fatigue': True, 'repair_on_injury': 'stop', 'auto_march': True,
+        },
         'jp-repair': {'team_no': params.get('repair_team', 2)},
     }
     expected_failures = (FlowAborted, jp_sally.SallyStop, jp_browser.BrowserError,

@@ -185,6 +185,11 @@ class JpNavigator:
             screen = self.classify(image)
             if screen in targets:
                 return screen
+            if screen == 'unknown' and not reloaded and self._reload_updated_data(image):
+                reloaded = True
+                self._boot_to_home()
+                deadline = time.monotonic() + NAV_TIMEOUT * 5
+                continue
             if screen == 'dialog':
                 # 弹窗也存证：回城途中的升级窗等一瞬即逝，没图永远查不清
                 # （2026-11-17 江户城回活动页时撞见未知弹窗，现场没留下来）。
@@ -262,6 +267,28 @@ class JpNavigator:
         elif screen in ('unknown', 'loading'):
             self._check_startup_download(image)
         return image, screen
+
+    def _reload_updated_data(self, image):
+        """日服换日提示。仅在导航或启动时核对标题、两行正文及唯一重载按钮。"""
+        from . import jp_ocr
+        if getattr(image, 'width', None) != 1508 or image.height < 715:
+            return False
+        area = image.crop((406, 230, 1085, 715))
+        if not (min(area.getpixel((40, 50))[:3]) > 190
+                and area.getpixel((250, 405))[1] > 120
+                and area.getpixel((250, 405))[2] < 100):
+            return False
+        tokens = jp_ocr.read_tokens(area)
+        expected = ('データ更新', 'データが更新されました', 'タイトルへ戻ります', '再読み込み')
+        if (len(tokens) != 4 or any(text != target or score < .93 or abs(x - 340) > 30
+                                   or abs(y - row) > 15
+                                   for (text, score, x, y), target, row in
+                                   zip(tokens, expected, (34, 193, 239, 407)))):
+            return False
+        self.log('日服数据已更新，重新进入本丸')
+        self.device.click(Point(round(406 + tokens[-1][2]), round(230 + tokens[-1][3])))
+        time.sleep(3)
+        return True
 
     def _handle_boot_interruption(self, image, screen):
         return False
@@ -383,6 +410,11 @@ class JpNavigator:
             image, screen = self._startup_screen()
             if screen in targets:
                 return screen
+            if screen == 'unknown' and not reloaded and self._reload_updated_data(image):
+                reloaded = True
+                self._boot_to_home()
+                deadline = time.monotonic() + NAV_TIMEOUT * 5
+                continue
             if screen == 'dialog':
                 # 弹窗也存证：回城途中的升级窗等一瞬即逝，没图永远查不清
                 # （2026-11-17 江户城回活动页时撞见未知弹窗，现场没留下来）。
@@ -403,6 +435,13 @@ class JpNavigator:
                     continue
                 time.sleep(self.poll)
                 continue
+            if screen == 'unknown' and progressed:
+                # 编成/返城可能有短暂空白转场。只等画面稳定，绝不盲点或重载。
+                if unknown_since is None:
+                    unknown_since = time.monotonic()
+                if time.monotonic() - unknown_since < UNKNOWN_STABLE:
+                    time.sleep(self.poll)
+                    continue
             if screen == 'unknown' and not progressed:
                 # 起手就认不出（登录问候/滞留陌生页）：原地等一小会儿，
                 # 还不认识就刷新一次重走启动序列；导航有进展后再撞见

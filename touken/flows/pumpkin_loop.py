@@ -319,3 +319,4 @@ class PumpkinLoopMixin:
 
         got = f"，拿到 {len(got_names)} 把刀：{'、'.join(got_names)}" if got_names else ""
         yield f"[南瓜] 收工，刷了 {boards_done} 块板子，共出阵 {battles_total} 次，烧令牌 {skips}/{max_skips} 枚{got}"
+        return True

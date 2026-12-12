@@ -1599,7 +1599,7 @@ register_script("jp-pumpkin", "日服南瓜",
                          "options": [["1", "初级"], ["2", "中级"], ["3", "上级"]],
                          "default": "1"},
                         {"key": "max_skips", "type": "number", "label": "更新手形预算",
-                         "default": 4,
+                         "default": 4, "min": 0,
                          "help": "最多烧几枚更新手形开新板子，烧完收工"}],
                 hidden=True, server="jp")
 
@@ -1623,7 +1623,7 @@ register_script("jp-edocastle", "日服江户城",
                          "options": [["1", "易"], ["2", "普"], ["3", "难"], ["4", "超难"]],
                          "default": "1"},
                         {"key": "rounds", "type": "number", "label": "圈数",
-                         "default": 6,
+                         "default": 6, "min": 1, "max": 50,
                          "help": "最多跑几圈；手形每天 5 点/17 点各补 3 张，烧完会提前收工"}],
                 hidden=True, server="jp")
 
@@ -1637,7 +1637,7 @@ def _build_jp_sortie(config_path, params):
 
 
 register_script("jp-sortie", "日服合战场",
-                "指定时代和小图连刷已攻略的图，委托游戏自动行军。"
+                "指定时代和小图连刷已攻略的图，可委托游戏或由脚本逐步行军。"
                 "出发前验伤（重伤绝不出阵，轻伤/中伤可选停/手入续跑），"
                 "气力掉线自动收工；可选出阵前自动换队长、用库存补刀装；"
                 "行军中任何弹窗一律停等人工",
@@ -1653,6 +1653,14 @@ register_script("jp-sortie", "日服合战场",
                          "default": "1"},
                         {"key": "rounds", "type": "number", "label": "圈数",
                          "default": 1, "min": 1, "max": 200},
+                        {"key": "auto_march", "type": "toggle", "label": "委托游戏自动行军",
+                         "default": True, "help": "关闭后由脚本逐步行军。战后未能确认全员伤势，或遇到确认弹窗时会停下。"},
+                        {"key": "formation_mode", "type": "select", "label": "选阵方式",
+                         "options": [["auto", "优先有利阵形"], ["manual", "固定阵形"]],
+                         "default": "auto", "visibleWhen": {"key": "auto_march", "is": False}},
+                        {"key": "formation", "type": "select", "label": "固定或备用阵形",
+                         "options": [[v, v] for v in ("鱼鳞阵", "鹤翼阵", "雁行阵", "横队阵", "方阵", "逆行阵")],
+                         "default": "逆行阵", "visibleWhen": {"key": "auto_march", "is": False}},
                         {"key": "stop_on_fatigue", "type": "toggle", "label": "气力不足时收工",
                          "default": True,
                          "help": "任一成员气力掉到阈值及以下就停止刷图，不硬刷"},
@@ -1675,7 +1683,7 @@ register_script("jp-sortie", "日服合战场",
                          "visibleWhen": {"key": "rotate_captain", "is": True}},
                         {"key": "auto_equip", "type": "toggle", "label": "是否自动补充刀装",
                          "default": False,
-                         "help": "只用库存现成刀装逐空槽补，绝不碰刀装作成（不做新刀装）"},
+                         "help": "仅填空槽，按库存列表顺序使用已确认的刀装（含特上），不制作新刀装"},
                         {"key": "repair_on_injury", "type": "select", "label": "停止后的处理",
                          "options": [["continue", "手入加速后继续剩余圈数"],
                                      ["repair_stop", "手入后停止任务"],
@@ -1749,6 +1757,18 @@ register_script("jp-inbox-supplies", "日服收杂物箱",
                 _build_jp_inbox_supplies, hidden=True, server="jp")
 
 
+def _build_jp_formation_preset(config_path, params):
+    from touken import jp_formation_preset
+    return jp_formation_preset.run_script(config_path, params)
+
+
+register_script("jp-formation-preset", "日服套用部队预设",
+                "只换入未编队且能唯一确认的成员。空位保持原样，刀装和宝物只记录计划。",
+                _build_jp_formation_preset,
+                params=[{"key": "preset_id", "type": "select", "label": "部队预设",
+                         "options": [], "default": ""}], hidden=True, server="jp")
+
+
 def _build_jp_daily(config_path, params):
     from touken import jp_daily
 
@@ -1778,7 +1798,14 @@ register_script("jp-daily", "日服一键日课",
                          "default": 3, "min": 1, "max": 5},
                         {"key": "repair_team", "type": "select", "label": "手入部队",
                          "options": [[str(i), f"部队{'一二三四五'[i - 1]}"] for i in range(1, 6)],
-                         "default": "2"}],
+                         "default": "2"},
+                        *[{**field, "key": "sortie_" + field["key"],
+                           "label": "合战场 · " + field["label"],
+                           "visibleWhen": {"key": "steps", "includes": "出阵"},
+                           "default": "light" if field["key"] == "repair_threshold" else field["default"]}
+                          for field in _SCRIPTS["jp-sortie"]["params"]
+                          if field["key"] in ("chapter", "map_no", "team_no", "rounds",
+                                               "fatigue_threshold", "repair_threshold")]],
                 hidden=True, server="jp")
 
 
@@ -1808,6 +1835,23 @@ register_script("jp-expedition-collect", "日服收远征",
                 _build_jp_expedition_collect,
                 params=[{"key": "redispatch", "type": "toggle", "label": "收完远征再派",
                          "default": False}],
+                hidden=True, server="jp")
+
+
+def _jp_workflow_plan(params):
+    from .jp_workflow import plan
+    return plan(params, _jp_preset_scripts(list_scripts("jp")))
+
+
+def _build_jp_workflow(config_path, params):
+    from .jp_workflow import run
+    return run(_jp_workflow_plan(params), config_path, _SCRIPTS)
+
+
+register_script("jp-workflow", "日服自定义工作流",
+                "按顺序执行日服任务，每步独立设置。中途失败或未能回到本丸会停止，已完成的操作会保留。",
+                _build_jp_workflow,
+                params=[{"key": "nodes", "type": "step", "label": "任务顺序", "default": []}],
                 hidden=True, server="jp")
 
 
@@ -2283,7 +2327,7 @@ async def api_save_jp_daily_schedule(request: Request):
     if not isinstance(body, dict):
         raise HTTPException(400, "日服日课时间格式有误")
     try:
-        schedule = jp_daily_schedule.save(body.get("enabled"), body.get("time"))
+        schedule = jp_daily_schedule.save(body.get("enabled"), body.get("time"), body.get("expedition"))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return {**schedule, "available": True}
@@ -2332,6 +2376,18 @@ def _scripts_with_preset_options(scripts: dict) -> dict:
     return out
 
 
+def _jp_preset_scripts(scripts):
+    if "jp-formation-preset" in scripts:
+        from touken.custom_formations import load_formations
+        from touken.jp_formation_preset import selection_key
+        options = [["", "请选择预设"]]
+        options.extend([selection_key(f), f"{f['name']}（部队{_TEAM_CN[f['target_team']]}）"]
+                       for f in load_formations("jp"))
+        info = scripts["jp-formation-preset"]
+        info["params"] = [{**info["params"][0], "options": options}]
+    return scripts
+
+
 @app.get("/api/scripts")
 async def api_scripts(server: str = ""):
     server = _game_server(server)
@@ -2346,8 +2402,9 @@ async def api_scripts(server: str = ""):
         }
     runner = get_runner("jp") if server == "jp" else get_runner()
     scripts = list_scripts(server)
-    # 预设编队是国服功能，日服脚本只收数字部队号，不拼预设选项
-    if server != "jp":
+    if server == "jp":
+        scripts = _jp_preset_scripts(scripts)
+    else:
         scripts = _scripts_with_preset_options(scripts)
     return {
         "scripts": scripts,
@@ -2374,6 +2431,12 @@ async def api_run_script(request: Request, server: str = ""):
     registered_server = script_server(script_name)
     if registered_server is not None and registered_server != game_server:
         return JSONResponse({"ok": False, "reason": "该任务属于另一个本丸"}, status_code=403)
+    if script_name == "jp-workflow":
+        from touken.flow_control import FlowAborted
+        try:
+            _jp_workflow_plan(params)
+        except FlowAborted as exc:
+            return JSONResponse({"ok": False, "reason": str(exc)}, status_code=400)
     runner = get_runner("jp") if game_server == "jp" else get_runner()
     run_id = runner.start(script_name, str(_CONFIG_PATH), params=params)
     if run_id is None:

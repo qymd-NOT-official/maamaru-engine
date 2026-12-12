@@ -77,3 +77,21 @@ def test_boot_can_skip_the_duty_report_and_its_confirmation(monkeypatch):
     assert not nav._handle_boot_interruption(frame, 'story')
     assert [call.args[0] for call in device.click.call_args_list] == [
         Point(988, 628), Point(900, 640)]
+
+
+def test_sortie_is_opt_in_and_keeps_daily_settings_separate(monkeypatch):
+    assert '出阵' not in jp_daily.DEFAULT_STEPS
+    calls = []
+    monkeypatch.setattr(jp_daily, '_home', lambda **kw: None)
+    monkeypatch.setattr(jp_daily, '_record', lambda *args, **kw: None)
+
+    def dispatch(script, path, settings):
+        calls.append((script, settings))
+        yield 'ok'
+
+    list(jp_daily.run(None, {'steps': ['手入', '出阵'], 'sortie_team_no': '3',
+                            'sortie_rounds': 2, 'repair_on_injury': 'continue'}, dispatch))
+    assert [name for name, settings in calls] == ['jp-sortie', 'jp-repair']
+    assert calls[0][1] == {'chapter': 1, 'map_no': 1, 'team_no': '3', 'rounds': 2,
+                           'repair_threshold': 'light', 'fatigue_threshold': 30,
+                           'stop_on_fatigue': True, 'repair_on_injury': 'stop', 'auto_march': True}

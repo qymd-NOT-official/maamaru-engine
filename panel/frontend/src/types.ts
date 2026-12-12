@@ -48,6 +48,7 @@ export interface VisibilityRule {
   key?: string
   is?: string
   not?: string
+  includes?: string
   is_any?: string[]
   all?: VisibilityRule[]
   any?: VisibilityRule[]

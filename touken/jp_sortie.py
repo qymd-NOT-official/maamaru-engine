@@ -50,8 +50,11 @@ from __future__ import annotations
 import time
 
 from . import jp_browser, jp_expedition, jp_formation, jp_game_device, jp_party, jp_repair
-from . import jp_sally, jp_vision
+from . import jp_march, jp_sally, jp_vision
+import numpy as np
+
 from . import team_state
+from .flows.battle import BattleMixin
 
 SCRIPT_NAME = 'jp-sortie'
 
@@ -119,6 +122,56 @@ ERAS = tuple(range(1, 9))       # 时代一～八
 MAP_NOS = tuple(range(1, 5))    # 小图一～四
 
 
+class _Departure(BattleMixin):
+    """合战场直接入图。共享选队、验伤和重伤拦截顺序，日服不点击确认窗。"""
+
+    def __init__(self, nav, watch, team, fatigue, auto_march):
+        self.nav, self.device, self.watch = nav, nav.device, watch
+        self.team, self.fatigue, self.auto_march = team, fatigue, auto_march
+
+    def _pending_expedition_restore(self):
+        # 日服没有远征补花，不读取国服的还原记录。
+        return False
+
+    def _pick_team(self, team_no):
+        self.nav._select_team(team_no)
+        self.nav._verify_team_tab(team_no)
+
+    def _combined_injury_status(self, cfg, team_no, cache):
+        latest = self.nav._await_party_data(self.watch)
+        self.nav._check_party(self.watch, team_no, latest)
+        if self.fatigue is not None:
+            self.nav._check_fatigue(latest, team_no, self.fatigue)
+        snapshot = jp_party.build_team_snapshot(latest[1], team_no, now=latest[0])
+        self.expected_payload = latest[1]
+        self.expected_team = snapshot
+        injuries = {member.injury for member in snapshot.members}
+        return next((v for v in ('重伤', '中伤', '轻伤') if v in injuries), None), None
+
+    def _click_depart(self, cfg):
+        self.nav._configure_march(self.auto_march)
+        self.nav._verify_team_tab(self.team, auto_march=self.auto_march)
+        latest = self.watch.latest()
+        if (not latest or not 0 <= time.time() - latest[0] <= jp_sally.PARTY_DATA_MAX_AGE
+                or latest[0] != self.expected_team.observed_at):
+            raise jp_sally.SallyStop('选队后部队状态已变化或过期，停止出阵')
+        # 断线重试或下圈不能沿用本次出发前的验伤数据。
+        self.nav._last_departure_at = time.time()
+        self.nav._depart()
+        return True
+
+    def _match_departure_prompt(self, cfg):
+        # _depart 已等待离开选队页，下一步只验收，不走国服补票或刀装弹窗。
+        if not self.nav._entered_map():
+            raise jp_sally.SallyStop('未确认进入地图，停止操作')
+        return True
+
+    def _deny_heavy_injury_warning(self, cfg):
+        # 日服任何弹窗都停，不尝试在警告窗中点击。
+        self.nav._check_march_interrupt_on_frame()
+        return False
+
+
 class JpSortie(jp_sally.Sally):
     """日服普通出阵宿主：Sally 的导航/选队/队伍检查底座 + 选图刷圈流程。"""
 
@@ -131,6 +184,7 @@ class JpSortie(jp_sally.Sally):
         super().__init__(device, log=log, poll=poll,
                          stuck_seconds=stuck_seconds, save_debug=save_debug)
         self._params = dict(params or {})
+        self._last_departure_at = None
 
     # ==================== 宿主设施 ====================
 
@@ -158,6 +212,12 @@ class JpSortie(jp_sally.Sally):
             missing.extend(jp_formation.missing_templates())
         if self._params.get('repair_on_injury', 'stop') != 'stop':
             missing.extend(jp_repair.preflight())
+        if not self._params.get('auto_march', True):
+            missing.extend(jp_march.check_templates(self._params.get('retreat_before_boss', False)))
+            try:
+                jp_vision.load_template('dialog/automarch-cancel')
+            except jp_vision.TemplateNotFound as exc:
+                missing.append(str(exc))
         return missing
 
     # ==================== 导航 ====================
@@ -239,6 +299,71 @@ class JpSortie(jp_sally.Sally):
         点确认位等于把委托撤了（江户城同款幂等逻辑，照 edo/march-active）。"""
         return jp_vision.find(image, 'team/automarch-active') is not None
 
+    def _configure_march(self, auto_march: bool) -> None:
+        image = self.device.screenshot(force=True)
+        active = self._automarch_active(image)
+        if auto_march:
+            if active:
+                self.log('自动行军委托已开着')
+            else:
+                self._enable_automarch()
+            return
+        if self.classify(image) != 'team':
+            raise jp_sally.SallyStop('未确认部队选择画面，停止切换行军方式')
+        if not active:
+            return
+        self._click_near('team/depart', jp_sally.AUTOMARCH_OFFSET, '自动行军按钮', image=image)
+        self._wait({'automarch_dialog'}, jp_sally.NAV_TIMEOUT, {'team', 'loading'}, '打开自动行军')
+        image = self.device.screenshot(force=True)
+        if self.classify(image) != 'automarch_dialog':
+            raise jp_sally.SallyStop('未确认自动行军设置，停止取消委托')
+        self._click_hit('dialog/automarch-cancel', '取消自动行军委托', image=image)
+        time.sleep(1.0)
+        image = self.device.screenshot(force=True)
+        if self.classify(image) == 'automarch_dialog':
+            self._click_near('dialog/automarch-request', jp_sally.DIALOG_CLOSE_OFFSET,
+                             '关闭自动行军弹窗', image=image)
+        self._wait({'team'}, jp_sally.NAV_TIMEOUT, {'automarch_dialog', 'loading'}, '返回部队选择')
+        image = self.device.screenshot(force=True)
+        if self.classify(image) != 'team' or self._automarch_active(image):
+            raise jp_sally.SallyStop('未能确认已取消自动行军，停止出阵')
+        self.log('已取消自动行军委托')
+
+    def _verify_team_tab(self, team_no, *, auto_march=None):
+        """日服运行帧 1508 宽，选中页签底色为灰，未选为红。避开白色文字和边缘。"""
+        image = self.device.screenshot(force=True)
+        hit = jp_vision.find(image, 'team/depart')
+        if not hit or self.classify(image) != 'team':
+            raise jp_sally.SallyStop('未能确认出阵部队画面，已停止')
+        selected = []
+        for number, (dx, dy) in jp_sally.TEAM_TAB_OFFSETS.items():
+            x, y = int(hit.nx * image.width + dx), int(hit.ny * image.height + dy)
+            pixels = np.asarray(image.crop((x - 30, y - 15, x + 30, y + 7)).convert('RGB'))
+            red = pixels[:, :, 0]
+            if ((red > 135) & (red < 226) & (np.ptp(pixels, axis=2) < 12)).mean() > .45:
+                selected.append(number)
+        if selected != [team_no]:
+            self._save_debug(image)
+            raise jp_sally.SallyStop(f'没有确认选中第{team_no}部队，已停止出阵')
+        if auto_march is not None and self._automarch_active(image) != auto_march:
+            raise jp_sally.SallyStop('行军方式与设置不符，已停止出阵')
+
+    def _check_march_interrupt_on_frame(self):
+        image = self.device.screenshot(force=True)
+        screen = self.classify(image)
+        self._check_march_interrupt(screen, image)
+        return screen
+
+    def _entered_map(self):
+        for _ in range(6):
+            screen = self._check_march_interrupt_on_frame()
+            if screen in ('battle', 'field', 'mapview', 'result', 'story'):
+                return True
+            if screen not in ('unknown', 'loading'):
+                return False
+            time.sleep(.5)
+        return False
+
     def _depart(self) -> None:
         """点 いざ出陣!! 并验证真离开了部队屏。
 
@@ -249,7 +374,7 @@ class JpSortie(jp_sally.Sally):
             time.sleep(1.5)
             image = self.device.screenshot(force=True)
             screen = self.classify(image)
-            if screen in ('loading', 'battle', 'field', 'mapview', 'unknown'):
+            if screen in ('loading', 'battle', 'field', 'mapview', 'result'):
                 self.log('出发，进入行军')
                 return
             if screen in ('dialog', 'confirm', 'automarch_dialog'):
@@ -434,7 +559,9 @@ class JpSortie(jp_sally.Sally):
             fatigue_threshold: int = 30, injury_threshold: str = 'heavy',
             rotate_captain: bool = False, rotate_captain_margin: int = 10,
             auto_equip: bool = False,
-            repair_on_injury: str = 'stop') -> None:
+            repair_on_injury: str = 'stop', auto_march: bool = True,
+            formation_mode: str = 'auto', formation: str = '逆行阵',
+            retreat_before_boss: bool = False) -> None:
         """跑 rounds 圈普通合战场；日志经 self.log 输出。
 
         rotate_captain/auto_equip：出阵前换队长/补刀装（要队伍数据通道），
@@ -463,11 +590,23 @@ class JpSortie(jp_sally.Sally):
             raise ValueError('停止后的处理应是 continue、repair_stop 或 stop')
         rotate_captain = bool(rotate_captain)
         auto_equip = bool(auto_equip)
+        if not isinstance(auto_march, bool) or not isinstance(retreat_before_boss, bool):
+            raise ValueError('行军开关必须为布尔值')
+        if auto_march and retreat_before_boss:
+            raise ValueError('王点前撤退需要手动行军')
+        if not auto_march:
+            if party_watch is None:
+                raise ValueError('手动行军需要队伍数据通道')
+            formation = jp_march._formation_name(formation)
+            if formation_mode not in ('manual', 'auto') or formation not in jp_march.FORMATION_TEMPLATES:
+                raise ValueError('日服阵形模式或阵形名称不正确')
         if party_watch is None and (rotate_captain or auto_equip
                                     or repair_on_injury != 'stop'):
             raise ValueError('换队长、补刀装和手入续跑都需要队伍数据通道')
         # 体检按本次实参合并：preflight 从 self._params 读开关状态
         self._params.update({
+            'auto_march': auto_march,
+            'retreat_before_boss': retreat_before_boss,
             'rotate_captain': rotate_captain,
             'rotate_captain_margin': rotate_captain_margin,
             'auto_equip': auto_equip,
@@ -492,6 +631,9 @@ class JpSortie(jp_sally.Sally):
                        rotate_captain_margin=rotate_captain_margin,
                        auto_equip=auto_equip,
                        repair_on_injury=repair_on_injury)
+        if not auto_march:
+            options.update(auto_march=False, formation_mode=formation_mode,
+                           formation=formation, retreat_before_boss=retreat_before_boss)
         done = 0
         for round_no in range(1, rounds + 1):
             try:
@@ -520,55 +662,74 @@ class JpSortie(jp_sally.Sally):
                  fatigue_threshold: int, injury_threshold: str,
                  rotate_captain: bool = False, rotate_captain_margin: int = 10,
                  auto_equip: bool = False,
-                 repair_on_injury: str = 'stop') -> None:
+                 repair_on_injury: str = 'stop', auto_march: bool = True,
+                 formation_mode: str = 'auto', formation: str = '逆行阵',
+                 retreat_before_boss: bool = False) -> None:
         self.log(f'第 {round_no}/{rounds} 圈：前往出阵（时代{NUMERAL[chapter - 1]}'
                  f'小图{NUMERAL[map_no - 1]}）')
+        if party_watch is None:
+            raise jp_sally.SallyStop('缺少部队状态，已停止出阵')
         self._goto_sortie()
         self._pick_map(chapter, map_no)
-        if party_watch is not None:
-            latest = self._await_party_data(party_watch)
-            if latest is None:
-                # 起手就在出阵各屏时游戏不重拉 /sally（§66），页面内走
-                # 远征画面拿 /conquest；拿不到才刷新页面兜底
-                self._fetch_party_fresh(party_watch)
-                self._goto_sortie()
-                self._pick_map(chapter, map_no)
-                latest = self._await_party_data(party_watch)
-            if latest is None:
-                self.log('页面内拿不到队伍数据，刷新页面重拿一次…')
-                self.device.reload()
-                self._boot_to_home()
-                self._goto_sortie()
-                self._pick_map(chapter, map_no)
-                latest = self._await_party_data(party_watch)
-            self._check_party(party_watch, team_no, latest)
-            latest = self._injury_gate(latest, team_no, party_watch, chapter,
-                                       map_no, injury_threshold,
-                                       repair_on_injury)
-            if stop_on_fatigue:
-                self._check_fatigue(latest, team_no, fatigue_threshold)
-            if rotate_captain:
-                for line in jp_formation.rotate_captain_stream(
-                        self, party_watch, team_no, rotate_captain_margin):
-                    self.log(line)
-            if auto_equip:
-                for line in jp_formation.auto_equip_stream(
-                        self, party_watch, team_no):
-                    self.log(line)
-            if rotate_captain or auto_equip:
-                # 两个整备流程成功收场都在部队屏，但编成页行程可能带偏
-                # 选图——补一次 _pick_map 确认，再照旧选队（jp_formation
-                # 模块头的集成建议）
-                self._pick_map(chapter, map_no)
-        self._select_team(team_no)
-        if self._automarch_active(self.device.screenshot(force=True)):
-            self.log('自动行军委托已开着')
+        latest = self._await_party_data(party_watch, after=self._last_departure_at)
+        if latest is None:
+            # 起手就在出阵各屏时游戏不重拉 /sally（§66），页面内走
+            # 远征画面拿 /conquest；拿不到才刷新页面兜底
+            self._fetch_party_fresh(party_watch)
+            self._goto_sortie()
+            self._pick_map(chapter, map_no)
+            latest = self._await_party_data(party_watch, after=self._last_departure_at)
+        if latest is None:
+            self.log('页面内拿不到队伍数据，刷新页面重拿一次…')
+            self.device.reload()
+            self._boot_to_home()
+            self._goto_sortie()
+            self._pick_map(chapter, map_no)
+            latest = self._await_party_data(party_watch, after=self._last_departure_at)
+        self._check_party(party_watch, team_no, latest)
+        latest = self._injury_gate(latest, team_no, party_watch, chapter,
+                                   map_no, injury_threshold,
+                                   repair_on_injury)
+        if stop_on_fatigue:
+            self._check_fatigue(latest, team_no, fatigue_threshold)
+        if rotate_captain:
+            for line in jp_formation.rotate_captain_stream(
+                    self, party_watch, team_no, rotate_captain_margin):
+                self.log(line)
+        if auto_equip:
+            for line in jp_formation.auto_equip_stream(
+                    self, party_watch, team_no):
+                self.log(line)
+        if rotate_captain or auto_equip:
+            # 两个整备流程成功收场都在部队屏，但编成页行程可能带偏
+            # 选图——补一次 _pick_map 确认，再照旧选队（jp_formation
+            # 模块头的集成建议）
+            self._pick_map(chapter, map_no)
+        departure = _Departure(self, party_watch, team_no,
+                               fatigue_threshold if stop_on_fatigue else None, auto_march)
+        stream = departure._safe_depart_stream({}, team_no, '[日服出阵]',
+                                              repair_threshold=injury_threshold)
+        while True:
+            try:
+                line = next(stream)
+            except StopIteration as result:
+                ok, _ = result.value
+                break
+            self.log(line)
+        if not ok or not departure._confirm_departure({}, verify_direct=self._entered_map):
+            raise jp_sally.SallyStop('未能确认安全进入合战场，已停止')
+        if auto_march:
+            self._watch_march()
         else:
-            self._enable_automarch()
-        self.log(f'部队{NUMERAL[team_no - 1]}出发（时代{NUMERAL[chapter - 1]}'
-                 f'小图{NUMERAL[map_no - 1]}）')
-        self._depart()
-        self._watch_march()
+            outcome = jp_march.march_stream(self, party_watch, team_no,
+                                            expected_team=departure.expected_team,
+                                            expected_payload=departure.expected_payload,
+                                            formation_mode=formation_mode,
+                                            formation=formation,
+                                            retreat_before_boss=retreat_before_boss)
+            if outcome == 'retreated_before_boss':
+                self.record_event('sortie.retreated_before_boss', server='jp',
+                                  chapter=chapter, map_no=map_no, run=round_no)
 
 
 class _CommError(Exception):
@@ -598,25 +759,17 @@ def run_script(config_path=None, params: dict | None = None):
             'rotate_captain_margin': int(params.get('rotate_captain_margin', 10)),
             'auto_equip': bool(params.get('auto_equip', False)),
             'repair_on_injury': params.get('repair_on_injury') or 'stop',
+            'auto_march': params.get('auto_march', True),
+            'formation_mode': params.get('formation_mode', 'auto'),
+            'formation': params.get('formation', '逆行阵'),
+            'retreat_before_boss': params.get('retreat_before_boss', False),
         }
     except (TypeError, ValueError):
         raise ValueError('参数格式不正确')
     try:
         with jp_game_device.JpGameDevice(jp_browser.JpBrowser()) as device:
             with jp_party.PartyWatch() as watch:
-                JpSortie(device, normalized).run(
-                    chapter=normalized['chapter'],
-                    map_no=normalized['map_no'],
-                    team_no=normalized['team_no'],
-                    rounds=normalized['rounds'],
-                    party_watch=watch,
-                    stop_on_fatigue=normalized['stop_on_fatigue'],
-                    fatigue_threshold=normalized['fatigue_threshold'],
-                    injury_threshold=normalized['injury_threshold'],
-                    rotate_captain=normalized['rotate_captain'],
-                    rotate_captain_margin=normalized['rotate_captain_margin'],
-                    auto_equip=normalized['auto_equip'],
-                    repair_on_injury=normalized['repair_on_injury'])
+                JpSortie(device, normalized).run(party_watch=watch, **normalized)
     except jp_party.PartyWatchError as exc:
         raise FlowAborted(str(exc)) from exc
     except jp_vision.TemplateNotFound as exc:

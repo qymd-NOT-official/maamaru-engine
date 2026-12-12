@@ -22,6 +22,22 @@ async function optionalRecord<T>(url: string): Promise<T | null> {
   return body as T
 }
 
+type JpExpeditionSchedule = {
+  enabled: boolean
+  on_return: boolean
+  redispatch: boolean
+  times: string[]
+  last_slot?: string | null
+  last_return?: string | null
+}
+type JpDailySchedule = {
+  enabled: boolean
+  time: string
+  available: boolean
+  last_started_day?: string | null
+  expedition: JpExpeditionSchedule
+}
+
 export const api = {
   inboxWatch: () => request<InboxWatchStatus>('/api/inbox-watch'),
   saveInboxWatch: (settings: InboxWatchSettings) => request<{settings: InboxWatchSettings}>('/api/inbox-watch', {
@@ -45,9 +61,13 @@ export const api = {
     method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body }),
   }),
   appMode: () => request<{ mode: 'automation' | 'ledger' | 'jp'; automation_enabled: boolean }>('/api/app-mode'),
-  jpDailySchedule: () => request<{ enabled: boolean; time: string; available: boolean; last_started_day?: string | null }>('/api/jp-daily-schedule'),
-  saveJpDailySchedule: (enabled: boolean, time: string) => request<{ enabled: boolean; time: string; available: boolean; last_started_day?: string | null }>('/api/jp-daily-schedule', {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled, time }),
+  jpDailySchedule: () => request<JpDailySchedule>('/api/jp-daily-schedule'),
+  saveJpDailySchedule: (enabled: boolean, time: string, expedition?: JpExpeditionSchedule) => request<JpDailySchedule>('/api/jp-daily-schedule', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled, time, expedition: expedition && {
+      enabled: expedition.enabled, on_return: expedition.on_return,
+      redispatch: expedition.redispatch, times: expedition.times,
+    } }),
   }),
   scripts: (server = '') => request<ScriptsResponse>(`/api/scripts${server ? `?server=${encodeURIComponent(server)}` : ''}`),
   gameplaySettings: (script: string) => request<{ info: ScriptInfo; params: ScriptParams }>(`/api/gameplay-settings/${encodeURIComponent(script)}`),

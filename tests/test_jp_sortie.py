@@ -303,6 +303,9 @@ def _stub_departure(host, automarch_active):
     host._automarch_active = lambda image: automarch_active
     host._enable_automarch = lambda: calls.__setitem__(
         'enable', calls['enable'] + 1)
+    host._verify_team_tab = lambda *args, **kwargs: None
+    host._entered_map = lambda: True
+    host._check_march_interrupt_on_frame = lambda: 'battle'
     host._depart = lambda: None
     host._watch_march = lambda: None
     return calls
@@ -311,7 +314,7 @@ def _stub_departure(host, automarch_active):
 def test_run_one_skips_enable_when_automarch_already_active():
     host, logs = make_host()
     calls = _stub_departure(host, automarch_active=True)
-    host._run_one(1, 1, 1, 1, 2, None, True, 30, 'heavy')
+    host._run_one(1, 1, 1, 1, 1, FakeWatch(_party_payload(80)), True, 30, 'heavy')
     assert calls['enable'] == 0
     assert '自动行军委托已开着' in '\n'.join(logs)
 
@@ -319,7 +322,7 @@ def test_run_one_skips_enable_when_automarch_already_active():
 def test_run_one_enables_automarch_when_not_active():
     host, _ = make_host()
     calls = _stub_departure(host, automarch_active=False)
-    host._run_one(1, 1, 1, 1, 2, None, True, 30, 'heavy')
+    host._run_one(1, 1, 1, 1, 1, FakeWatch(_party_payload(80)), True, 30, 'heavy')
     assert calls['enable'] == 1
 
 
@@ -511,13 +514,19 @@ def test_run_script_maps_new_options(monkeypatch):
     monkeypatch.setattr(jp_sortie.JpSortie, 'run',
                         lambda self, **kw: captured.update(kw))
     list(jp_sortie.run_script(params={
+        'auto_march': False, 'formation_mode': 'manual', 'formation': '方阵',
         'rotate_captain': True, 'rotate_captain_margin': '20',
         'auto_equip': True, 'repair_on_injury': 'continue'}))
     assert captured['rotate_captain'] is True
     assert captured['rotate_captain_margin'] == 20
     assert captured['auto_equip'] is True
     assert captured['repair_on_injury'] == 'continue'
+    assert captured['auto_march'] is False
+    assert captured['formation_mode'] == 'manual'
+    assert captured['formation'] == '方阵'
     list(jp_sortie.run_script(params={}))
+    assert captured['auto_march'] is True
+    assert captured['retreat_before_boss'] is False
     assert captured['rotate_captain'] is False
     assert captured['rotate_captain_margin'] == 10
     assert captured['auto_equip'] is False
@@ -663,6 +672,9 @@ def _record_run_one_tail(host, calls):
         ('pick', chapter, map_no))
     host._select_team = lambda team_no: calls.append(('select', team_no))
     host._automarch_active = lambda image: True
+    host._verify_team_tab = lambda *args, **kwargs: None
+    host._entered_map = lambda: True
+    host._check_march_interrupt_on_frame = lambda: 'battle'
     host._depart = lambda: calls.append(('depart',))
     host._watch_march = lambda: calls.append(('watch',))
 
@@ -835,3 +847,120 @@ def test_repair_on_injury_stop_keeps_plain_stop_behavior():
         host._run_one(1, 1, 1, 1, 1, watch, True, 30, 'light',
                       repair_on_injury='stop')
     assert ('select', 1) not in calls
+
+@pytest.mark.parametrize('options', [
+    {'formation': '纵队阵'}, {'formation_mode': 'unknown'}, {'auto_march': 'false'},
+    {'auto_march': True, 'retreat_before_boss': True},
+])
+def test_manual_options_rejected_before_navigation(options):
+    host, _ = make_host()
+    with pytest.raises(ValueError):
+        host.run(1, 1, 1, 1, party_watch=object(), **{'auto_march': False, **options})
+    assert not host.device.clicks
+
+
+def test_manual_missing_retreat_template_stops_before_navigation(monkeypatch):
+    host, _ = make_host()
+    monkeypatch.setattr(jp_vision, 'load_template', lambda name: None)
+    monkeypatch.setattr(jp_sortie.jp_march, 'check_templates',
+                        lambda retreat: ['missing'] if retreat else [])
+    with pytest.raises(jp_sally.SallyStop, match='模板没标定全'):
+        host.run(1, 1, 1, 1, party_watch=object(), auto_march=False,
+                 retreat_before_boss=True)
+    assert not host.device.clicks
+
+
+@pytest.mark.parametrize('still_active', [False, True])
+def test_manual_cancel_requires_return_to_team_and_inactive(still_active):
+    host, _ = make_host()
+    screens = iter(['team', 'automarch_dialog', 'automarch_dialog',
+                    'automarch_dialog', 'team', 'team'])
+    active = iter([True, still_active])
+    host.classify = lambda image: next(screens)
+    host._automarch_active = lambda image: next(active)
+    clicked = []
+    host._click_hit = lambda name, *a, **kw: clicked.append(name)
+    host._click_near = lambda name, *a, **kw: clicked.append(name)
+    if still_active:
+        with pytest.raises(jp_sally.SallyStop, match='未能确认已取消'):
+            host._configure_march(False)
+    else:
+        host._configure_march(False)
+    assert clicked == ['team/depart', 'dialog/automarch-cancel', 'dialog/automarch-request']
+
+
+def test_manual_round_uses_same_team_and_watch(monkeypatch):
+    host, _ = make_host()
+    calls = []
+    _record_run_one_tail(host, calls)
+    host.classify = lambda image: 'team'
+    host._automarch_active = lambda image: False
+    watch = FakeWatch(_injury_payload([(1, 101, 3, 40, 40, 80)]))
+
+    def march(nav, observed, team_no, **options):
+        assert nav is host and observed is watch
+        assert options.pop('expected_payload') is watch.latest()[1]
+        assert options.pop('expected_team').members[0].serial_id == '101'
+        calls.append(('manual', team_no, options))
+        return 'completed'
+
+    monkeypatch.setattr(jp_sortie.jp_march, 'march_stream', march)
+    host._run_one(1, 1, 1, 1, 1, watch, True, 30, 'heavy', auto_march=False,
+                  formation_mode='manual', formation='方阵')
+    assert calls[-2:] == [('depart',), ('manual', 1, {
+        'formation_mode': 'manual', 'formation': '方阵', 'retreat_before_boss': False})]
+
+
+def test_missing_watch_cannot_navigate_or_depart():
+    host, _ = make_host()
+    with pytest.raises(jp_sally.SallyStop, match='缺少部队状态'):
+        host._run_one(1, 1, 1, 1, 1, None, True, 30, 'heavy')
+    assert host.device.clicks == []
+
+
+def test_new_injury_after_formation_blocks_before_departure():
+    host, _ = make_host()
+    calls = []
+    _record_run_one_tail(host, calls)
+    watch = FakeWatch(_party_payload(80))
+
+    def changed(team):
+        watch._latest = time.time(), _injury_payload([(1, 100, 3, 5, 40, 80)])
+    host._select_team = changed
+    with pytest.raises(jp_sally.SallyStop, match='重伤'):
+        host._run_one(1, 1, 1, 1, 1, watch, True, 30, 'heavy')
+    assert ('depart',) not in calls
+
+
+@pytest.mark.parametrize('tabs', [[], [2], [1, 2], [1]])
+def test_selected_team_requires_single_correct_tab(monkeypatch, tabs):
+    from types import SimpleNamespace
+    from PIL import Image, ImageDraw
+    host, _ = make_host()
+    frame = Image.new('RGB', (1508, 1003), 'red')
+    for team in tabs:
+        dx, dy = jp_sally.TEAM_TAB_OFFSETS[team]
+        x, y = 1357 + dx, 766 + dy
+        ImageDraw.Draw(frame).rectangle((x-32, y-18, x+32, y+10), fill=(191,191,191))
+    host.device.screenshot = lambda **kw: frame
+    host.classify = lambda image: 'team'
+    monkeypatch.setattr(jp_vision, 'find', lambda *a: SimpleNamespace(nx=1357/1508, ny=766/1003))
+    if tabs == [1]:
+        host._verify_team_tab(1)
+    else:
+        with pytest.raises(jp_sally.SallyStop, match='没有确认选中'):
+            host._verify_team_tab(1)
+
+
+def test_next_round_requires_new_state(monkeypatch):
+    host, _ = make_host()
+    watch = FakeWatch(_party_payload(80))
+    calls = []
+    _record_run_one_tail(host, calls)
+    host._run_one(1, 2, 1, 1, 1, watch, True, 30, 'light')
+    monkeypatch.setattr(jp_sally, 'PARTY_DATA_WAIT', 0)
+    host._fetch_party_fresh = lambda watch: None
+    host._boot_to_home = lambda: None
+    with pytest.raises(jp_sally.SallyStop, match='部队状态'):
+        host._run_one(2, 2, 1, 1, 1, watch, True, 30, 'light')
+    assert calls.count(('depart',)) == 1

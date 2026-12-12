@@ -33,8 +33,7 @@ _refill_equipment_from_warning_stream、team_state.captain_rotation_slot）：
 - 选刀列表：滚轮（CDP mouseWheel）逐屏 OCR 找刀名（jp_ocr），決定列
   x≈1363、刀名 y−31；点決定后列表自动关闭回本队列表，无确认弹窗。
 - 补刀装：点行「装備」进成员装备面板（equip/panel 模板）；逐空槽点槽
-  → 库存选择面板（equip/inventory 模板，**本账号满装未实测**，素材缺失时
-  在点选库存前如实停车）。
+  → 核对选中框和刀装库存，补装后逐槽复核。
 - 数据回流：编成页编辑**不会**自己重报 /sally；返回出阵部队屏游戏重报
   （验收链路靠这个，已实测）。
 
@@ -64,7 +63,10 @@ _refill_equipment_from_warning_stream、team_state.captain_rotation_slot）：
 """
 from __future__ import annotations
 
+import re
 import time
+
+import numpy as np
 
 from . import jp_ocr, jp_party, jp_sally, jp_vision, sword_db
 from .device_adapter import Point
@@ -92,7 +94,7 @@ REQUIRED_TEMPLATES = (
 )
 # 仅当存在真空槽才需要的素材（满装账号无需补装，不拦体检）。
 _EQUIP_FILL_TEMPLATES = (
-    'equip/inventory',          # 点空槽后弹出的库存刀装选择面板（真机未实测）
+    'equip/empty',  # 2026-12-13 日服 JpGameDevice 实机装备页空槽，1508 宽
 )
 
 # ==================== 真机标定常量（2026-11-22，基准空间像素） ====================
@@ -117,9 +119,9 @@ PICKER_WHEEL_DY = 1200                     # 每滚一下的 deltaY（约一屏�
 PICKER_SCROLL_SETTLE = 0.8
 PICKER_MAX_SCREENS = 30                    # 搜刀最多滚屏数（≈180 行容量）
 # 成员装备面板：兵槽行中心（行 1/2/3），点槽补库存。
-EQUIP_SLOT_X = 700
-EQUIP_SLOT_Y0 = 255
-EQUIP_SLOT_DY = 98
+EQUIP_SLOT_X = 430
+EQUIP_SLOT_Y0 = 257
+EQUIP_SLOT_DY = 108
 
 
 def missing_templates() -> list[str]:
@@ -304,18 +306,29 @@ def _wheel(browser, dy: int) -> None:
                    'type': 'mouseWheel', 'deltaX': 0, 'deltaY': dy})
 
 
-def _picker_pick(nav, name: str) -> None:
+def _picker_pick(nav, name: str, *, verify_row=False) -> None:
     """在选刀列表里滚屏 OCR 找刀名并点同行決定；找不到/点完列表没关都停。"""
     browser = nav.device._browser
     for _ in range(PICKER_MAX_SCREENS):
         image = nav.device.screenshot(force=True)
+        if verify_row and jp_vision.find(image, 'formation/picker-title') is None:
+            raise jp_sally.SallyStop('选刀列表已变化，停止换人')
         crop = image.crop(PICKER_LIST_ROI)
         found_y = None
         for text, _s, cx, cy in jp_ocr.read_tokens(crop):
             if str(text).strip() == name and cx + PICKER_LIST_ROI[0] < 400:
+                if verify_row and (_s < 0.92 or found_y is not None):
+                    raise jp_sally.SallyStop('刀名不明确，停止换人')
                 found_y = cy + PICKER_LIST_ROI[1]
-                break
+                if not verify_row:
+                    break
         if found_y is not None:
+            if verify_row:
+                current = nav.device.screenshot(force=True)
+                if (jp_vision.find(current, 'formation/picker-title') is None
+                        or current.crop(PICKER_LIST_ROI).tobytes() != crop.tobytes()
+                        or found_y - PICKER_NAME_DECIDE_DY < PICKER_LIST_ROI[1]):
+                    raise jp_sally.SallyStop('选刀列表未停稳或目标行不完整，停止换人')
             nav.device.click(Point(
                 PICKER_DECIDE_X, int(found_y - PICKER_NAME_DECIDE_DY)))
             # 选中后列表带关闭动画，轮询等它关（真机实测有时 >2.2s）；
@@ -432,36 +445,66 @@ def _open_equip_panel(nav, slot: int) -> None:
             '成员装备面板没打开，已停止（截图已存 debug）')
 
 
-def _fill_member_equipment(nav, member) -> None:
-    """逐真空槽补库存刀装（绝不碰刀装作成/おまかせ/一括）。
+def _empty_slot(image, y):
+    return jp_vision.find(image, 'equip/empty', threshold=.93,
+                          roi=(392/image.width, (y-36)/image.height,
+                               76/image.width, 72/image.height)) is not None
 
-    装备面板的「刀装おまかせ」「一括装備」真机实测是**全槽替换**（会毁掉
-    现有刀装），本函数只点真空槽 → 库存选择面板点选。空槽点击序列按
-    面板布局标定；库存面板（equip/inventory）在本账号（满装）未实测，
-    素材缺失时在点选库存前如实停车。
-    """
+
+def _stock_choice(image, y):
+    """只认左列当前高亮空兵槽和右侧可见的库存行。"""
+    if not jp_vision.find(image, 'equip/panel') or not _empty_slot(image, y):
+        return None
+    edge = np.asarray(image.crop((360, y-38, 368, y+38)).convert('RGB'))
+    if ((edge[:, :, 1] > 215) & (edge[:, :, 2] < 110)).mean() < .35:
+        return None
+    tokens = jp_ocr.read_tokens(image.crop((965, 158, 1440, 800)))
+    if not any(t == '刀装' and score > .95 and x < 90 and cy < 54
+               for t, score, x, cy in tokens):
+        return None
+    for text, score, x, cy in tokens:
+        if not (score > .9 and 130 < x < 290 and 57 < cy < 555):
+            continue
+        if not re.fullmatch(r'(?:軽[歩步]兵|重[歩步]兵|盾兵|軽騎兵|重騎兵|槍兵|弓兵|銃兵|投石兵|精鋭兵)[·・]?(?:特上|上|並)', text):
+            continue
+        if any(380 < tx < 453 and abs(ty-cy) < 9 and confidence > .9
+               and re.fullmatch(r'[×x][1-9][0-9]*', count)
+               for count, confidence, tx, ty in tokens):
+            return text, Point(1032, round(158 + cy + 33))
+    return None
+
+
+def _fill_slot(nav, slot_no):
+    y = EQUIP_SLOT_Y0 + (slot_no - 1) * EQUIP_SLOT_DY
+    image = nav.device.screenshot(force=True)
+    if not jp_vision.find(image, 'equip/panel') or not _empty_slot(image, y):
+        raise jp_sally.SallyStop('未确认空兵槽，停止补刀装')
+    nav.device.click(Point(EQUIP_SLOT_X, y))
+    time.sleep(1.2)
+    image = nav.device.screenshot(force=True)
+    choice = _stock_choice(image, y)
+    if not choice:
+        nav._save_debug(image)
+        raise jp_sally.SallyStop('未确认兵槽或可用的库存刀装，已停止')
+    name, point = choice
+    nav.log(f'[补刀装] 第{slot_no}槽使用库存{name}')
+    nav.device.click(point)
+    time.sleep(1.5)
+    image = nav.device.screenshot(force=True)
+    if (nav.classify(image) != 'formation' or not jp_vision.find(image, 'equip/panel')
+            or _empty_slot(image, y)):
+        nav._save_debug(image)
+        raise jp_sally.SallyStop('未确认刀装已装入，已停止')
+
+
+def _fill_member_equipment(nav, member) -> None:
+    """只对队伍数据与画面都确认的空槽操作。"""
     gaps = _equip_gaps(member)
     if not gaps:
         return
     _open_equip_panel(nav, member.slot)
     for slot_no in gaps:
-        nav.device.click(Point(
-            EQUIP_SLOT_X, EQUIP_SLOT_Y0 + (slot_no - 1) * EQUIP_SLOT_DY))
-        time.sleep(1.5)
-        image = nav.device.screenshot(force=True)
-        try:
-            found = jp_vision.find(image, 'equip/inventory') is not None
-        except jp_vision.TemplateNotFound:
-            found = False
-        if not found:
-            nav._save_debug(image)
-            raise jp_sally.SallyStop(
-                '点空槽后库存刀装面板没认出来（素材未标定？），已停止；'
-                '请人工查看游戏（截图已存 debug）')
-        # 库存面板点选序列真机未实测（本账号满装无缺口），标定后补全：
-        # 从库存列表点一件适合刀种的现成刀装（equip/inventory-item），
-        # 出现任何确认弹窗一律停。
-        raise jp_sally.SallyStop('库存刀装点选序列尚未标定（本账号满装未实测），已停止')
+        _fill_slot(nav, slot_no)
     # 补完关面板回队列表
     image = nav.device.screenshot(force=True)
     hit = _label_hit(nav, image)
@@ -578,9 +621,7 @@ def auto_equip_stream(nav, watch, team_no: int):
         except jp_vision.TemplateNotFound as exc:
             missing_fill.append(str(exc))
     if missing_fill:
-        nav.log('补刀装还缺这些素材（真机无缺口账号未标定）：')
-        for item in missing_fill:
-            nav.log(f'  ✗ {item}')
+        raise jp_sally.SallyStop('补刀装缺少素材：' + '、'.join(missing_fill))
     _goto_formation(nav)
     _ensure_team_tab(nav, team_no)
     for member, _gaps in gapped:
@@ -594,11 +635,18 @@ def auto_equip_stream(nav, watch, team_no: int):
             '补刀装后等不到新的队伍数据来复核，已停止；请人工查看游戏')
     new_snapshot = jp_party.build_team_snapshot(
         newer[1], team_no, now=newer[0])
-    still = []
-    if new_snapshot:
-        for m in new_snapshot.members:
-            if _equip_gaps(m):
-                still.append(m)
+    if (not new_snapshot or {m.slot: m.serial_id for m in snapshot.members}
+            != {m.slot: m.serial_id for m in new_snapshot.members}):
+        raise jp_sally.SallyStop('补刀装后未确认原部队成员，已停止')
+    before = jp_party._sword_map(baseline[1])
+    after = jp_party._sword_map(newer[1])
+    for member in snapshot.members:
+        for number in range(1, 4):
+            key = f'equip_serial_id{number}'
+            equipped = before[member.serial_id].get(key)
+            if equipped is not None and after[member.serial_id].get(key) != equipped:
+                raise jp_sally.SallyStop('原有刀装发生变化，已停止，请检查编队')
+    still = [m for m in new_snapshot.members if _equip_gaps(m)]
     if still:
         nav._save_debug(nav.device.screenshot(force=True))
         raise jp_sally.SallyStop(
@@ -608,21 +656,3 @@ def auto_equip_stream(nav, watch, team_no: int):
     if record:
         record('formation.equipment_refilled', server='jp', team_no=team_no)
     yield '[补刀装] ✓ 刀装已补齐（数据复核满槽）'
-
-
-# ==================== 【待标定清单】（剩余项） ====================
-# 截图同源铁律：模板只准从 JpBrowser 实跑帧裁剪，存 resource/base/image/jp/
-# <命名空间>/<名字>.png。已标定：home/formation、formation/picker-title、
-# equip/panel（2026-11-22 实跑帧，见 JP_DATA_DIR/debug/frames/fcal-*.png）。
-#
-# 剩余待标定（都需要一把「真有真空槽」的刀，本测试账号满装无从实测）：
-#  1. equip/inventory：点空兵槽后弹出的库存刀装选择面板标题/锚点。
-#     标定法：找一把缺装刀 → 装備面板 → 点空槽 → 裁面板锚点 → 再裁一件
-#     库存刀装列表项（equip/inventory-item）→ 真机点一件补上空槽 → 核对
-#     /sally 的 equip_serial_id 补上、其余槽位原封不动（绝不替换）。
-#  2. 空兵槽外观：缺装刀的装备面板上，空兵槽长什么样（与馬/守/宝的空槽
-#     是否同款）；若同款可裁 equip/empty 做点槽前像素守卫（更稳）。
-#  3. 部队四/五页签：本账号未解锁（party status=0，页签死位）；解锁后按
-#     FORMATION_TEAM_TAB_OFFSETS 的 4/5 偏移实测一遍即可。
-# 标定后：把库存点选序列补进 _fill_member_equipment，跑 tests/test_jp_formation
-# 与 test_jp_sortie 全绿，再在有缺口的账号上真机补一次。

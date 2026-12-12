@@ -125,7 +125,9 @@ class PartyWatch:
     用法：with PartyWatch() as watch: ... watch.latest()
     latest() 返回 (捕获时间, /sally 响应 dict)；还没收到返回 None。"""
 
-    def __init__(self):
+    def __init__(self, *, formation_only=False):
+        # 套用预设必须以本次进结成页的完整所持名单判断重名。
+        self._paths = ('/party/list',) if formation_only else PARTY_PATHS
         self._sock: jp_listener._CdpSocket | None = None
         self._session_id: str | None = None     # 游戏 iframe 的挂靠会话
         self._latest: tuple[float, dict] | None = None
@@ -192,7 +194,7 @@ class PartyWatch:
             session_id = self._sock.call('Target.attachToTarget', {
                 'targetId': target_id, 'flatten': True})['sessionId']
         patterns = [{'urlPattern': f'*{GAME_HOST_MARK}{path}*',
-                     'requestStage': 'Response'} for path in PARTY_PATHS]
+                     'requestStage': 'Response'} for path in self._paths]
         self._sock.call('Fetch.enable', {'patterns': patterns},
                         session_id=session_id)
         self._session_id = session_id
