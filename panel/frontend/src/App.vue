@@ -26,6 +26,7 @@ import HonmaruHome from './components/HonmaruHome.vue'
 import SwordArchivePanel from './components/SwordArchivePanel.vue'
 import { appServer } from './server'
 import type { HomeLayoutEntry, ScriptInfo, ScriptParams, WorkflowPreset, WorkflowIdentity } from './types'
+import JpHakodateCheck from './components/JpHakodateCheck.vue'
 import JpDailySchedule from './components/JpDailySchedule.vue'
 
 // 日服入口共用首页、仓库、刀剑和外观设置；不启用国服自动执行。
@@ -846,6 +847,7 @@ watch(tab, value => {
         <p v-if="!jpScriptKeys.length" class="home-functions-hidden-note">日服任务还没备好，稍后再来看看</p>
       </aside>
       <section v-if="tab === 'office'" class="home-center">
+        <JpHakodateCheck />
         <OverviewTaskCard
           v-if="selectedInfo"
           :info="selectedInfo"
