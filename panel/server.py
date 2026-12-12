@@ -1862,8 +1862,8 @@ def _run_auto_activity(agent, params, config_path):
 
 
 _workflow.register_node({
-    "type": activity_automation.NODE, "label": "自动打当期活动",
-    "desc": "识别已适配的活动，选人换队后用自然令牌打一局。",
+    "type": activity_automation.NODE, "label": "自动编队并出阵",
+    "desc": "按当期活动和刀帐挑人，换好部队后用已有令牌打一局。",
     "category": "battle", "run": _run_auto_activity, "template_only": True,
     "params": [
         {"key": "team_no", "type": "select", "label": "优先换哪支部队", "default": "3",

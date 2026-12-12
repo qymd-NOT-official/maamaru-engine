@@ -256,12 +256,12 @@ async function stopExpeditions() {
         <label v-if="activeRow.id === 'activity'" class="daily-activity">活动玩法
           <select :value="activeRow.nodes[0]?.type || ''" :disabled="busy || running" @change="changeActivity">
             <option value="" disabled>选择当期活动</option>
-            <option v-if="definition(autoActivityType)" :value="autoActivityType">自动打当期活动</option>
+            <option v-if="definition(autoActivityType)" :value="autoActivityType">自动编队并出阵</option>
             <option v-if="activeRow.nodes[0] && activeRow.nodes[0].type !== autoActivityType && !activityOptions.some(o => o.script === activeRow!.nodes[0]?.type)" :value="activeRow.nodes[0].type">{{ definition(activeRow.nodes[0].type)?.label || activeRow.nodes[0].type }}（原有安排）</option>
             <option v-for="option in activityOptions" :key="option.script" :value="option.script">{{ option.label }}</option>
           </select>
         </label>
-        <p v-if="activeRow.id === 'activity' && activeRow.nodes[0]?.type === autoActivityType" class="daily-muted">目前支持百鬼夜行和江户城。百鬼夜行固定使用第一部队，江户城使用你指定的部队。每次用已有令牌打一局。</p>
+        <p v-if="activeRow.id === 'activity' && activeRow.nodes[0]?.type === autoActivityType" class="daily-muted">按当期活动和刀帐挑人，换好部队后用已有令牌打一局。支持百鬼夜行（固定第一部队）和江户城。</p>
         <div v-if="activeRow.id === 'activity' && activeRow.nodes[0]?.type === 'raid'" class="daily-recommendation">
           <label><input type="checkbox" :checked="useRecommendedRuns" :disabled="busy || running || (!useRecommendedRuns && !recommendation?.available)" @change="setRecommendedRuns(($event.target as HTMLInputElement).checked)" /> 使用建议圈数</label>
           <p class="daily-muted">{{ recommendation?.available ? `本次建议 ${recommendation.runs} 圈` : recommendation?.reason }}<template v-if="useRecommendedRuns"> · 手形不足时使用小判补充</template></p>
