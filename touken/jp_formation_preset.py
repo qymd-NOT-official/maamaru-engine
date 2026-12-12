@@ -1,7 +1,7 @@
 """日服预设换人。只用本次结成页的完整名单，逐格回读全部队伍。"""
 from __future__ import annotations
 
-from collections import Counter
+from collections import defaultdict
 import hashlib
 import json
 import time
@@ -11,6 +11,7 @@ from . import jp_vision, sword_db
 from .flow_control import FlowAborted
 from .jp_sally import SallyStop
 from .jp_sortie import JpSortie
+from .sword_identity import distinguishable, visible_identity
 
 
 def selection_key(preset):
@@ -62,7 +63,10 @@ def _plan(preset, payload):
         identities[serial] = identity
     if not set(current.values()) <= identities.keys():
         raise SallyStop('所持名单和当前部队不一致')
-    counts = Counter(info['name'] for _, info, _ in identities.values())
+    # 日服入替列表没有普通/极筛选保证，所有同名刀都要比较。
+    by_name = defaultdict(dict)
+    for serial, identity in identities.items():
+        by_name[identity[1]['name']][serial] = visible_identity(roster[serial], identity)
     changes = []
     desired = set()
     for key, saved in sorted(preset['slots'].items()):
@@ -80,9 +84,16 @@ def _plan(preset, payload):
             continue
         if serial in current.values():
             raise SallyStop(f'{name}已在其他位置，不自动调位或拆队')
-        if counts[name] != 1:
-            raise SallyStop(f'所持有同名的{name}，无法确认选刀位置')
-        changes.append((int(key), serial, name))
+        candidates = by_name[name]
+        target = candidates[serial]
+        if len(candidates) > 1:
+            ambiguous = sum(not distinguishable(target, other, jp_formation.PICKER_FIELDS)
+                            for other in candidates.values())
+            if ambiguous > 1 or target['level'] is None or target['tou_level'] is None:
+                summary = jp_formation.describe_identity(target)
+                raise SallyStop(f'第{team}部队{key}号位的{name}（{summary}）有同名刀无法区分，'
+                                '请在游戏中确认并手动放到该位置，再重新套用预设')
+        changes.append((int(key), serial, name, target))
     return current, changes
 
 
@@ -100,11 +111,15 @@ def apply_preset(nav, watch, preset):
     team = preset['target_team']
     current, changes = _plan(preset, _refresh(nav, watch))
     while changes:
-        slot, serial, name = changes[0]
+        slot, serial, name, target = changes[0]
         nav.log(f'[日服编队] 第{team}部队{slot}号位换入{name}')
         jp_formation._ensure_team_tab(nav, team)
         jp_formation._open_picker(nav, slot)
-        jp_formation._picker_pick(nav, name, verify_row=True)
+        try:
+            jp_formation._picker_pick(nav, name, verify_row=True, target=target)
+        except SallyStop as exc:
+            raise SallyStop(f'第{team}部队{slot}号位的{name}（{jp_formation.describe_identity(target)}）'
+                            f'未确认。{exc}。请核对游戏中的成员后再试') from exc
         expected = {**current, (team, slot): serial}
         fresh = _refresh(nav, watch)
         if _teams(fresh) != expected:

@@ -114,8 +114,11 @@ def test_unclear_picker_row_never_clicked(monkeypatch, case):
     nav = Mock()
     nav.device.screenshot.side_effect = [Image.new('RGB', (1508, 1088), color)
                                          for color in ('white', 'black')]
-    monkeypatch.setattr(editor.jp_vision, 'find', lambda *_: True)
-    matches = [('小狐丸', .8 if case == 'weak' else .99, 50, 100)]
+    monkeypatch.setattr(editor, '_picker_title', lambda *_: True)
+    engine = Mock()
+    engine.text_rec.return_value = ([('小狐丸', .8)], None)
+    monkeypatch.setattr(editor.jp_ocr, '_get_engine', lambda: engine)
+    matches = [('小狐丸', .8 if case == 'weak' else .99, 120, 100)]
     monkeypatch.setattr(editor.jp_ocr, 'read_tokens',
                         lambda *_: matches * (2 if case == 'ambiguous' else 1))
     with pytest.raises(SallyStop):
@@ -143,3 +146,78 @@ def test_panel_preset_key_matches_executor_and_is_jp_only(monkeypatch):
     updated = client.get('/api/scripts?server=jp').json()['scripts'][name]
     assert updated['params'][0]['options'][1][0] != key
     assert server._SCRIPTS[name]['params'][0]['options'] == []
+
+
+@pytest.mark.parametrize('difference', [{'level': 2}, {'ranbu_level': 4}, {'hp_max': 30}])
+def test_distinct_same_name_uses_current_visible_values(difference):
+    data = _data()
+    target = data['sword']['10']
+    target.update(level=1, ranbu_level=1, hp_max=29)
+    data['sword']['16'] = {**target, 'serial_id': 16}
+    target.update(difference)
+    _, changes = presets._plan(_preset(), data)
+    assert changes[0][1] == '10'
+    assert changes[0][3]['tou_level'] == target['ranbu_level']
+
+
+@pytest.mark.parametrize('difference', [{}, {'scout': 90}, {'ranbu_level': None},
+                                       {'hp_max': 31, 'artifact_serial_id1': 1}])
+def test_tie_requires_player_and_accepts_manual_resolution(difference):
+    data = _data()
+    target = data['sword']['10']
+    target.update(level=1, ranbu_level=1, hp_max=29, scout=5)
+    data['sword']['16'] = {**target, 'serial_id': 16, **difference}
+    with pytest.raises(SallyStop, match='第1部队1号位.*乱舞1.*手动'):
+        presets._plan(_preset(), data)
+    data['party']['1']['slot']['1']['serial_id'] = 10
+    _, changes = presets._plan(_preset(), data)
+    assert [change[0] for change in changes] == [2]
+
+
+@pytest.mark.parametrize('second,chosen', [(4, 413), (1, None), (None, None)])
+def test_picker_disambiguates_by_ranbu_and_rejects_unclear_rows(monkeypatch, second, chosen):
+    monkeypatch.setattr(editor, '_picker_title', lambda image: True)
+    monkeypatch.setattr(editor, '_available_row', lambda image, y: True)
+    monkeypatch.setattr(editor.jp_ocr, 'read_tokens', lambda image: [
+        ('今剣', .99, 90, 92), ('今剣', .99, 90, 199)])
+    monkeypatch.setattr(editor, '_picker_numbers', lambda image, y: {
+        'level': 1, 'tou_level': 1 if y == 306 else second, 'survival_max': 26})
+    target = {'level': 1, 'tou_level': 4, 'survival_max': 26}
+    image = Image.new('RGB', (1508, 1003))
+    if second is None:
+        with pytest.raises(SallyStop):
+            editor._picker_candidate(image, '今剣', target)
+    else:
+        assert editor._picker_candidate(image, '今剣', target) == chosen
+
+
+def test_picker_title_is_not_battle_formation(monkeypatch):
+    image = Image.new('RGB', (1508, 1003))
+    monkeypatch.setattr(editor.jp_ocr, 'read', lambda area: [('陣形選択', .99)])
+    assert not editor._picker_title(image)
+    monkeypatch.setattr(editor.jp_ocr, 'read', lambda area: [('部隊員入替', .99)])
+    assert editor._picker_title(image)
+
+
+def test_max_survival_uses_denominator_and_rejects_partial_ocr(monkeypatch):
+    engine = Mock()
+    monkeypatch.setattr(editor.jp_ocr, '_get_engine', lambda: engine)
+    image = Image.new('RGB', (1508, 1003))
+    engine.text_rec.return_value = ([('10', .99), ('5', .99), ('17/29', .99)], None)
+    assert editor._picker_numbers(image, 500) == {'level': 10, 'tou_level': 5, 'survival_max': 29}
+    engine.text_rec.return_value = ([('10', .8), ('?', .99), ('30/29', .99)], None)
+    assert editor._picker_numbers(image, 500) == {}
+
+
+def test_recheck_changed_stats_cannot_click(monkeypatch):
+    nav = Mock()
+    image = Image.new('RGB', (1508, 1003))
+    nav.device.screenshot.return_value = image
+    monkeypatch.setattr(editor, '_picker_title', lambda im: True)
+    monkeypatch.setattr(editor, '_available_row', lambda im, y: True)
+    monkeypatch.setattr(editor.jp_ocr, 'read_tokens', lambda im: [('今剣', .99, 90, 210)])
+    target = {'level': 1, 'tou_level': 4, 'survival_max': 26}
+    monkeypatch.setattr(editor, '_picker_numbers', Mock(side_effect=[target, {**target, 'tou_level': 1}]))
+    with pytest.raises(SallyStop, match='未停稳'):
+        editor._picker_pick(nav, '今剣', verify_row=True, target=target)
+    nav.device.click.assert_not_called()

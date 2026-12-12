@@ -391,7 +391,7 @@ onMounted(() => { load(); loadPresets() })
           <p v-else-if="presetsLoading && !presets.length" class="formation-empty">正在翻预设名单……</p>
           <template v-else>
             <p v-if="!presets.length" class="formation-empty">{{ props.server === 'jp' ? '还没有预设编队。先存下常用阵容，再到功能页套用。' : '还没有预设编队。把常用的阵容存下来，下次整套换上，不用一格一格点。' }}</p>
-            <p v-if="props.server === 'jp' && presets.length" class="formation-hintline">可在功能页套用预设。只换入尚未编队且所持中没有同名的刀剑，未指定的位置保持原样。装备仅记录计划。中途停止时，已完成的换人会保留。</p>
+            <p v-if="props.server === 'jp' && presets.length" class="formation-hintline">可在功能页套用预设。只换入尚未编队的刀剑。同名时核对等级、乱舞和最大生存，分不清会停下请你确认。未指定的位置保持原样。装备仅记录计划。中途停止时，已完成的换人会保留。</p>
             <ul v-if="presets.length" class="formation-preset-list">
               <li v-for="preset in presets" :key="preset.id" class="formation-preset-card" :class="{ selected: editorOpen && editingId === preset.id }">
                 <button type="button" class="formation-preset-info" :aria-pressed="editorOpen && editingId === preset.id" :disabled="presetSaving" @click="openPresetEditor(preset)">

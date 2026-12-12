@@ -2,6 +2,7 @@
 import subprocess
 
 from . import youzu_log, sword_db
+from .sword_identity import visible_identity, distinguishable
 from .game_state import FACT_MAX_AGE, party_home, read_events, successful_body, sword_facts
 
 
@@ -81,17 +82,7 @@ def identity_target(events, serial, after):
         found = sword_db.find_game_sword(youzu_log._int(row.get('sword_id')))
         if not found:
             return None
-        # The screen includes equipment bonuses. Unknown bonuses must never be
-        # compared to raw base values. Levels remain usable on equipped swords.
-        geared = any(row.get(key) for key in ('equip_serial_id1', 'equip_serial_id2',
-                     'equip_serial_id3', 'horse_serial_id', 'artifact_serial_id1',
-                     'artifact_serial_id2'))
-        artifact = any(row.get(key) for key in ('artifact_serial_id1', 'artifact_serial_id2'))
-        return {'sword_catalog_id': found[0], 'form': found[2],
-                'level': youzu_log._int(row.get('level'), None),
-                'tou_level': youzu_log._int(row.get('ranbu_level'), None),
-                'survival_max': None if artifact else youzu_log._int(row.get('hp_max'), None),
-                'recon': None if geared else youzu_log._int(row.get('scout'), None)}
+        return visible_identity(row, found, parse=youzu_log._int)
     return None
 
 
@@ -134,10 +125,7 @@ def identity_unique(events, serial, after):
                 return False
             if (other['sword_catalog_id'], other['form']) != (target['sword_catalog_id'], target['form']):
                 continue
-            # Missing values cannot exclude a same-name copy.
-            if not any(target.get(key) is not None and other.get(key) is not None
-                       and target[key] != other[key]
-                       for key in ('level', 'tou_level', 'survival_max', 'recon')):
+            if not distinguishable(target, other):
                 return False
         return True
     return False

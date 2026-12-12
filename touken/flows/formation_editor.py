@@ -63,6 +63,7 @@ import time
 import numpy as np
 
 from .. import sword_db
+from ..sword_identity import VISIBLE_FIELDS, row_conflicts_target, row_evidence_gaps
 from ..device_adapter import roi_4to4, Point
 from ..roi_overrides import get_roi
 from .team_roster import _match_name, _ROW_CY, _TEAM_TAB, link_visible_slot
@@ -411,38 +412,6 @@ def page_fingerprint(rows):
     return tuple(sorted(parts, key=lambda item: (
         item[0], -1 if item[1] is None else item[1],
         -1 if item[2] is None else item[2])))
-
-
-def row_conflicts_target(row, target, match_fields):
-    """行与目标在某字段上两边都有值且不一致 → True（冲突，排除）。
-    任何一边缺值都不构成冲突（缺证据 ≠ 反证）。"""
-    for field in match_fields:
-        tv = target.get(field)
-        if tv is None:
-            continue
-        if field == "name":
-            rv = row.get("sword_catalog_id")
-            if rv is not None and rv != target["sword_catalog_id"]:
-                return True
-        else:
-            rv = row.get(field)
-            if rv is not None and rv != tv:
-                return True
-    return False
-
-
-def row_evidence_gaps(row, target, match_fields):
-    """目标有值但行读不出的字段（唯一匹配时也要如实带出）。"""
-    gaps = []
-    for field in match_fields:
-        if target.get(field) is None:
-            continue
-        if field == "name":
-            if row.get("sword_catalog_id") is None:
-                gaps.append("name")
-        elif row.get(field) is None:
-            gaps.append(field)
-    return gaps
 
 
 def decide_match(pages, target, match_fields=DEFAULT_MATCH_FIELDS,
@@ -925,7 +894,7 @@ class FormationEditorMixin:
                                     "本次客户端身份资料不完整", entry_shell=shell)
             tgt.update(evidence)
             match_fields = tuple(field for field in
-                                 ('name', 'level', 'tou_level', 'survival_max', 'recon')
+                                 ('name', *VISIBLE_FIELDS)
                                  if field == 'name' or tgt.get(field) is not None)
             self._selection_identity_target = tgt
             if not identity_unique(events, client_serial, time.time() - 300):

@@ -71,6 +71,7 @@ import numpy as np
 from . import jp_ocr, jp_party, jp_sally, jp_vision, sword_db
 from .device_adapter import Point
 from .team_state import captain_rotation_slot
+from .sword_identity import row_conflicts_target, row_evidence_gaps
 
 # 进编成导航：从出阵各屏/本丸/目録任意一层接续（_navigate 认屏驱动）。
 # 真机实测路径：本丸直点「結成」；出阵各屏先经目録按钮（home/catalog）
@@ -89,7 +90,6 @@ FORMATION_ROUTE = {
 # 不在列。命名规范：formation/* 编成页画面元素，equip/* 刀装栏交互。
 REQUIRED_TEMPLATES = (
     'home/formation',           # 本丸 → 编成入口（右侧「結成」按钮）
-    'formation/picker-title',   # 部隊員入替选刀列表标题（打开/关闭判定）
     'equip/panel',              # 成员装备面板标题（装備变更）
 )
 # 仅当存在真空槽才需要的素材（满装账号无需补装，不拦体检）。
@@ -113,9 +113,10 @@ EQUIP_DX = 1007           # 装備（成员装备面板）
 # 部隊員入替选刀列表：決定列绝对 x；刀名 token 中心 y − 31 = 同行決定中心 y。
 PICKER_DECIDE_X = 1363
 PICKER_NAME_DECIDE_DY = 31
-PICKER_LIST_ROI = (100, 220, 340, 880)     # 刀名列 + 決定列 OCR 区域
+PICKER_LIST_ROI = (100, 214, 400, 829)     # 刀名列，按实际列表上下边界裁剪
+PICKER_FIELDS = ('level', 'tou_level', 'survival_max')
 PICKER_WHEEL_AT = (700, 500)               # 滚轮悬停点（列表区）
-PICKER_WHEEL_DY = 1200                     # 每滚一下的 deltaY（约一屏）
+PICKER_WHEEL_DY = 1200                     # 日服实机每次约 61 像素
 PICKER_SCROLL_SETTLE = 0.8
 PICKER_MAX_SCREENS = 30                    # 搜刀最多滚屏数（≈180 行容量）
 # 成员装备面板：兵槽行中心（行 1/2/3），点槽补库存。
@@ -272,6 +273,12 @@ def _tab_selected(image, tx: int, ty: int) -> bool:
 
 # ---- 部隊員入替选刀列表 ----
 
+def _picker_title(image):
+    # formation/picker-title 属于战斗阵形选择，结成页必须认「部隊員入替」。
+    return any(text == '部隊員入替' and score >= .93
+               for text, score in jp_ocr.read(image.crop((633, 78, 863, 138))))
+
+
 def _open_picker(nav, slot: int) -> None:
     """点指定行的「入替」，确认选刀列表打开。"""
     image = nav.device.screenshot(force=True)
@@ -285,7 +292,7 @@ def _open_picker(nav, slot: int) -> None:
         int(hit.ny * h + FORMATION_ROW_Y0 + (slot - 1) * FORMATION_ROW_DY)))
     time.sleep(1.8)
     image = nav.device.screenshot(force=True)
-    if jp_vision.find(image, 'formation/picker-title') is None:
+    if not _picker_title(image):
         nav._save_debug(image)
         raise jp_sally.SallyStop(
             '选刀列表没打开（行是空的？画面不对？），已停止（截图已存 debug）')
@@ -293,7 +300,7 @@ def _open_picker(nav, slot: int) -> None:
 
 def _picker_visible(nav) -> bool:
     image = nav.device.screenshot(force=True)
-    return jp_vision.find(image, 'formation/picker-title') is not None
+    return _picker_title(image)
 
 
 def _wheel(browser, dy: int) -> None:
@@ -306,29 +313,90 @@ def _wheel(browser, dy: int) -> None:
                    'type': 'mouseWheel', 'deltaX': 0, 'deltaY': dy})
 
 
-def _picker_pick(nav, name: str, *, verify_row=False) -> None:
-    """在选刀列表里滚屏 OCR 找刀名并点同行決定；找不到/点完列表没关都停。"""
+def describe_identity(target):
+    labels = ('等级', '乱舞', '最大生存')
+    return '、'.join(f'{label}{target[key]}' for label, key in zip(labels, PICKER_FIELDS)
+                    if target.get(key) is not None) or '数值未读齐'
+
+
+def _picker_numbers(image, y):
+    # 1508 宽日服入替页，以刀名中心为基准。生存只取分母，不用当前血量。
+    boxes = ((645, -81, 689, -58), (645, -57, 689, -34), (609, -34, 689, -10))
+    areas = [np.asarray(image.crop((x, y+t, r, y+b)).convert('RGB').resize(
+        ((r-x)*3, (b-t)*3))) for x, t, r, b in boxes]
+    readings, _ = jp_ocr._get_engine().text_rec(areas)
+    row = {}
+    for key, (text, score) in zip(PICKER_FIELDS, readings):
+        if score < .95:
+            continue
+        if key == 'survival_max':
+            match = re.fullmatch(r'([0-9]{1,3})/([1-9][0-9]{0,2})', text)
+            if match and int(match[1]) <= int(match[2]):
+                row[key] = int(match[2])
+        elif re.fullmatch(r'[1-9][0-9]{0,2}', text):
+            row[key] = int(text)
+    return row
+
+
+def _available_row(image, y):
+    # 所属部队列必须空白，決定按钮必须可用，防止误抽其他部队成员。
+    badge = np.asarray(image.crop((127, y-71, 152, y+7)).convert('RGB'))
+    button = np.asarray(image.crop((1338, y-57, 1390, y)).convert('RGB'))
+    return badge.min() > 170 and ((button[:, :, 0] > 180) &
+                                  (button[:, :, 2] < 90)).mean() > .55
+
+
+def _picker_candidate(image, name, target):
+    if not _picker_title(image):
+        raise jp_sally.SallyStop('选刀列表已变化，停止换人')
+    hits = []
+    for text, score, cx, cy in jp_ocr.read_tokens(image.crop(PICKER_LIST_ROI)):
+        y = round(cy + PICKER_LIST_ROI[1])
+        if text.strip() != name or not 60 < cx < 295 or not 295 <= y <= 814:
+            continue
+        if score < .92:
+            # 短名字容易受头像干扰，仅将本行白底刀名放大复读，不降低整列阈值。
+            strip = image.crop((158, y-13, 362, y+14)).convert('RGB').resize((612, 81))
+            readings, _ = jp_ocr._get_engine().text_rec([np.asarray(strip)])
+            if len(readings) != 1 or readings[0][0] != name or readings[0][1] < .95:
+                raise jp_sally.SallyStop('刀名不明确，停止换人')
+        if target is not None:
+            row = _picker_numbers(image, y)
+            if row_conflicts_target(row, target, PICKER_FIELDS):
+                continue
+            if row_evidence_gaps(row, target, PICKER_FIELDS):
+                raise jp_sally.SallyStop('同名刀的数值未读齐，停止换人')
+            if not _available_row(image, y):
+                raise jp_sally.SallyStop('未确认该行未编队且可选，停止换人')
+        hits.append(y)
+    if len(hits) > 1:
+        raise jp_sally.SallyStop('选刀列表有多振符合条件，停止换人')
+    return hits[0] if hits else None
+
+
+def _picker_pick(nav, name: str, *, verify_row=False, target=None):
+    """预设按同名刀的可见数值选人。队内换位仍走原有的专用路径。"""
     browser = nav.device._browser
-    for _ in range(PICKER_MAX_SCREENS):
+    previous = None
+    for _ in range(60 if verify_row else PICKER_MAX_SCREENS):
         image = nav.device.screenshot(force=True)
-        if verify_row and jp_vision.find(image, 'formation/picker-title') is None:
-            raise jp_sally.SallyStop('选刀列表已变化，停止换人')
-        crop = image.crop(PICKER_LIST_ROI)
-        found_y = None
-        for text, _s, cx, cy in jp_ocr.read_tokens(crop):
-            if str(text).strip() == name and cx + PICKER_LIST_ROI[0] < 400:
-                if verify_row and (_s < 0.92 or found_y is not None):
-                    raise jp_sally.SallyStop('刀名不明确，停止换人')
-                found_y = cy + PICKER_LIST_ROI[1]
-                if not verify_row:
-                    break
-        if found_y is not None:
-            if verify_row:
+        if verify_row:
+            found_y = _picker_candidate(image, name, target)
+            if found_y is not None:
                 current = nav.device.screenshot(force=True)
-                if (jp_vision.find(current, 'formation/picker-title') is None
-                        or current.crop(PICKER_LIST_ROI).tobytes() != crop.tobytes()
-                        or found_y - PICKER_NAME_DECIDE_DY < PICKER_LIST_ROI[1]):
+                box = (125, found_y-81, 1395, found_y+14)
+                if (_picker_candidate(current, name, target) != found_y
+                        or current.crop(box).tobytes() != image.crop(box).tobytes()):
                     raise jp_sally.SallyStop('选刀列表未停稳或目标行不完整，停止换人')
+            fingerprint = image.crop(PICKER_LIST_ROI).tobytes()
+            if found_y is None and fingerprint == previous:
+                break
+            previous = fingerprint
+        else:
+            found_y = next((cy + 220 for text, _, cx, cy in
+                            jp_ocr.read_tokens(image.crop((100, 220, 340, 880)))
+                            if text.strip() == name and cx < 300), None)
+        if found_y is not None:
             nav.device.click(Point(
                 PICKER_DECIDE_X, int(found_y - PICKER_NAME_DECIDE_DY)))
             # 选中后列表带关闭动画，轮询等它关（真机实测有时 >2.2s）；
@@ -342,7 +410,11 @@ def _picker_pick(nav, name: str, *, verify_row=False) -> None:
             raise jp_sally.SallyStop(
                 f'选了{name}但选刀列表没关上（出现弹窗？），已停止；'
                 '请人工查看游戏（截图已存 debug）')
-        _wheel(browser, PICKER_WHEEL_DY)
+        # 预设每屏留一整行重叠，避免上下裁切导致漏读。
+        for _ in range(7 if verify_row else 1):
+            _wheel(browser, PICKER_WHEEL_DY)
+            if verify_row:
+                time.sleep(.12)
         time.sleep(PICKER_SCROLL_SETTLE)
     nav._save_debug(nav.device.screenshot(force=True))
     raise jp_sally.SallyStop(
