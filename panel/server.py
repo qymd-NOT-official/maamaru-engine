@@ -27,6 +27,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import activity_automation
 from .log_store import get_store
 from .honmaru_home import create_home_router
 from .template_lab import create_template_lab_router
@@ -1851,6 +1852,27 @@ for _wf_script, _wf_builder in (
 # 演练专项判分（打了却一场没赢不算绿）照旧补上
 _workflow.NODE_REGISTRY["practice"]["detail"].append(_practice_report_status)
 _workflow.NODE_REGISTRY["hyakki"]["detail"].append(_hyakki_report_status)
+
+
+def _run_auto_activity(agent, params, config_path):
+    def dispatch(script, host, settings, path):
+        return _workflow.NODE_REGISTRY[script]["run"](host, settings, path)
+
+    yield from activity_automation.run(agent, params, config_path, dispatch, _load_events_calendar)
+
+
+_workflow.register_node({
+    "type": activity_automation.NODE, "label": "自动打当期活动",
+    "desc": "识别已适配的活动，选人换队后用自然令牌打一局。",
+    "category": "battle", "run": _run_auto_activity, "template_only": True,
+    "params": [
+        {"key": "team_no", "type": "select", "label": "优先换哪支部队", "default": "3",
+         "options": [[str(i), f"部队{'一二三四五'[i - 1]}"] for i in range(1, 6)],
+         "help": "活动允许选队时使用这支。百鬼夜行固定换第一部队。"},
+        {"key": "restore_formation", "type": "toggle", "label": "打完还原原编队", "default": True,
+         "help": "关闭后，推荐阵容会留在出阵部队。"}],
+    "detail": [_equip_warning_status, _hyakki_report_status, activity_automation.report_status],
+})
 _wf_node("forge", _build_forge, "chore")
 _wf_node("repair", _build_repair, "chore")
 def _build_workflow_expedition(agent, config_path, params):

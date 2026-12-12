@@ -7,7 +7,7 @@ import ParamField from './ParamField.vue'
 import SwordListDrawer from './SwordListDrawer.vue'
 import { matchesRule } from '../visibility'
 import { raidDayRecommendation } from './report/planningLinkModel'
-import { activityTypes, compileDaily, dailyRows, listJumpDraft, makeNode, scheduleFlagsOf, withRecommendedRuns, type DailyRow } from './dailySettingsModel'
+import { activityTypes, autoActivityType, compileDaily, dailyRows, listJumpDraft, makeNode, scheduleFlagsOf, withRecommendedRuns, type DailyRow } from './dailySettingsModel'
 import type { DayTimeline, WorkflowNode, WorkflowNodeDef, WorkflowPreset } from '../types'
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T }
 const props = defineProps<{timeline: DayTimeline}>()
@@ -173,7 +173,8 @@ async function save(start = false) {
     const nodes = compileDaily(rows.value, tail.value)
     if (!enabledCount.value) throw new Error('先勾选一项日课')
     const activity = rows.value.find(r => r.id === 'activity')
-    if (activity?.enabled && (!activity.nodes.length || !activityOptions.value.some(d => d.script === activity.nodes[0]?.type))) throw new Error('当前选择的活动未开放，请更换活动或取消勾选')
+    const activityType = activity?.nodes[0]?.type
+    if (activity?.enabled && activityType !== autoActivityType && !activityOptions.value.some(d => d.script === activityType)) throw new Error('当前选择的活动未开放，请更换活动或取消勾选')
     const body: WorkflowPreset = {...preset.value, nodes, after: after.value, daily_mode: true,
       daily_ui: {rows: clone(rows.value), startTime: startTime.value, plannedExpeditions: plannedExpeditions.value, useRecommendedRuns: useRecommendedRuns.value, autoSchedule: autoSchedule.value, autoExecutePlan: autoExecutePlan.value, manualActivityParams: manualActivityParams.value ? clone(manualActivityParams.value) : undefined}}
     const result = await api.updateWorkflow(body)
@@ -255,10 +256,12 @@ async function stopExpeditions() {
         <label v-if="activeRow.id === 'activity'" class="daily-activity">活动玩法
           <select :value="activeRow.nodes[0]?.type || ''" :disabled="busy || running" @change="changeActivity">
             <option value="" disabled>选择当期活动</option>
-            <option v-if="activeRow.nodes[0] && !activityOptions.some(o => o.script === activeRow!.nodes[0]?.type)" :value="activeRow.nodes[0].type">{{ definition(activeRow.nodes[0].type)?.label || activeRow.nodes[0].type }}（原有安排）</option>
+            <option v-if="definition(autoActivityType)" :value="autoActivityType">自动打当期活动</option>
+            <option v-if="activeRow.nodes[0] && activeRow.nodes[0].type !== autoActivityType && !activityOptions.some(o => o.script === activeRow!.nodes[0]?.type)" :value="activeRow.nodes[0].type">{{ definition(activeRow.nodes[0].type)?.label || activeRow.nodes[0].type }}（原有安排）</option>
             <option v-for="option in activityOptions" :key="option.script" :value="option.script">{{ option.label }}</option>
           </select>
         </label>
+        <p v-if="activeRow.id === 'activity' && activeRow.nodes[0]?.type === autoActivityType" class="daily-muted">目前支持百鬼夜行和江户城。百鬼夜行固定使用第一部队，江户城使用你指定的部队。每次用已有令牌打一局。</p>
         <div v-if="activeRow.id === 'activity' && activeRow.nodes[0]?.type === 'raid'" class="daily-recommendation">
           <label><input type="checkbox" :checked="useRecommendedRuns" :disabled="busy || running || (!useRecommendedRuns && !recommendation?.available)" @change="setRecommendedRuns(($event.target as HTMLInputElement).checked)" /> 使用建议圈数</label>
           <p class="daily-muted">{{ recommendation?.available ? `本次建议 ${recommendation.runs} 圈` : recommendation?.reason }}<template v-if="useRecommendedRuns"> · 手形不足时使用小判补充</template></p>

@@ -55,6 +55,13 @@ describe('日课分组执行', () => {
   expect(rows.some(r=>r.id==='custom')).toBe(false)
   expect(compileDaily(rows,[]).filter(n=>n.type==='hyakki')).toEqual([node])
  })
+ it('换期保留自动活动的部队和还原开关', () => {
+  const node = {type:'auto_activity',params:{team_no:'4',restore_formation:false}}
+  const preset: WorkflowPreset = {id:'builtin-daily',name:'日课',nodes:[node]}
+  const rows = dailyRows(preset,definitions,['edocastle'])
+  expect(rows.find(r=>r.id==='activity')?.nodes).toEqual([node])
+  expect(compileDaily(rows,[]).at(-1)).toEqual(node)
+ })
  it('重开保留已保存的大阪城参数，活动信息未知时也不擅改', () => {
   const node = {type:'osaka',params:{team_no:'2',floors:60,target_floor:88,repair_threshold:'heavy'}}
   const preset: WorkflowPreset = {id:'builtin-daily',name:'日课',nodes:[node],daily_ui:{startTime:'',rows:[{id:'activity',label:'当期活动',enabled:false,nodes:[node]}]}}

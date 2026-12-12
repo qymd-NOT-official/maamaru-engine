@@ -50,14 +50,11 @@ class HyakkiMixin(KyoukaMixin):
         after = _ocr_int(self.device, (671, 361, 788, 399))
         return before is not None and after is not None and before - after == _TICKET_PRICE
 
-    def hyakki_stream(self, route="低", enemy="丙", max_rounds=1, stop_on_fatigue=True,
-                      rotate_captain=False, rotate_captain_margin=10, auto_refill=False):
-        if route not in _ROUTE_CARDS or enemy not in _ENEMY_CARDS:
-            raise FlowAborted("百鬼夜行的迎击路线或敌人档位无效")
+    def _hyakki_config(self):
         shared = self.config.get("kyouka", {})
         if not shared.get("confirm_ui") or not shared.get("confirm_button"):
             raise FlowAborted("百鬼夜行缺少安全出阵配置")
-        cfg = {
+        return {
             **shared,
             "activity_id": "hyakki",
             "log_tag": _TAG,
@@ -79,14 +76,7 @@ class HyakkiMixin(KyoukaMixin):
             },
         }
 
-        def selected_route():
-            return self._hyakki_enemy_page() and self.device.ocr(
-                f"{route}难度", roi_4to4(510, 198, 735, 238))
-
-        def on_result():
-            return self.device.template_match(
-                cfg.get("battle_result_template", "battle/ui战斗结果.png"))
-
+    def _open_hyakki_route(self, cfg):
         if self.device.screenshot(force=True) is None:
             raise FlowAborted("获取百鬼夜行画面失败")
         if self._hyakki_enemy_page():
@@ -104,6 +94,26 @@ class HyakkiMixin(KyoukaMixin):
             if not self._hyakki_wait_page(self._hyakki_route_page):
                 self._save_kyouka_failure_frame("route_missing", activity_id="hyakki")
                 raise FlowAborted("没打开迎击路线，已留图")
+
+    def hyakki_available_tokens_stream(self):
+        cfg = self._hyakki_config()
+        yield from self._open_hyakki_route(cfg)
+        return self._hyakki_tokens(cfg)
+
+    def hyakki_stream(self, route="低", enemy="丙", max_rounds=1, stop_on_fatigue=True,
+                      rotate_captain=False, rotate_captain_margin=10, auto_refill=False):
+        if route not in _ROUTE_CARDS or enemy not in _ENEMY_CARDS:
+            raise FlowAborted("百鬼夜行的迎击路线或敌人档位无效")
+        cfg = self._hyakki_config()
+        yield from self._open_hyakki_route(cfg)
+
+        def selected_route():
+            return self._hyakki_enemy_page() and self.device.ocr(
+                f"{route}难度", roi_4to4(510, 198, 735, 238))
+
+        def on_result():
+            return self.device.template_match(
+                cfg.get("battle_result_template", "battle/ui战斗结果.png"))
 
         self.set_progress("hyakki")
         for index in range(max_rounds):

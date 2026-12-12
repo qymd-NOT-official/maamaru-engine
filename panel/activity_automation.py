@@ -1,0 +1,263 @@
+"""Choose an open activity, apply a verified party, and run its existing workflow step."""
+from __future__ import annotations
+
+import json
+import time
+from uuid import uuid4
+
+from touken import advisor, custom_formations, event_briefing, sword_archive, sword_db
+from touken.expedition_sakura import fresh_body_stream
+from touken.flow_control import FlowAborted
+from touken.game_state import available_events, team_snapshot
+from touken.runtime_paths import STATE_DIR, STATUS_DIR
+
+from . import scheduled_gameplay
+from .event_briefing_api import _resolve_candidate, _slot_entry, archive_to_roster
+
+NODE = "auto_activity"
+# Keep the starter round, route and cost explicit for each supported activity.
+PROFILES = {
+    "hyakki": ("hyakki-low-c", 1, {"route": "低", "enemy": "丙", "runs": 1,
+                                   "auto_refill": False, "stop_on_fatigue": True,
+                                   "rotate_captain": False}),
+    "edocastle": ("edocastle", None, {"runs": 1, "use_koban_refill": False}),
+}
+_PENDING = STATE_DIR / "auto_activity_restore.json"
+_PREFIX = "[自动活动]"
+_SKIP = f"{_PREFIX} ⏭ "
+
+
+def _select_activity(load_calendar):
+    calendar, _ = load_calendar()
+    cards = advisor.load_event_cards(STATUS_DIR)
+    announcements = calendar.get("announcements", [])
+    now = time.time()
+    opened = [script for script in PROFILES
+              if scheduled_gameplay.event_window(script, cards, announcements, now)]
+    if len(opened) != 1:
+        return None
+    script = opened[0]
+    window = scheduled_gameplay.event_window(script, cards, announcements, now)
+    return script, window["event_key"]
+
+
+def _lineup(body, team):
+    party = (body.get("party") or {}).get(str(team), {})
+    slots = party.get("slot")
+    if not isinstance(slots, dict) or set(slots) != set("123456"):
+        return None
+    if any(not isinstance(row, dict) or "serial_id" not in row for row in slots.values()):
+        return None
+    return {key: str(row["serial_id"]) if row["serial_id"] and str(row["serial_id"]) != "0"
+            else None for key, row in slots.items()}
+
+
+def _at_home(body, team):
+    return str((body.get("party") or {}).get(str(team), {}).get("status")) == "1"
+
+
+def _other_members(parties, team):
+    return {serial for number, slots in parties.items() if number != str(team)
+            for serial in slots.values() if serial}
+
+
+def _number(value, default=0):
+    if type(value) is int or (isinstance(value, str) and value.isascii() and value.isdecimal()):
+        return int(value)
+    return default
+
+
+def _eligible(entry, live, occupied, minimum):
+    serial = str(entry.get("serial_id"))
+    row = live.get(serial, {})
+    hp = _number(row.get("hp"))
+    if (serial in occupied or str(row.get("status")) != "0"
+            or hp <= 0 or hp != _number(row.get("hp_max"))
+            or entry.get("form_status") not in ("normal", "kiwame")):
+        return False
+    if _number(row.get("level")) < minimum or _number(row.get("fatigue")) < 20:
+        return False
+    identity = sword_db.find_game_sword(_number(row.get("sword_id")))
+    return bool(identity and identity[0] == entry.get("sword_catalog_id")
+                and identity[2] == entry.get("form_status")
+                and (identity[1].get("name_zh") or identity[1].get("name")) == entry.get("name_zh"))
+
+
+def _plan(body, team, event, archive, restore):
+    if not _at_home(body, team):
+        return None, "目标部队不在本丸"
+    parties = {number: _lineup(body, number) for number in (body.get("party") or {})}
+    current = parties.get(str(team))
+    if not current or any(slots is None for slots in parties.values()):
+        return None, "游戏里有部队名单未读齐"
+    if restore and any(serial is None for serial in current.values()):
+        return None, "目标部队有空位，暂时无法保证还原这些空位"
+    if not archive.get("done"):
+        return None, "还没有完整刀帐"
+    entries = archive.get("entries") or []
+    by_serial = {str(entry.get("serial_id")): entry for entry in entries}
+    live = body.get("sword") or {}
+    occupied = _other_members(parties, team)
+    minimum = event.get("recommended_level") or 1
+    eligible = [{**entry, "level": _number(live[serial]["level"]), "fatigue": _number(live[serial]["fatigue"])}
+                for serial, entry in by_serial.items() if _eligible(entry, live, occupied, minimum)]
+    recommendations = event_briefing.build_briefing(
+        event, archive_to_roster({"entries": eligible}))["formation"]["candidates"]
+    if len(recommendations) != 6:
+        return None, "凑不齐符合当前活动条件的六振刀"
+    chosen = {}
+    for candidate in recommendations:
+        entry, reason = _resolve_candidate(candidate, entries)
+        if reason or not _eligible(entry, live, occupied, minimum):
+            return None, reason or "推荐刀剑的当前状态未确认"
+        serial = str(entry["serial_id"])
+        if _number(live[serial]["level"]) != candidate["level"] or serial in chosen:
+            return None, "推荐刀剑没能逐振对上"
+        chosen[serial] = entry
+    target = {key: serial for key, serial in current.items() if serial in chosen}
+    free_slots = sorted(set(current) - target.keys())
+    new_members = [serial for serial in chosen if serial not in target.values()]
+    target.update(zip(free_slots, new_members))
+    # Only fill changed slots. Members already selected stay at their original positions.
+    changes = {key: _slot_entry(chosen[serial]) for key, serial in target.items()
+               if serial != current[key]}
+    if restore and any(by_serial.get(current[key], {}).get("observation_id") != f"youzu:{current[key]}"
+                       for key in changes):
+        return None, "有要替换的位置没能核对原刀剑"
+    original = {key: _slot_entry(by_serial[current[key]]) for key in changes
+                if restore}
+    return {"team": team, "before": current, "after": target,
+            "changes": changes, "original": original}, None
+
+
+def _save_pending(record):
+    _PENDING.parent.mkdir(parents=True, exist_ok=True)
+    temporary = _PENDING.with_suffix(".tmp")
+    temporary.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(_PENDING)
+
+
+def _pending():
+    try:
+        data = json.loads(_PENDING.read_text(encoding="utf-8"))
+        return data if data.get("status") == "pending" else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _record(team, name, slots):
+    return {"id": uuid4().hex, "target_team": team, "name": name, "slots": slots}
+
+
+def _verify(agent, team, expected):
+    observed = team_snapshot(available_events(agent.device), team)
+    if observed is None:
+        return False
+    slots = {str(i): None for i in range(1, 7)}
+    slots.update({str(member.slot): member.serial_id for member in observed.members})
+    return slots == expected
+
+
+def _restore(agent, plan):
+    team = plan["team"]
+    body = yield from fresh_body_stream(agent, team)
+    if not body:
+        return False
+    parties = {number: _lineup(body, number) for number in (body.get("party") or {})}
+    current = parties.get(str(team))
+    if current is None or any(slots is None for slots in parties.values()):
+        return False
+    needed = {plan["before"][key] for key in plan["original"] if current[key] != plan["before"][key]}
+    if (not _at_home(body, team) or needed & _other_members(parties, team)
+            or any(value not in (plan["before"][key], plan["after"][key])
+                   for key, value in current.items())):
+        _save_pending({**plan, "status": "taken_over"})
+        yield f"{_PREFIX} 部队已另有安排，保留游戏里的现状"
+        return True
+    slots = {key: sword for key, sword in plan["original"].items()
+             if current[key] != plan["before"][key]}
+    if slots and not (yield from custom_formations.apply_formation_preset_stream(
+            agent, _record(team, "还原活动部队", slots), preserve_unselected=True)):
+        return False
+    if slots and not _verify(agent, team, plan["before"]):
+        return False
+    _save_pending({**plan, "status": "restored"})
+    yield f"{_PREFIX} 已还原部队{team}的原阵容"
+    return True
+
+
+def _return_and_restore(agent, pending):
+    yield from agent.navigate_to_stream("本丸")
+    if agent.current_location != "本丸":
+        return False
+    return (yield from _restore(agent, pending))
+
+
+def run(agent, params, config_path, dispatch, load_calendar):
+    restore = params.get("restore_formation", True) is True
+    pending = _pending()
+    if pending:
+        if not restore:
+            _save_pending({**pending, "status": "kept"})
+        elif not (yield from _restore(agent, pending)):
+            raise FlowAborted("上次的活动编队还未确认还原")
+    selected = _select_activity(load_calendar)
+    if not selected:
+        yield _SKIP + "没有唯一可确认的已适配活动"
+        return
+    script, _ = selected
+    guide_id, fixed_team, activity_params = PROFILES[script]
+    try:
+        team = fixed_team or int(params.get("team_no", 3))
+    except (TypeError, ValueError):
+        team = 0
+    if team not in range(1, 6):
+        raise FlowAborted("活动目标部队无效")
+    event = next(entry for entry in event_briefing.load_guide()["entries"] if entry["id"] == guide_id)
+    if script == "hyakki":
+        tokens = yield from agent.hyakki_available_tokens_stream()
+        ready = bool(tokens)
+        unavailable = "未读清通行令牌" if tokens is None else "通行令牌用完了"
+    else:
+        config = agent.config.get("edocastle")
+        ready = config and (yield from agent._open_edocastle_entry(config))
+        unavailable = "游戏里未确认江户城已开放"
+    yield from agent.navigate_to_stream("本丸")
+    if agent.current_location != "本丸":
+        raise FlowAborted("活动确认后未能返回本丸")
+    if not ready:
+        yield _SKIP + unavailable
+        return
+    body = yield from fresh_body_stream(agent, team)
+    if not body:
+        yield _SKIP + "未读齐当前编队"
+        return
+    plan, reason = _plan(body, team, event, sword_archive.get_sword_archive(), restore)
+    if reason:
+        yield _SKIP + reason
+        return
+    if _select_activity(load_calendar) != selected:
+        yield _SKIP + "活动开放状态已变化"
+        return
+    yield f"{_PREFIX} {event['name']}使用部队{team}，只打一局"
+    changes = plan["changes"]
+    pending = {**plan, "status": "pending"} if restore and changes else None
+    if pending:
+        _save_pending(pending)
+    try:
+        if changes and not (yield from custom_formations.apply_formation_preset_stream(
+                agent, _record(team, "自动活动编队", changes), preserve_unselected=True)):
+            raise FlowAborted("推荐编队没换齐，本次未出阵")
+        if not _verify(agent, team, plan["after"]):
+            raise FlowAborted("没有确认活动编队，本次未出阵")
+        yield from dispatch(script, agent, {**activity_params, "team_no": team}, config_path)
+    except FlowAborted:
+        if pending:
+            yield f"{_PREFIX} 原编队已保留，回到本丸后可在下次自动活动开始时恢复"
+        raise
+    if pending and not (yield from _return_and_restore(agent, pending)):
+        raise FlowAborted("活动结束后未确认原编队已还原")
+
+
+def report_status(message, previous):
+    return message.removeprefix(f"{_PREFIX} ") if message.startswith(_SKIP) else previous

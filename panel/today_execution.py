@@ -127,7 +127,8 @@ def compose_daily_plan(timeline: dict, preset: dict) -> dict:
     if start >= dt.DAY_MINUTES:
         raise ValueError('这个开始时间超过本次日课刷新，请选择更早的时间')
     blocks = [{'kind': 'workflow', 'workflow_id': 'builtin-daily', 'start_min': start}]
-    booked = set()
+    from .activity_automation import NODE, PROFILES
+    booked = set(PROFILES) if any(node.get("type") == NODE for node in preset.get("nodes", [])) else set()
     for s in timeline.get('suggestions') or []:
         if not s.get('script') or s['script'] in booked:
             continue
@@ -223,10 +224,11 @@ def execute_today(runner, timeline_fn, raid_settings_fn, *,
         daily = any(b["kind"] == "daily" and b["status"] == "pending" for b in candidate["blocks"])
         pieces = []
         if daily_preset is not None:
-            adopted = [s for s in (timeline.get('suggestions') or []) if s.get('script')]
+            labels = {s.get('script'): s.get('label') for s in timeline.get('suggestions') or []}
+            adopted = [block for block in plan['blocks'] if block['kind'] == 'activity']
             activity_note = ('' if not adopted else
                              '，还收下' + '、'.join(
-                                 f"{s.get('label') or s['script']} {int(s.get('runs') or 1)} 次"
+                                 f"{labels.get(s['script']) or s['script']} {int(s.get('runs') or 1)} 次"
                                  for s in adopted))
             return {'ok': True, 'message': ('今日安排已接班：远征与日课分别执行，最后按设置收工。'
                     if not (daily_preset.get('daily_ui') or {}).get('startTime') else

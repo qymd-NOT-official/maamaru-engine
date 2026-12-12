@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from panel import server  # register workflow nodes
 from panel import day_conductor as dc, day_plan as dp, expedition_choices as ec
-from panel.today_execution import compose_plan, execute_today
+from panel.today_execution import compose_daily_plan, compose_plan, execute_today
 from tests.test_day_conductor import DAY, FakeRunner, timeline
 
 
@@ -285,6 +285,15 @@ class TodayExecutionTests(unittest.TestCase):
         self.assertEqual(plan['blocks'], [
             {'kind': 'workflow', 'workflow_id': 'builtin-daily', 'start_min': 600}])
         self.assertNotIn('还收下', result['message'])
+
+    def test_automatic_activity_does_not_also_queue_its_recommendation(self):
+        self.day['suggestions'] = [
+            {'script': 'hyakki', 'start_min': 700, 'runs': 3, 'event_key': 'hyakki-test'},
+            {'script': 'osaka', 'start_min': 750, 'runs': 2, 'event_key': 'osaka-test'},
+        ]
+        preset = {'nodes': [{'type': 'auto_activity', 'params': {}}], 'daily_ui': {}}
+        plan = compose_daily_plan(self.day, preset)
+        self.assertEqual([b['script'] for b in plan['blocks'] if b['kind'] == 'activity'], ['osaka'])
 
     def test_compose_plan_adopts_generic_suggestion_once(self):
         self.day['suggestions'] = [{
