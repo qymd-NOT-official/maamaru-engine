@@ -39,7 +39,6 @@ type JpDailySchedule = {
 }
 
 const workshopUrl = (path: string, server: string) => server === 'jp' ? path + '?server=jp' : path
-export const workflowScript = (server: string) => server === 'jp' ? 'jp-workflow' : 'workflow'
 
 export const api = {
   inboxWatch: () => request<InboxWatchStatus>('/api/inbox-watch'),

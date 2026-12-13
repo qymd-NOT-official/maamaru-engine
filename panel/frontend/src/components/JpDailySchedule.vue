@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../api'
 import type { HonmaruSituation } from '../types'
+import { percent, type TimelineChartData } from './timelineChart'
 import { gameStamp, homeMoments } from './homeClockModel'
 
 const now = ref(Date.now())
@@ -12,7 +13,7 @@ const moments = computed(() => homeMoments(situation.value, now.value).map(momen
 const today = computed(() => moments.value.filter(m => m.local.toDateString() === new Date(now.value).toDateString()))
 function position(time: string) {
   const [hour, minute] = time.split(':').map(Number)
-  return (hour * 60 + minute) / 14.4 + '%'
+  return percent(hour * 60 + minute, 1440)
 }
 function localTime(date: Date) {
   return date.toTimeString().slice(0, 5)
@@ -61,7 +62,28 @@ async function refresh() {
   }
 }
 onMounted(refresh)
-defineExpose({ refresh, caption })
+const chart = computed<TimelineChartData | undefined>(() => {
+  if (!slots.value.length && !moments.value.length) return
+  const clock = new Date(now.value)
+  return {
+    minutes: 1440, now: clock.getHours() * 60 + clock.getMinutes(), markers: [],
+    labels: ['本丸近况', '定时安排'], note: '现在 ' + localTime(clock), heading: '本丸近况与定时安排',
+    blocks: [
+      ...today.value.map(m => ({ key: m.key, lane: 'expedition' as const,
+        left: position(localTime(m.local)), title: localTime(m.local) + ' ' + m.label })),
+      ...slots.value.map((slot, i) => ({ key: 'slot-' + i, lane: 'task' as const,
+        left: position(slot.time), title: slot.time + ' ' + slot.label })),
+    ],
+    rows: [
+      ...moments.value.map(m => ({ key: m.key, time: localTime(m.local), title: m.label,
+        detail: (m.local.getMonth() + 1) + '/' + m.local.getDate() + (m.done ? ' · 预计已完成' : ''),
+        tone: m.done ? 'is-done' : 'is-pending', current: false })),
+      ...slots.value.map((slot, i) => ({ key: 'slot-' + i, time: slot.time, title: slot.label,
+        detail: '每日定时', tone: 'is-ready', current: false })),
+    ],
+  }
+})
+defineExpose({ refresh, caption, chart })
 
 function toggleExpedition() {
   const plan = schedule.value?.expedition
@@ -88,27 +110,6 @@ async function save() {
 
 <template>
   <section class="jp-daily-schedule" aria-label="日服定时安排">
-    <div v-if="slots.length || moments.length" class="day">
-      <div class="tl-mini-meta"><span><i class="is-expedition"></i>本丸近况 <i class="is-task"></i>定时安排</span><time>现在 {{ localTime(new Date(now)) }}</time></div>
-      <div class="tl-mini-axis" aria-label="今日时间表，按电脑时间显示">
-        <span v-for="hour in [6, 12, 18]" :key="hour" class="tl-mini-grid" :style="{ left: hour / 24 * 100 + '%' }"></span>
-        <span v-for="moment in today" :key="moment.key" class="tl-mini-block is-expedition"
-          :style="{ left: position(localTime(moment.local)) }" :title="localTime(moment.local) + ' ' + moment.label"></span>
-        <span v-for="(slot, index) in slots" :key="index" class="tl-mini-block is-task"
-          :style="{ left: position(slot.time) }" :title="slot.time + ' ' + slot.label"></span>
-        <span class="tl-mini-now" :style="{ left: position(localTime(new Date(now))) }"></span>
-      </div>
-      <div class="tl-mini-ticks"><span v-for="h in [0, 6, 12, 18, 24]" :key="h">{{ h }}时</span></div>
-      <ol v-if="moments.length" class="agenda" aria-label="本丸预计完成时间">
-        <li v-for="moment in moments" :key="moment.key">
-          <time>{{ moment.local.getMonth() + 1 }}/{{ moment.local.getDate() }} {{ localTime(moment.local) }}</time>
-          {{ moment.label }}<small v-if="moment.done">预计已完成</small>
-        </li>
-      </ol>
-    </div>
-    <ol v-if="schedule?.available && slots.length" class="agenda" aria-label="每天的开工顺序">
-      <li v-for="(slot, index) in slots" :key="index"><time>{{ slot.time }}</time>{{ slot.label }}</li>
-    </ol>
     <form v-if="schedule?.available" @submit.prevent="save">
       <fieldset :disabled="saving">
         <div class="row">
@@ -150,12 +151,6 @@ async function save() {
 </template>
 
 <style scoped>
-.day { margin-bottom: 14px; }
-.day .agenda { margin-top: 12px; }
-.tl-mini-block { width: 5px; transform: translateX(-50%); }
-.agenda { display: flex; flex-wrap: wrap; padding: 0; margin: 0 0 14px; gap: 8px; list-style: none; }
-.agenda li { display: flex; align-items: center; gap: 8px; border: 1px solid var(--paper-line); padding: 7px 12px; }
-.agenda time { font-weight: 700; font-variant-numeric: tabular-nums; }
 .jp-daily-schedule { margin: 12px 0; padding: 16px; border: 1px solid var(--paper-line); background: var(--paper-panel); }
 fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; }

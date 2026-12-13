@@ -2,20 +2,25 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GameplaySettingsDialog from './GameplaySettingsDialog.vue'
 import { api } from '../api'
+import { serverFeatures } from '../serverFeatures'
 import type { ConductorBlockStatus, DayConductorBlock, DayExpeditionSuggestion, DayScheduleBlock, DayTimeline, DayTimelineExpedition, ScheduleBlockKind, ScriptParams, WorkflowPreset } from '../types'
 import PaperCard from './PaperCard.vue'
 import DailySettings from './DailySettings.vue'
+import TimelineChart from './TimelineChart.vue'
+import { percent, type ChartBlock, type TimelineChartData } from './timelineChart'
 import JpDailySchedule from './JpDailySchedule.vue'
 import { draggedMinute, paintedMinute } from './timelineDrag'
 import { canAdoptRaidRecommendation, scheduleMinute } from './report/planningLinkModel'
 import { suggestionBooked, suggestionDraftTaken, suggestionTitle, suggestionToBlock } from './timelineSuggestionModel'
 
-const props = withDefaults(defineProps<{ jp?: boolean; activeScript?: string | null; recoveryRunId?: string; collapsible?: boolean; refreshRequest?: number; adoptRecommendationRequest?: number; dailySettings?: boolean }>(), {
+const props = withDefaults(defineProps<{ server?: string; activeScript?: string | null; recoveryRunId?: string; collapsible?: boolean; refreshRequest?: number; adoptRecommendationRequest?: number; dailySettings?: boolean }>(), {
   collapsible: false,
   adoptRecommendationRequest: 0,
 })
 const emit = defineEmits<{ openExpedition: []; openDismantleList: []; timelineUpdated: [timeline: DayTimeline | null]; gameplaySettingsSaved: [script: string, params: ScriptParams] }>()
 
+const features = serverFeatures(props.server)
+const clockSchedule = features.schedule === 'clock'
 const DAY = 1680
 // workflow/daily 没有可靠时长，预计收工按 30 分钟估算（与后端口径一致）
 const GENERIC_BLOCK_MIN = 30
@@ -77,7 +82,7 @@ async function refreshTimeline() {
 }
 
 async function load(force = false) {
-  if (props.jp) return jpSchedule.value?.refresh()
+  if (clockSchedule) return jpSchedule.value?.refresh()
   if (!force && (drag.value || paint.value || dragBusy.value)) return
   try {
     const fresh = await api.dayTimeline()
@@ -301,7 +306,7 @@ function closePopoverOnEscape(event: KeyboardEvent) {
 }
 
 onMounted(() => {
-  if (props.jp) return
+  if (clockSchedule) return
   load()
   syncSmoothClock()
   void loadWorkflowPresets()
@@ -320,8 +325,6 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', closePopoverOnEscape)
 })
 
-const TICKS = [0, 240, 480, 720, 960, 1200, 1440, 1680]
-const MINI_TICKS = [0, 480, 960, 1440, 1680]
 const COMPACT_LIMIT = 4
 
 const TEAM_NAMES: Record<number, string> = { 1: '一', 2: '二', 3: '三', 4: '四', 5: '五' }
@@ -364,7 +367,7 @@ const TONE_LABELS: Record<string, string> = {
 }
 
 function pct(min: number): number {
-  return Math.min(100, Math.max(0, (min / DAY) * 100))
+  return percent(min, DAY)
 }
 
 function fmtClock(min: number): string {
@@ -380,10 +383,6 @@ function fmtMin(min: number): string {
 function fmtTs(ts: number): string {
   const d = new Date(ts * 1000)
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
-
-function tickLabel(min: number): string {
-  return min >= 1440 ? `次日 ${min / 60 - 24}:00` : `${min / 60}:00`
 }
 
 function durationText(min: number): string {
@@ -1270,7 +1269,27 @@ const compactRows = computed(() => {
     .slice(0, COMPACT_LIMIT)
 })
 
-const compactHeading = '近期活动'
+const chart = computed<TimelineChartData | undefined>(() => {
+  if (clockSchedule) return jpSchedule.value?.chart
+  if (!data.value) return
+  const blocks: ChartBlock[] = []
+  function append(lane: ChartBlock['lane'], items: Omit<ChartBlock, 'lane'>[]) {
+    for (const item of items) blocks.push({
+      key: lane + '-' + item.key, lane, left: dragLeft(item.key, item.left),
+      width: item.width, cls: item.cls, title: item.title,
+    })
+  }
+  append('expedition', displayedExpeditionBlocks.value)
+  append('task', scheduleBlocks.value)
+  append('task', runBlocks.value)
+  append('suggest', suggestionShadows.value)
+  append('suggest', expeditionSuggestionBlocks.value)
+  return {
+    minutes: DAY, now: smoothNowMin.value, markers: data.value.markers, blocks,
+    labels: ['远征', '任务'], note: '04:00 日课刷新',
+    heading: props.dailySettings ? '' : '近期活动', rows: props.dailySettings ? [] : compactRows.value,
+  }
+})
 
 const showDetails = computed(() => !props.collapsible || expanded.value)
 
@@ -1304,7 +1323,7 @@ const caption = computed(() => {
     <div class="tl-card-head">
       <div>
         <h3><span aria-hidden="true">◷</span> {{ dailySettings ? '今日时间表' : '今天的时间表' }}</h3>
-        <p>{{ jp ? jpSchedule?.caption : caption }}</p>
+        <p>{{ clockSchedule ? jpSchedule?.caption : caption }}</p>
       </div>
       <div class="tl-card-actions">
         <small v-if="refreshMessage" role="status">{{ refreshMessage }}</small>
@@ -1315,20 +1334,12 @@ const caption = computed(() => {
         </button>
       </div>
     </div>
-    <JpDailySchedule v-if="jp" v-show="showDetails" ref="jpSchedule" />
-    <template v-if="data && showDetails">
-      <div class="tl-chart tl-wide">
+    <TimelineChart v-if="showDetails && chart" :chart="chart">
+      <template #drag>
         <output v-if="paint?.moved" class="tl-drag-time">{{ fmtMin(paint.minute) }} · 松手安排这段</output>
         <output v-else-if="drag?.moved" class="tl-drag-time">{{ fmtMin(drag.minute) }}<template v-if="dragEnd != null">–{{ fmtMin(dragEnd) }}</template> · 松手调整</output>
-        <div class="tl-ticks">
-          <span v-for="t in TICKS" :key="t" class="tl-tick" :class="{ 'tl-tick-end': t === DAY }" :style="{ left: pct(t) + '%' }">{{ tickLabel(t) }}</span>
-        </div>
-        <div class="tl-axis">
-          <span v-for="t in TICKS" :key="`g${t}`" class="tl-gridline" :style="{ left: pct(t) + '%' }"></span>
-          <div v-for="m in data.markers" :key="m.kind" class="tl-marker" :style="{ left: pct(m.time_min) + '%' }">
-            <i>{{ m.label }}</i>
-          </div>
-          <div class="tl-now" :style="{ left: pct(smoothNowMin) + '%' }"></div>
+      </template>
+      <template v-if="data" #default>
           <template v-if="expeditionLanes.length">
             <div v-for="lane in expeditionLanes" :key="lane.team" class="tl-lane tl-sub-lane">
               <span class="tl-lane-tag">{{ lane.label }}</span>
@@ -1362,9 +1373,10 @@ const caption = computed(() => {
               </section>
             </div>
           </div>
-
-        </div>
-      </div>
+      </template>
+    </TimelineChart>
+    <JpDailySchedule v-if="clockSchedule" v-show="showDetails" ref="jpSchedule" />
+    <template v-if="data && showDetails">
       <div v-if="!dailySettings && data.expedition_help" class="tl-expedition-help">
         <label class="tl-expedition-help-count" title="包含今天已出发和已安排的班次。多班会接在前班归来、收菜后；跑够次数就不再推荐。">每支勾选部队今天共安排
           <select :value="data.expedition_help.rounds_per_team" :disabled="prefsBusy || !!adoptingSuggestion" @change="updateRounds">
@@ -1377,35 +1389,6 @@ const caption = computed(() => {
 
       </div>
       <p v-if="expeditionMessage" class="tl-expedition-message" role="status">{{ expeditionMessage }}</p>
-      <div v-if="!dailySettings" class="tl-compact">
-        <div class="tl-mini-meta">
-          <span><i class="is-expedition"></i>远征 <i class="is-task"></i>任务<template v-if="suggestionBlocks.length"> <i class="is-suggest"></i>建议</template></span>
-          <span>04:00 日课刷新</span>
-        </div>
-        <div class="tl-mini-axis" aria-label="今天至次日凌晨的时间概览">
-          <span v-for="t in MINI_TICKS.slice(1, -1)" :key="`mini-grid-${t}`" class="tl-mini-grid" :style="{ left: pct(t) + '%' }"></span>
-          <span class="tl-mini-reset" :style="{ left: pct(1680) + '%' }" title="04:00 日课刷新"></span>
-          <span class="tl-mini-now" :style="{ left: pct(smoothNowMin) + '%' }" title="现在"></span>
-          <span v-for="b in displayedExpeditionBlocks" :key="`mini-${b.key}`" class="tl-mini-block is-expedition" :class="b.cls" :style="{ left: dragLeft(b.key, b.left) + '%', width: b.width + '%' }" :title="b.title"></span>
-          <span v-for="b in scheduleBlocks" :key="`mini-${b.key}`" class="tl-mini-block is-task" :class="b.cls" :style="{ left: dragLeft(b.key, b.left) + '%', width: b.width + '%' }" :title="b.title"></span>
-          <span v-for="b in runBlocks" :key="`mini-${b.key}`" class="tl-mini-block is-task" :class="b.cls" :style="{ left: dragLeft(b.key, b.left) + '%', width: b.width + '%' }" :title="b.title"></span>
-          <span v-for="b in suggestionShadows" :key="`mini-${b.key}`" class="tl-mini-block is-suggest" :style="{ left: dragLeft(b.key, b.left) + '%', width: b.width + '%' }" :title="b.title"></span>
-          <span v-for="s in expeditionSuggestionBlocks" :key="`mini-suggest-${s.key}`" class="tl-mini-block is-suggest" :style="{ left: dragLeft(s.key, s.left) + '%', width: s.width + '%' }" :title="s.title"></span>
-        </div>
-        <div class="tl-mini-ticks">
-          <span v-for="t in MINI_TICKS" :key="`mini-tick-${t}`" :style="{ left: pct(t) + '%' }" :class="{ 'is-end': t === DAY }">{{ t >= 1440 ? `${t === 1440 ? '次日 ' : ''}${t / 60 - 24}时` : `${t / 60}时` }}</span>
-        </div>
-        <div v-if="compactRows.length" class="tl-agenda">
-          <strong class="tl-agenda-title">{{ compactHeading }}</strong>
-          <div v-for="row in compactRows" :key="row.key" class="tl-agenda-row" :class="{ 'is-current': row.current }">
-            <time>{{ row.time }}</time>
-            <span class="tl-agenda-dot" :class="row.tone"></span>
-            <span class="tl-agenda-copy"><b>{{ row.title }}</b><small>{{ row.detail }}</small></span>
-          </div>
-        </div>
-        <p v-else class="empty">今天还没有执行记录</p>
-      </div>
-
       <template v-if="!dailySettings">
       <p v-if="shortfallText" class="tl-shortfall">{{ shortfallText }}</p>
       <section class="tl-booking" aria-label="今日安排">
@@ -1502,7 +1485,7 @@ const caption = computed(() => {
         <p v-if="conductorMessage" class="tl-booking-message" role="status">{{ conductorMessage }}</p>
       </template>
     </template>
-    <p v-else-if="!data && !jp" class="empty">时间表加载中…</p>
+    <p v-else-if="!data && !clockSchedule" class="empty">时间表加载中…</p>
     <dialog v-if="editing" ref="planEditorDialog" class="tl-plan-dialog tl-booking-editor" @cancel="editing = false">
       <div v-for="(row, index) in draft" :key="index" class="tl-booking-row" :class="{ 'is-highlight': index === highlightIndex }">
         <label>开始时间 <input v-model="row.time" type="time" step="60" /></label>
@@ -1536,7 +1519,7 @@ const caption = computed(() => {
       <p v-if="planMessage" class="tl-booking-message" role="status">{{ planMessage }}</p>
     </dialog>
     <p v-if="planMessage && dailySettings && !editing" class="tl-booking-message" role="status">{{ planMessage }}</p>
-    <DailySettings v-if="dailySettings && (jp || data)" :timeline="data || undefined" :jp="jp" :active-script="activeScript" @jp-saved="emit('gameplaySettingsSaved', 'jp-daily', $event)" @saved="load(true)" @open-dismantle-list="emit('openDismantleList')" />
+    <DailySettings v-if="dailySettings && (clockSchedule || data)" :timeline="data || undefined" :server="props.server" :active-script="activeScript" @params-saved="emit('gameplaySettingsSaved', features.daily, $event)" @saved="load(true)" @open-dismantle-list="emit('openDismantleList')" />
   </PaperCard>
   <GameplaySettingsDialog ref="gameplayDialog" @saved="gameplaySaved" />
   <dialog ref="expeditionDialog" class="tl-expedition-dialog" @cancel="expeditionConfigBusy && $event.preventDefault()">

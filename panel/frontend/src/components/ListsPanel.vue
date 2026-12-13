@@ -4,7 +4,7 @@ import { api } from '../api'
 import PanelHeader from './PanelHeader.vue'
 import PixelControl from './PixelControl.vue'
 
-type ListKey = 'repair_blacklist' | 'dismantle_whitelist' | 'sword_wishlist'
+import { serverFeatures, type ListKey } from '../serverFeatures'
 
 const props = withDefaults(defineProps<{ embedded?: boolean; initial?: ListKey; server?: string }>(), {
   embedded: false,
@@ -17,7 +17,8 @@ const selected = ref<ListKey>(props.initial)
 const search = ref('')
 const message = ref('')
 const typeOrder = ['短刀', '脇差', '打刀', '太刀', '大太刀', '槍', '薙刀', '剣']
-const labels: Record<ListKey, string> = { repair_blacklist: '手入黑名单', dismantle_whitelist: '刀解白名单', sword_wishlist: '心愿刀名单' }
+const available = serverFeatures(props.server).lists
+const selectedLabel = computed(() => available.find(item => item.field === selected.value)?.label || '')
 const description: Record<ListKey, string> = {
   repair_blacklist: '手入时看到这些刀会跳过。',
   dismantle_whitelist: '刀解只会从这份名单中选择。',
@@ -52,11 +53,7 @@ async function load() {
   swords.value = roster.swords
 }
 async function save() {
-  const values: Record<string, string[]> = props.server === 'jp' ? { repair_blacklist: lists.value.repair_blacklist } : {
-    repair_blacklist: lists.value.repair_blacklist,
-    dismantle_whitelist: lists.value.dismantle_whitelist,
-    sword_wishlist: lists.value.sword_wishlist,
-  }
+  const values = Object.fromEntries(available.map(({ field }) => [field, lists.value[field]]))
   await api.saveConfigLists(values, props.server)
   message.value = '名单已保存'
 }
@@ -65,10 +62,10 @@ onMounted(load)
 
 <template>
   <section class="lists-panel">
-    <PanelHeader :variant="embedded ? 'embedded' : 'section'" :title="embedded ? labels[selected] : '名单设置'" subtitle="点名字即可添加或移除"><template #actions><button class="primary" @click="save">保存名单</button></template></PanelHeader>
-    <div v-if="!embedded" class="list-tabs"><button v-for="(_, key) in labels" :key="key" :class="{ active: selected === key }" @click="selected = key">{{ labels[key] }}</button></div>
+    <PanelHeader :variant="embedded ? 'embedded' : 'section'" :title="embedded ? selectedLabel : '名单设置'" subtitle="点名字即可添加或移除"><template #actions><button class="primary" @click="save">保存名单</button></template></PanelHeader>
+    <div v-if="!embedded" class="list-tabs"><button v-for="item in available" :key="item.key" :class="{ active: selected === item.field }" @click="selected = item.field">{{ item.label }}</button></div>
     <div class="list-body">
-      <h3>{{ labels[selected] }}</h3><p>{{ description[selected] }}</p>
+      <h3>{{ selectedLabel }}</h3><p>{{ description[selected] }}</p>
       <div class="list-selection-head"><b>当前名单</b><span>已选 {{ lists[selected].length }} 把</span></div>
       <div class="selected-chips"><button v-for="name in lists[selected]" :key="name" @click="toggle(name)">{{ name }} ×</button><span v-if="!lists[selected].length">名单为空</span></div>
       <PixelControl v-model="search" class="list-search" placeholder="搜索刀剑名字或刀种" />

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { api, workflowScript } from './api'
+import { api } from './api'
+import { serverFeatures } from './serverFeatures'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -92,7 +93,7 @@ it('keeps office layout, workflow editing and launch on the selected server', as
   await api.workflowNodes('jp')
   await api.createWorkflow(preset, 'jp')
   await api.updateWorkflow(preset, 'jp')
-  await api.run(workflowScript('jp'), { workflow_id: preset.id }, 'jp')
+  await api.run(serverFeatures('jp').workflow, { workflow_id: preset.id }, 'jp')
   await api.deleteWorkflow(preset.id, 'jp')
   await api.workflows('cn')
   const calls = fetcher.mock.calls as unknown as [string, RequestInit][]
@@ -102,5 +103,5 @@ it('keeps office layout, workflow editing and launch on the selected server', as
     '/api/scripts/run?server=jp', '/api/workflows/abc?server=jp', '/api/workflows',
   ])
   expect(JSON.parse(String(calls[6][1].body))).toEqual({ script: 'jp-workflow', params: { workflow_id: 'abc' } })
-  expect(workflowScript('cn')).toBe('workflow')
+  expect(serverFeatures('cn').workflow).toBe('workflow')
 })

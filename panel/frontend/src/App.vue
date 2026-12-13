@@ -3,7 +3,8 @@ import { applyCompanion } from './companion'
 import { applyScenery } from './scenery'
 import { activityTitle } from './components/report/reportModel'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { api, workflowScript } from './api'
+import { api } from './api'
+import { groupScripts, serverFeatures } from './serverFeatures'
 import TaskForm from './components/TaskForm.vue'
 import ReportPanel from './components/ReportPanel.vue'
 import LogPanel from './components/LogPanel.vue'
@@ -27,8 +28,9 @@ import SwordArchivePanel from './components/SwordArchivePanel.vue'
 import { appServer } from './server'
 import type { HomeLayoutEntry, ScriptInfo, ScriptParams, WorkflowPreset, WorkflowIdentity } from './types'
 const jpMode = appServer === 'jp'
-const workflowKey = workflowScript(appServer)
-const dailyKey = jpMode ? 'jp-daily' : 'daily'
+const features = serverFeatures(appServer)
+const workflowKey = features.workflow
+const dailyKey = features.daily
 const jpScriptKeys = computed(() => {
   if (!jpMode) return []
   const keys = Object.keys(scripts.value).filter(key => key !== workflowKey)
@@ -37,7 +39,7 @@ const jpScriptKeys = computed(() => {
 
 const scripts = ref<Record<string, ScriptInfo>>({})
 const params = ref<Record<string, ScriptParams>>({})
-const selected = ref(dailyKey)
+const selected = ref<string>(dailyKey)
 const running = ref(false)
 const current = ref<string | null>(null)
 const startingScript = ref<string | null>(null)
@@ -144,11 +146,8 @@ const taskIcons: Record<string, string> = {
   daily: 'daily.png', raid: 'raid.png', pumpkin: 'pumpkin.png', edocastle: 'edocastle.png', hanafuda: 'hanafuda.png?v=2', sortie: 'sortie.png', yosari: 'yosari.png', osaka: 'digging.png',
   sakura: 'sakura.png', practice: 'practice.png', expedition: 'expedition.png', smith: 'forge.png',
   sugar: 'sugar.png', snapshot: 'snapshot.png', repair: 'repair-tools.png', workflow: 'workflow.svg',
-  'jp-formation-preset': 'practice.png', 'jp-sortie': 'sortie.png', 'jp-expedition': 'expedition.png', 'jp-practice': 'practice.png',
-  'jp-expedition-collect': 'expedition.png', 'jp-pumpkin': 'pumpkin.png', 'jp-edocastle': 'edocastle.png',
-  'jp-sakura': 'sakura.png', 'jp-forge': 'forge.png', 'jp-compose': 'forge.png', 'jp-union': 'sugar.png', 'jp-sugar': 'sugar.png',
-  'jp-dismantle': 'forge.png', 'jp-task-rewards': 'daily.png', 'jp-duty': 'digging.png', 'jp-inbox-scan': 'request-token.png',
-  'jp-repair': 'repair-tools.png', 'jp-daily': 'daily.png', 'jp-inbox-supplies': 'request-token.png',
+  'formation-preset': 'practice.png', 'expedition-collect': 'expedition.png', forge: 'forge.png',
+  compose: 'forge.png', union: 'sugar.png', dismantle: 'forge.png', 'task-rewards': 'daily.png', duty: 'digging.png',
 }
 
 const selectedInfo = computed(() => scripts.value[selected.value])
@@ -316,17 +315,8 @@ function openWishlist() {
   selected.value = '$wishlist'
   tab.value = 'tasks'
 }
-const scriptGroups = computed(() => {
-  const entries = Object.entries(scripts.value)
-  const take = (...keys: string[]) => entries.filter(([key]) => keys.includes(key))
-  const used = new Set(['daily', 'raid', 'pumpkin', 'edocastle', 'hanafuda', 'sortie', 'yosari', 'hyakki', 'kyouka', 'osaka', 'sakura', 'practice', 'expedition', 'smith', 'sugar', 'snapshot'])
-  return [
-    { label: '日常配置', entries: take('daily') },
-    { label: '出阵配置', entries: take('raid', 'pumpkin', 'edocastle', 'hanafuda', 'sortie', 'yosari', 'hyakki', 'kyouka', 'osaka', 'sakura', 'practice') },
-    { label: '后勤配置', entries: take('expedition', 'smith', 'sugar', 'snapshot') },
-    { label: '其他配置', entries: entries.filter(([key]) => !used.has(key)) },
-  ].filter(group => group.entries.length)
-})
+const scriptGroups = computed(() => groupScripts(scripts.value))
+const selectedList = computed(() => features.lists.find(item => item.key === selected.value))
 const pumpkinTargets = computed({
   get: () => {
     const raw = params.value.pumpkin?.watch
@@ -382,7 +372,7 @@ function defaults(info: ScriptInfo): ScriptParams {
 }
 
 function taskIcon(key: string | number) {
-  return `/static/img/ui/${taskIcons[String(key)] || 'request-token.png'}`
+  return `/static/img/ui/${taskIcons[String(key).replace(/^jp-/, '')] || 'request-token.png'}`
 }
 
 function migrateParams(script: string, value: ScriptParams): ScriptParams {
@@ -625,7 +615,7 @@ watch(selected, async () => {
   contentEl.value?.closest<HTMLElement>('.tasks-frame')?.scrollTo({ top: 0 })
 })
 watch(tab, value => {
-  if (value === 'tasks' && (selected.value.startsWith('wf:') || selected.value === dailyKey)) selected.value = jpMode ? 'jp-sortie' : 'sortie'
+  if (value === 'tasks' && (selected.value.startsWith('wf:') || selected.value === dailyKey)) selected.value = features.sortie
   stageCollapsed.value = value === 'planning' && !!raidRecoveryRunId.value
   if (stageCollapsed.value) stageCollapseLockedUntil = Date.now() + 260
   if (value === 'office' || value === 'tasks' || value === 'workflow' || value === 'devtools') lastWorkshopTab.value = value
@@ -649,14 +639,6 @@ watch(tab, value => {
     <header class="topbar">
       <nav class="topnav">
         <button v-if="ledgerMode" class="nav-report active">本丸账房</button>
-        <template v-else-if="jpMode">
-          <button class="nav-home" :class="{ active: tab === 'home' }" @click="tab = 'home'">我的本丸</button>
-          <button class="nav-workshop" :class="{ active: workshopActive }" @click="openWorkshop">功能</button>
-          <button class="nav-planning" :class="{ active: tab === 'planning' }" @click="tab = 'planning'">规划</button>
-          <button class="nav-report" :class="{ active: tab === 'report' }" @click="tab = 'report'">仓库</button>
-          <button class="nav-swords" :class="{ active: tab === 'swords' }" @click="tab = 'swords'">刀剑</button>
-          <button class="nav-system" :class="{ active: tab === 'system' }" @click="tab = 'system'">设置</button>
-        </template>
         <template v-else>
           <button class="nav-home" :class="{ active: tab === 'home' }" @click="tab = 'home'">我的本丸</button>
           <button class="nav-planning" :class="{ active: tab === 'planning' }" @click="tab = 'planning'">规划</button>
@@ -690,13 +672,13 @@ watch(tab, value => {
         <button type="button" :class="{ active: swordView === 'formation' }" @click="swordView = 'formation'">部队预设</button>
       </div>
     </nav>
-    <MaamaruFrame v-if="!loading && !jpMode && tab === 'tasks'" variant="tasks" page-class="layout" @scroll="onStageScroll">
+    <MaamaruFrame v-if="!loading && tab === 'tasks'" variant="tasks" page-class="layout" @scroll="onStageScroll">
       <nav class="sidebar">
         <template v-for="group in scriptGroups" :key="group.label">
           <details class="task-nav-group" open>
             <summary>{{ group.label }}</summary>
             <h3>{{ group.label }}</h3>
-            <SideNavItem v-for="([key, info]) in group.entries" :key="key" :active="selected === key" :running="running && current === key" @click="key === 'daily' ? openDailyWorkflow() : selected = key">
+            <SideNavItem v-for="([key, info]) in group.entries" :key="key" :active="selected === key" :running="running && current === key" @click="key === dailyKey ? openDailyWorkflow() : selected = key">
               <span><img class="task-menu-icon" :src="taskIcon(key)" alt="">{{ info.label }}</span><small v-if="running && current === key">运行中</small>
             </SideNavItem>
           </details>
@@ -711,20 +693,14 @@ watch(tab, value => {
         <details class="task-nav-group" open>
           <summary>名单设置</summary>
           <h3>名单设置</h3>
-          <SideNavItem :active="selected === '$repair-list'" @click="selected = '$repair-list'">
-            <span><img class="task-menu-icon" :src="'/static/img/ui/repair-tools.png'" alt="">手入黑名单</span>
-          </SideNavItem>
-          <SideNavItem :active="selected === '$dismantle-list'" @click="selected = '$dismantle-list'">
-            <span><img class="task-menu-icon" :src="'/static/img/ui/dismantle.png'" alt="">刀解白名单</span>
-          </SideNavItem>
-          <SideNavItem :active="selected === '$wishlist'" @click="selected = '$wishlist'">
-            <span><img class="task-menu-icon" :src="'/static/img/ui/sword-wishlist.svg'" alt="">心愿刀名单</span>
+          <SideNavItem v-for="item in features.lists" :key="item.key" :active="selected === item.key" @click="selected = item.key">
+            <span><img class="task-menu-icon" :src="'/static/img/ui/' + item.icon" alt="">{{ item.label }}</span>
           </SideNavItem>
         </details>
       </nav>
       <section ref="contentEl" class="content">
         <TaskForm
-          v-if="selectedInfo && selected !== 'daily'"
+          v-if="selectedInfo && selected !== dailyKey"
           :script-key="selected"
           :info="selectedInfo"
           :model-value="params[selected] || {}"
@@ -757,11 +733,10 @@ watch(tab, value => {
             />
           </template>
         </TaskForm>
-        <div v-else-if="selected === 'daily'" class="workflow-live-bar"><strong>一键日课在规划页设置</strong><button type="button" @click="openDailyWorkflow">打开日课安排</button></div>
+        <div v-else-if="selected === dailyKey" class="workflow-live-bar"><strong>一键日课在规划页设置</strong><button type="button" @click="openDailyWorkflow">打开日课安排</button></div>
         <!-- 自动排班已按老大意思藏起（温柔刀）：SchedulePanel 组件保留在仓库，UI 不再挂载。 -->
-        <ListsPanel v-else-if="selected === '$repair-list'" key="repair-list" embedded initial="repair_blacklist" />
-        <ListsPanel v-else-if="selected === '$dismantle-list'" key="dismantle-list" embedded initial="dismantle_whitelist" />
-        <ListsPanel v-else-if="selected === '$wishlist'" key="wishlist" embedded initial="sword_wishlist" />
+        <ListsPanel v-else-if="selectedList" :key="selectedList.key" embedded :initial="selectedList.field" :server="appServer" />
+        <p v-else class="task-empty-state">请在左侧选择玩法</p>
         <p v-if="message" class="toast" @click="message = ''">{{ message }}</p>
       </section>
     </MaamaruFrame>
@@ -847,39 +822,6 @@ watch(tab, value => {
         />
         <LogPanel :running="logRunning" :stopping="stopping" :task-label="logTaskLabel" :only-script="jpMode ? current || (selectedWorkflow ? workflowKey : selected) : ''" />
         <p v-if="message" class="toast" role="status" @click="message = ''">{{ message }}</p>
-      </section>
-    </MaamaruFrame>
-    <MaamaruFrame v-else-if="!loading && jpMode && tab === 'tasks'" variant="tasks" page-class="layout" @scroll="onStageScroll">
-      <aside class="sidebar">
-        <div class="home-functions-head"><h2>玩法设置</h2></div>
-        <nav>
-          <SideNavItem v-for="key in jpScriptKeys" :key="key" :active="selected === key" :running="running && current === key" @click="key === dailyKey ? openDailyWorkflow() : selected = key">
-            <span><img class="task-menu-icon" :src="taskIcon(key)" alt="">{{ scripts[key]?.label || key }}</span><small v-if="running && current === key">运行中</small>
-          </SideNavItem>
-        </nav>
-        <p v-if="!jpScriptKeys.length" class="home-functions-hidden-note">日服任务还没备好，稍后再来看看</p>
-      </aside>
-      <section ref="contentEl" class="content">
-        <TaskForm
-          v-if="selectedInfo"
-          :script-key="selected"
-          :info="selectedInfo"
-          :model-value="params[selected] || {}"
-          :running="running && current === selected"
-          :busy="running"
-          :has-advanced="false"
-          advanced-label=""
-          @update:model-value="params[selected] = $event"
-          @save="save"
-          @run="runScript(selected)"
-          @stop="stop"
-        />
-        <p v-else class="task-empty-state">日服任务还没备好，稍后再来看看</p>
-        <details v-if="selected === 'jp-repair'">
-          <summary>日服手入黑名单</summary>
-          <ListsPanel embedded initial="repair_blacklist" server="jp" />
-        </details>
-        <p v-if="message" class="toast" @click="message = ''">{{ message }}</p>
       </section>
     </MaamaruFrame>
     <MaamaruFrame v-else-if="!loading && (tab === 'report' || tab === 'planning')" variant="single" page-class="single-layout report-page" @scroll="onStageScroll">
