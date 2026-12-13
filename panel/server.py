@@ -797,6 +797,9 @@ def _build_forge(agent, config_path, params):
     if not str(amount).isdecimal() or len(str(amount)) > 3 or not 1 <= int(amount) <= (20 if ten else 200):
         yield "[锻刀] ✗ 请检查十连组数（1～20）或单锻炉数（1～200）"
         return
+    if type(params.get("event_recipe", False)) is not bool:
+        yield "[锻刀] ✗ 配方模式不明确，未点火"
+        return
     speedup = params.get("ten_speedup" if ten else "single_speedup", False)
     if type(speedup) is not bool:
         yield "[锻刀] ✗ 加速符设置不明确，未点火"
@@ -812,7 +815,8 @@ def _build_forge(agent, config_path, params):
         # 面板传的是字符串 "03:20:00, 04:00:00"
         watch = [w.strip() for w in re.split(r"[，,、;；\s]+", str(watch_raw)) if w.strip()]
     yield from agent.forge_stream(
-        times=int(amount), watch=watch, recipe=recipe_from_params(params),
+        times=int(amount), watch=watch, recipe=None if params.get("event_recipe") else recipe_from_params(params),
+        event_recipe=params.get("event_recipe", False),
         capacity_action=params.get("capacity_action", "stop"), ten=ten)
 
 
@@ -825,8 +829,8 @@ def _build_forge_limited(agent, config_path, params, *, ten=True):
         names = [w.strip() for w in re.split(r"[，,、;；\s]+", str(names_raw)) if w.strip()]
     yield from agent.limited_forge_stream(
         total=int(params.get("ten_batches", 1)) * 10 if ten else int(params.get("times", 3)),
-        batch_size=10 if ten else 1,
-        recipe=recipe_from_params(params),
+        batch_size=10 if ten else 1, event_recipe=params.get("event_recipe", False),
+        recipe=None if params.get("event_recipe") else recipe_from_params(params),
         watch_names=names,
         stop_on_hit=_bool(params.get("stop_on_hit", True)),
         capacity_action=str(params.get("capacity_action") or "stop"))
@@ -1412,7 +1416,11 @@ register_script("forge", "锻刀", "单锻和十连分别记住数量及加速�
                         {"key": "ten_speedup", "type": "toggle", "label": "十连使用加速符",
                          "default": False, "help": "每组消耗 10 张加速符。",
                          "visibleWhen": {"key": "forge_limited", "is": "true"}},
-                        *recipe_fields(),
+                        {"key": "event_recipe", "type": "toggle", "label": "使用限锻配方",
+                         "default": False,
+                         "help": "仅限活动期间。由游戏设置配方，未确认勾选或资源用量时停止。"},
+                        *[{**field, "visibleWhen": {"key": "event_recipe", "not": True}}
+                          for field in recipe_fields()],
                         {"key": "watch", "type": "duration-list",
                          "label": "目标时长（命中时手机报喜，不添加则不盯）",
                          "default": "",

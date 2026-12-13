@@ -122,7 +122,8 @@ class SmithMixin:
     # ==================== 锻刀 ====================
 
     def forge_stream(self, times: int = 3, watch: list | None = None,
-                     recipe: list | None = None, *, ten=False, capacity_action="stop"):
+                     recipe: list | None = None, *, ten=False, capacity_action="stop",
+                     event_recipe=False):
         """
         流式锻刀：收完成的炉，给空闲炉点火，一天锻 times 次
 
@@ -147,6 +148,8 @@ class SmithMixin:
             return
         time.sleep(1.0)
 
+        if event_recipe and not (yield from self._check_event_available(10 if ten else 1)):
+            return
         forged = 0
         handled = set()
         slot_durations = {}  # 炉号 → 点火时的倒计时文本（本轮点火的才有；跨轮收的炉时长在昨天的 forge.started 里）
@@ -195,7 +198,7 @@ class SmithMixin:
                     if (counts.get("委托符") or 0) < 9:
                         yield "[锻刀] ✗ 未确认有 9 张委托符，停止十连"
                         break
-                if self._start_forge(cy, recipe, ten=ten):
+                if self._start_forge(cy, recipe, ten=ten, event_recipe=event_recipe):
                     forged += 1
                     slot_no = _SLOT_CY.index(cy) + 1
                     countdown = self._read_countdown(cy)
@@ -310,7 +313,7 @@ class SmithMixin:
                 "serial_id": hit["serial_id"],
                 "is_first_get_sword": hit["is_first_get_sword"]}
 
-    def _start_forge(self, cy: int, recipe: list | None = None, *, ten=False) -> bool:
+    def _start_forge(self, cy: int, recipe: list | None = None, *, ten=False, event_recipe=False) -> bool:
         """给空闲炉点火：进配比界面 → 设配方 → 点锻刀 → 等回到状况界面"""
         self.device.click(Point(self._TENREN_ROW_BTN_X if ten else 850, cy))
         time.sleep(2.5)
@@ -320,10 +323,12 @@ class SmithMixin:
         if bool(self.device.ocr("节省", roi_4to4(1140, 200, 1278, 280))) != ten:
             return False
         # 点火前把配比设成配置配方；游戏会记住上次值，一致时自动跳过
-        if not self._apply_recipe(recipe) or not self._ensure_speedup(False, 10 if ten else 1):
+        if not self._prepare_forge(recipe, event_recipe, False, 10 if ten else 1):
             return False
         from ..game_state import begin_operation, confirm_operation
         boundary = begin_operation(self.device)
+        if event_recipe and not self._event_confirmed():
+            return False
         boundary.update(forge_slot=_SLOT_CY.index(cy) + 1,
                         forge_recipe=self._forge_recipe(recipe))
         self.device.click(Point(*self._TENREN_FIRE) if ten else Point(1146, 608))
@@ -396,6 +401,97 @@ class SmithMixin:
         time.sleep(1.5)
         self.device.screenshot(force=True)
         return bool(self.device.ocr("锻刀资源投入", roi_4to4(400, 45, 880, 110)))
+
+    def _event_recipe_control(self):
+        """按活动文案找左侧相邻的独立方框。无法确定时绝不试点。"""
+        import cv2
+        import numpy as np
+        image = self.device.screenshot(force=True)
+        if image is None:
+            return None
+        labels = {"使用限锻配方", "使用限定锻刀配方", "使用限时锻刀配方", "限锻配方"}
+        tokens = self.device.ocr_all(roi_4to4(55, 116, 1150, 688))
+        hits = [pt for text, pt in tokens if "".join(text.split()) in labels]
+        if not hits:
+            return None
+        if len(hits) != 1:
+            return False
+        pt = hits[0]
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        contours, _ = cv2.findContours(cv2.threshold(gray, 120, 255, cv2.THRESH_BINARY_INV)[1],
+                                       cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+        boxes = {}
+        for contour in contours:
+            x, y, w, h = cv2.boundingRect(contour)
+            cx, cy = x + w // 2, y + h // 2
+            if not (20 <= w <= 38 and abs(w-h) <= 3 and 52 <= pt.x-cx <= 158 and abs(pt.y-cy) <= 9):
+                continue
+            if cv2.contourArea(contour) < w*h*.8:
+                continue
+            patch = image[cy-9:cy+9, cx-9:cx+9]
+            if np.min(patch) >= 190:
+                state = False
+            else:
+                b, g, red = cv2.split(patch)
+                if ((red > 145) & (g < 115) & (b < 115)).sum() < 16:
+                    continue
+                state = True
+            boxes[cx, cy] = state
+        if len(boxes) != 1:
+            return False
+        (x, y), checked = next(iter(boxes.items()))
+        return Point(x, y), checked
+
+    def _event_confirmed(self):
+        control = self._event_recipe_control()
+        return bool(control and control[1] and
+                    self.device.ocr("锻刀资源投入", roi_4to4(400, 45, 880, 110)))
+
+    def _check_event_available(self, size):
+        # 先确认活动入口，避免活动结束后仍然收炉或为腾刀位处理成员。
+        if not self._enter_fast_forge(size):
+            yield "[锻刀] ✗ 没有空闲炉或无法进入配方页，未核对限锻活动"
+            return False
+        visible = bool(self._event_recipe_control())
+        returned = yield from self._leave_tenren(0, [])
+        if not visible or not returned:
+            yield "[锻刀] ✗ 未确认限锻配方选项，已停止，不使用日常配方"
+            return False
+        return True
+
+    def _prepare_forge(self, recipe, event_recipe, speedup, size):
+        control = self._event_recipe_control()
+        if control is False or (event_recipe and not control):
+            return False
+        if control and control[1] != event_recipe:
+            if self._event_recipe_control() != control:
+                return False
+            self.device.click(control[0])
+            time.sleep(1.5)
+            if self._event_recipe_control() != (control[0], event_recipe):
+                return False
+        if not event_recipe and not self._apply_recipe(recipe):
+            return False
+        if not self._ensure_speedup(speedup, size):
+            return False
+        if event_recipe:
+            for attempt in range(2):
+                if self._event_recipe_control() != (control[0], True):
+                    return False
+                values = []
+                for name in _FORGE_RES:
+                    y = self._RECIPE_ROW_Y[name]
+                    tokens = self.device.ocr_all(roi_4to4(690, y-45, 910, y+45))
+                    raw = "".join(str(t).strip() for t, _ in tokens)
+                    if not re.fullmatch(r"[0-9]{3}", raw) or int(raw) < 10:
+                        return False
+                    values.append(int(raw))
+                if attempt == 0:
+                    first = values
+                elif values != first:
+                    return False
+            recipe[:] = values
+        return True
 
     def _apply_recipe(self, override: list | None = None) -> bool:
         """点火前把配比页四项设成目标配方；OCR 读出来已一致的行跳过"""
@@ -550,7 +646,7 @@ class SmithMixin:
     def limited_forge_stream(self, total: int = 50, recipe: list | None = None,
                              watch_names: list | None = None,
                              stop_on_hit: bool = True,
-                             capacity_action: str = "stop", batch_size: int = 10):
+                             capacity_action: str = "stop", batch_size: int = 10, event_recipe=False):
         """
         加速锻刀，单锻和十连分别核对预览、出货与消耗。
 
@@ -576,10 +672,11 @@ class SmithMixin:
         if capacity_action not in {"stop", "dismantle", "sugar"}:
             capacity_action = "stop"
 
-        yield (f"[限锻] 目标 {batches * batch_size} 把（{batches} 发{mode}），"
-               f"配方 {'/'.join(str(v) for v in recipe)}")
-        yield (f"[限锻] 账单预告：委托符 {tickets * batches} + 加速符 {batch_size * batches} "
-               f"+ 四资源各 {'/'.join(str(v * batch_size) for v in recipe)}")
+        label = "游戏限锻配方" if event_recipe else "配方 " + "/".join(map(str, recipe))
+        yield f"[限锻] 目标 {batches * batch_size} 把（{batches} 发{mode}），{label}"
+        cost = "由游戏限锻配方决定" if event_recipe else "/".join(str(v * batch_size) for v in recipe)
+        yield (f"[限锻] 账单预告：委托符 {tickets * batches} + 加速符 {batch_size * batches}，"
+               f"每次四资源 {cost}")
         if watch_raw:
             yield f"[限锻] 🎯 目标刀剑：{'、'.join(watch_raw)}"
 
@@ -602,6 +699,8 @@ class SmithMixin:
                    f"{batch_size * batches}，差得远呢，收摊")
             return
 
+        if event_recipe and not (yield from self._check_event_available(batch_size)):
+            return
         done = 0
         got = []           # 出货名单（认出来的才进，认不出不耽误锻）
         hit_names = []
@@ -613,20 +712,19 @@ class SmithMixin:
             if not self._enter_fast_forge(batch_size):
                 yield "[限锻] ✗ 没有确认空闲炉和锻刀方式（炉子都在烧？），收摊"
                 break
-            if not self._apply_recipe(recipe):
-                yield "[限锻] ✗ 配方没设上，收摊"
-                yield from self._leave_tenren(0, [])
-                break
-            if not self._ensure_speedup(True, batch_size):
-                yield "[限锻] ✗ 「使用加速符」勾不上，收摊（不勾就烧时间了，不干）"
+            if not self._prepare_forge(recipe, event_recipe, True, batch_size):
+                yield "[限锻] ✗ 未确认配方或加速符设置，停止点火"
                 yield from self._leave_tenren(0, [])
                 break
 
-            yield f"[限锻] 第 {batch + 1}/{batches} 发{mode}，点火！"
+            yield f"[限锻] 第 {batch + 1}/{batches} 发{mode}，准备点火"
             out = {"ok": False, "swords": [], "board_seen": False,
                    "uncertain": False}
             from ..game_state import begin_operation, confirm_operation
             boundary = begin_operation(self.device)
+            if event_recipe and not self._event_confirmed():
+                yield "[限锻] ✗ 点火前限锻配方状态已变化，停止点火"
+                break
             boundary["forge_count"] = batch_size
             for msg in self._fast_batch(cap, out, batch_size):
                 yield msg
@@ -802,7 +900,7 @@ class SmithMixin:
         if state is None:
             return False
         if state != enabled:
-            self.device.click(Point(*self._SPEEDUP_BOX))
+            self.device.click(Point(*self._SPEEDUP_BOX) if size == 10 else Point(1190, 395))
             time.sleep(1.5)
         return self._speedup_checked(size) is enabled
 

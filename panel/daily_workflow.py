@@ -120,7 +120,7 @@ def install_daily_template(workflow, scripts, *, _load_settings, config, daily_s
 
     def daily_forge(agent, params, config_path):
         if (params.get("watch") or params.get("forge_limited") == "true"
-                or params.get("single_speedup") or params.get("capacity_action")):
+                or params.get("single_speedup") or params.get("event_recipe") or params.get("capacity_action")):
             yield from workflow.NODE_REGISTRY["forge"]["run"](agent, params, config_path)
         else:
             yield from agent.forge_stream(times=int(params.get("times", 3)),

@@ -95,7 +95,9 @@ def test_fast_single_counts_one_and_stops_on_hit(monkeypatch):
     host = _TenrenHost(device)
     original_click, original_read, original_ocr = device.click, device.ocr_all, device.ocr
     def click(pt):
-        if pt.x == 850:
+        if (pt.x, pt.y) == (1190, 395):
+            device.speedup = not device.speedup
+        elif pt.x == 850:
             device.screen = "recipe"
         elif (pt.x, pt.y) == (1146, 608):
             assert device.speedup
@@ -135,3 +137,62 @@ def test_editing_old_daily_single_as_ten_does_not_enable_speedup():
     agent.limited_forge_stream.assert_not_called()
     assert agent.forge_stream.call_args.kwargs["times"] == 1
     assert node["params"] == {"times": 50}
+
+
+@pytest.mark.parametrize("size", [1, 10])
+@pytest.mark.parametrize("fast", [True, False])
+def test_event_missing_never_spends_or_clears(size, fast):
+    device = _TenrenMaa(cap=200)
+    host = _TenrenHost(device)
+    host._enter_fast_forge = Mock(return_value=True)
+    host._collect_slot = Mock()
+    if fast:
+        stream = host.limited_forge_stream(total=size, batch_size=size, event_recipe=True,
+                                           capacity_action="dismantle")
+    else:
+        stream = host.forge_stream(times=1, ten=size == 10, event_recipe=True,
+                                   capacity_action="dismantle")
+    assert any("未确认限锻配方" in line for line in list(stream))
+    assert not device.fired and not host.dismantled
+    host._collect_slot.assert_not_called()
+
+
+@pytest.mark.parametrize("checked", [True, False])
+def test_event_checkbox_and_recipe_readback(checked):
+    import cv2
+    import numpy as np
+    from touken.device_adapter import Point
+    host = SmithMixin()
+    host.device = Mock()
+    image = np.full((720, 1280, 3), 255, np.uint8)
+    cv2.rectangle(image, (287, 187), (313, 213), (0, 0, 0), 1)
+    def mark(pt):
+        assert pt == Point(300, 200)
+        cv2.line(image, (294, 201), (300, 207), (0, 0, 220), 3)
+        cv2.line(image, (300, 207), (308, 193), (0, 0, 220), 3)
+    if checked:
+        mark(Point(300, 200))
+    host.device.screenshot.return_value = image
+    host.device.click.side_effect = mark
+    host.device.ocr_all.side_effect = lambda roi: (
+        [("使用限锻配方", Point(398, 200))] if roi.to_list()[0] == 55 else [("850", None)])
+    host._ensure_speedup = Mock(return_value=True)
+    host._apply_recipe = Mock()
+    recipe = [700]*4
+    assert host._prepare_forge(recipe, True, False, 1)
+    assert recipe == [850]*4
+    assert host.device.click.call_count == int(not checked)
+    host._apply_recipe.assert_not_called()
+
+
+def test_event_setting_discards_hidden_recipe_and_refuses_failed_toggle():
+    agent = Mock()
+    agent.forge_stream.return_value = []
+    list(server._build_forge(agent, "", {"event_recipe": True, "recipe_charcoal": 100}))
+    assert agent.forge_stream.call_args.kwargs["recipe"] is None
+    assert agent.forge_stream.call_args.kwargs["event_recipe"] is True
+    host = SmithMixin()
+    host.device = Mock()
+    host._event_recipe_control = Mock(return_value=((200, 300), False))
+    assert not host._prepare_forge([700]*4, True, False, 1)
+    host.device.click.assert_called_once()

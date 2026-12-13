@@ -220,7 +220,7 @@ class _ForgeHost(SmithMixin):
         self.freed = True
         return True
 
-    def _start_forge(self, cy, recipe=None, *, ten=False):
+    def _start_forge(self, cy, recipe=None, *, ten=False, event_recipe=False):
 
         self.ignited += 1
         return True
@@ -753,14 +753,14 @@ class PanelLimitedFieldTests(unittest.TestCase):
             "recipe_charcoal": 950, "recipe_steel": 950,
             "recipe_coolant": 950, "recipe_whetstone": 950,
             "watch_names": "小狐丸, 山姥切国广", "stop_on_hit": True}))
-        self.assertEqual(calls, [{"total": 50, "batch_size": 10, "recipe": [950, 950, 950, 950],
+        self.assertEqual(calls, [{"total": 50, "batch_size": 10, "event_recipe": False, "recipe": [950, 950, 950, 950],
                                   "watch_names": ["小狐丸", "山姥切国广"],
                                   "stop_on_hit": True,
                                   "capacity_action": "stop"}])
 
         calls.clear()
         list(server._build_forge(_Agent(), None, {"times": "3"}))
-        self.assertEqual(calls, [{"normal": {"times": 3, "watch": [], "capacity_action": "stop", "ten": False,
+        self.assertEqual(calls, [{"normal": {"times": 3, "watch": [], "capacity_action": "stop", "ten": False, "event_recipe": False,
                                              "recipe": None}}])
 
 
