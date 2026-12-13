@@ -1053,28 +1053,9 @@ def get_planning(store, goals_path: Path, *,
             or any(not isinstance(value, (int, float)) or value <= 0
                    for value in forge_recipe)):
         forge_recipe = [700, 700, 700, 700]
-    def forge_watch(costs):
-        rows = []
-        for name, cost in costs:
-            balance = current.get(name)
-            rows.append({
-                "resource": name, "current": balance, "per_forge": int(cost),
-                "forge_capacity": (None if balance is None
-                                   else max(0, int(balance // cost))),
-            })
-        capacities = [row["forge_capacity"] for row in rows]
-        capacity = min(capacities) if all(value is not None for value in capacities) else None
-        return {
-            "resources": rows,
-            "forge_capacity": capacity,
-            "limiting": ([row["resource"] for row in rows
-                          if row["forge_capacity"] == capacity]
-                         if capacity is not None else []),
-        }
-
-    normal_forge = forge_watch([*zip(forge_resources, forge_recipe),
+    normal_forge = forge_watch(current, [*zip(forge_resources, forge_recipe),
                                 ("委托符", 1)])
-    ten_forge = forge_watch([*[(name, cost * 10)
+    ten_forge = forge_watch(current, [*[(name, cost * 10)
                                for name, cost in zip(forge_resources, forge_recipe)],
                              ("委托符", 9), ("加速符", 10)])
     confirmed_spending = sum(
@@ -1890,3 +1871,23 @@ def window_impact(name: str, card: dict, *, measured_keys: dict | None = None,
         return {"resource": "小判", "delta": int(round(floors * per_floor)),
                 "detail": f"{name}挂机 {days} 晚"}
     return None
+
+
+def forge_watch(current, costs):
+    rows = []
+    for name, cost in costs:
+        balance = current.get(name)
+        rows.append({
+            "resource": name, "current": balance, "per_forge": int(cost),
+            "forge_capacity": (None if balance is None
+                               else max(0, int(balance // cost))),
+        })
+    capacities = [row["forge_capacity"] for row in rows]
+    capacity = min(capacities) if all(value is not None for value in capacities) else None
+    return {
+        "resources": rows,
+        "forge_capacity": capacity,
+        "limiting": ([row["resource"] for row in rows
+                      if row["forge_capacity"] == capacity]
+                     if capacity is not None else []),
+    }

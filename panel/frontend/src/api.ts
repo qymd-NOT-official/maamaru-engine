@@ -74,7 +74,7 @@ export const api = {
   }),
   scripts: (server = '') => request<ScriptsResponse>(`/api/scripts${server ? `?server=${encodeURIComponent(server)}` : ''}`),
   gameplaySettings: (script: string) => request<{ info: ScriptInfo; params: ScriptParams }>(`/api/gameplay-settings/${encodeURIComponent(script)}`),
-  saveGameplaySettings: (script: string, params: ScriptParams) => request<{ params: ScriptParams }>(`/api/gameplay-settings/${encodeURIComponent(script)}`, {
+  saveGameplaySettings: (script: string, params: ScriptParams, server = '') => request<{ params: ScriptParams }>(workshopUrl(`/api/gameplay-settings/${encodeURIComponent(script)}`, server), {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ params }),
   }),
   dayTimeline: () => request<DayTimeline>('/api/day-timeline'),

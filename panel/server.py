@@ -4903,7 +4903,8 @@ async def api_planning(server: str = ""):
     from touken import advisor
     if server == 'jp':
         from touken.jp_planning import report
-        return report(_telemetry_store_for(server), JP_DATA_DIR / 'state' / advisor.GOALS_FILENAME)
+        return report(_telemetry_store_for(server), JP_DATA_DIR / 'state' / advisor.GOALS_FILENAME,
+                      _load_panel_settings("jp").get("params", {}).get("jp-daily"))
     _telemetry_store_for(server)
     from touken.telemetry import get_telemetry_store
     try:
@@ -5162,7 +5163,25 @@ async def api_gameplay_settings(script: str):
 
 
 @app.put("/api/gameplay-settings/{script}")
-async def api_save_gameplay_settings(script: str, request: Request):
+async def api_save_gameplay_settings(script: str, request: Request, server: str = ""):
+    if _game_server(server) == "jp":
+        if script != "jp-daily":
+            raise HTTPException(404, "没有这个日服玩法")
+        body = await request.json()
+        params = body.get("params") if isinstance(body, dict) else None
+        fields = {f["key"]: f for f in _SCRIPTS[script]["params"]}
+        if not isinstance(params, dict) or params.keys() - fields.keys():
+            raise HTTPException(400, "日课设置有误，请重新打开规划页")
+        steps = params.get("steps")
+        if not isinstance(steps, list) or not steps or any(step not in JP_DAILY_STEPS for step in steps):
+            raise HTTPException(400, "请勾选有效的日课项目")
+        for key, value in params.items():
+            if key != "steps" and not jp_workflow.valid_field(fields[key], value):
+                raise HTTPException(400, f'请检查「{fields[key]["label"]}」')
+        existing = _load_panel_settings("jp")
+        existing.setdefault("params", {})[script] = params
+        _save_panel_settings(existing, "jp")
+        return {"params": params}
     from .scheduled_gameplay import SCRIPTS, COUNT_KEYS
     if script not in SCRIPTS:
         raise HTTPException(404, "没有这个玩法")

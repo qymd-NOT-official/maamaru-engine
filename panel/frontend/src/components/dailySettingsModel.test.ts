@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compileDaily, dailyRows, scheduleFlagsOf, withRecommendedRuns } from './dailySettingsModel'
+import { compileDaily, dailyRows, jpDailyParams, jpDailyRows, scheduleFlagsOf, withRecommendedRuns } from './dailySettingsModel'
 import type { WorkflowPreset, WorkflowNodeDef } from '../types'
 const definitions = ['boot_emulator','login','signin','free_gift','practice','naihanka','forge','dismantle','synthesize','expedition','yosari','raid','task_rewards','inbox_supplies','inbox_scan','sugar'].map(type => ({type,label:type,desc:'',category:'chore',params:[]})) as WorkflowNodeDef[]
 describe('日课分组执行', () => {
@@ -144,4 +144,21 @@ describe('日课分组执行', () => {
   reopened[0]!.enabled=true
   expect(rows[0]?.enabled).toBe(false)
  })
+})
+
+
+it('日服按游戏执行顺序整理日课，保留未勾选项的设置和实际消耗开关', () => {
+  const { rows, defaults } = jpDailyRows({ label: '日课', desc: '', params: [
+    { key: 'steps', type: 'checks', options: ['收远征', '锻刀', '演练'], default: ['收远征', '演练'] },
+    { key: 'sakura_before_dispatch', type: 'toggle', default: false },
+    { key: 'recipe_steel', type: 'number', default: 50 },
+    { key: 'forge_speedup', type: 'toggle', default: false },
+    { key: 'practice_team', type: 'select', default: '2' },
+  ] }, { steps: ['演练', '收远征'], recipe_steel: 700, practice_team: '5' })
+  expect(defaults).toEqual(['收远征', '演练'])
+  expect(rows[1].enabled).toBe(false)
+  expect(rows[1].nodes[0].params.recipe_steel).toBe(700)
+  rows[0].nodes[0].params.sakura_before_dispatch = true
+  expect(jpDailyParams(rows)).toEqual({ steps: ['收远征', '演练'], sakura_before_dispatch: true,
+    recipe_steel: 700, forge_speedup: false, practice_team: '5' })
 })

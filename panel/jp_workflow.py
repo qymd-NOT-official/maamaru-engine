@@ -6,7 +6,7 @@ from touken.flow_control import FlowAborted
 from touken.flows.report_judge import _practice_report_status
 
 
-def _valid(field, value):
+def valid_field(field, value):
     kind = field["type"]
     if kind == "toggle":
         return type(value) is bool
@@ -94,7 +94,7 @@ def plan(params, scripts):
         for key, field in fields.items():
             default = 0 if key == "max_skips" else field["default"]
             value = saved.get(key, default)
-            if not _valid(field, value):
+            if not valid_field(field, value):
                 raise FlowAborted(f"第{number}步「{info['label']}」的{field['label']}无效，请重新设置")
             settings[key] = value
         steps.append((script, info["label"], settings))

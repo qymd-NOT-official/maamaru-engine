@@ -1,4 +1,4 @@
-import type { WorkflowNode, WorkflowNodeDef, WorkflowPreset } from '../types'
+import type { ScriptInfo, ScriptParams, WorkflowNode, WorkflowNodeDef, WorkflowPreset } from '../types'
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T }
 export type DailyRow = { id: string; label: string; enabled: boolean; nodes: WorkflowNode[] }
 // 临时保留去名单页之前的日课草稿，返回规划时恢复，不写入用户配置。
@@ -79,4 +79,39 @@ export function withRecommendedRuns(node: WorkflowNode, runs: number): WorkflowN
 // 定时开关组：旧配置缺键一律视为关（默认不自动动玩家的游戏）。
 export function scheduleFlagsOf(daily_ui: WorkflowPreset['daily_ui']): { autoSchedule: boolean; autoExecutePlan: boolean } {
   return { autoSchedule: daily_ui?.autoSchedule === true, autoExecutePlan: daily_ui?.autoExecutePlan === true }
+}
+
+
+// 日服项目顺序来自执行器，参数仍按日服日课的扁平格式读写。
+function jpStep(key: string) {
+  if (key.startsWith('recipe_')) return '锻刀'
+  if (key === 'sakura_before_dispatch') return '收远征'
+  const groups: Record<string, string> = {
+    forge: '锻刀', compose: '合成', sugar: '炼糖', dismantle: '刀解', duty: '内番',
+    expedition: '收远征', practice: '演练', repair: '手入', sortie: '出阵',
+  }
+  return groups[key.split('_')[0]]
+}
+
+export function jpDailyRows(info: ScriptInfo, saved: ScriptParams = {}) {
+  const steps = info.params.find(field => field.key === 'steps')
+  const checked = saved.steps ?? steps?.default
+  if (!steps?.options || !Array.isArray(checked)) throw new Error('日课项目读取失败')
+  const defaults = Array.isArray(steps.default) ? steps.default : []
+  const defs: WorkflowNodeDef[] = steps.options.map(option => {
+    const label = Array.isArray(option) ? option[0] : String(option)
+    return { type: 'jp-' + label, label, category: 'chore', desc: '',
+      params: info.params.filter(field => jpStep(field.key) === label) }
+  })
+  const rows: DailyRow[] = defs.map(def => ({
+    id: def.type, label: def.label, enabled: checked.includes(def.label),
+    nodes: [{ type: def.type, params: Object.fromEntries(def.params.map(field =>
+      [field.key, saved[field.key] ?? field.default])) }],
+  }))
+  return { defs, rows, defaults }
+}
+
+export function jpDailyParams(rows: DailyRow[]): ScriptParams {
+  return { ...Object.assign({}, ...rows.map(row => row.nodes[0].params)),
+    steps: rows.filter(row => row.enabled).map(row => row.label) }
 }

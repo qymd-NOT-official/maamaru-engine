@@ -90,3 +90,36 @@ def test_jp_goal_failed_write_retains_original_and_backup(tmp_path, monkeypatch)
             'resource': '小判', 'target': 200, 'goal_mode': 'amount_target'})
     assert path.read_bytes() == original
     assert path.with_suffix('.json.bak').read_bytes() == original
+
+
+def test_daily_planning_preserves_other_settings_and_uses_daily_recipe(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    monkeypatch.setattr(server, "JP_DATA_DIR", tmp_path / "jp")
+    monkeypatch.setattr(server, "_SETTINGS_FILE", tmp_path / "cn.json")
+    store = Mock()
+    stock = {name: {"count": 1000} for name in ["木炭", "玉钢", "冷却材", "砥石", "委托符"]}
+    stock["加速符"] = {"count": 2}
+    store.client_item_inventory.return_value = {"resources": stock}
+    monkeypatch.setattr(server, "_telemetry_store_for", lambda server: store)
+    server._save_panel_settings({"theme": "pixel", "params": {"jp-forge": {"recipe_steel": 999}}}, "jp")
+    client = TestClient(server.app)
+    url = "/api/gameplay-settings/jp-daily?server=jp"
+    def watch():
+        return client.get("/api/planning?server=jp").json()["resource_watch"]
+    assert watch()["forge_capacity"] == 20
+    fields = server.list_scripts("jp")["jp-daily"]["params"]
+    params = {field["key"]: field["default"] for field in fields}
+    params.update(steps=["收远征", "锻刀"], recipe_steel=250)
+    assert client.put(url, json={"params": params}).json()["params"] == params
+    assert watch()["forge_capacity"] == 4 and watch()["limiting"] == ["玉钢"]
+    params["forge_speedup"] = True
+    assert client.put(url, json={"params": params}).status_code == 200
+    assert watch()["forge_capacity"] == 2 and watch()["limiting"] == ["加速符"]
+    del stock["木炭"]
+    assert watch()["forge_capacity"] is None
+    for invalid in [{"steps": []}, {"steps": ["daily"]}, {"recipe_steel": 49}, {"forge_speedup": "false"}]:
+        assert client.put(url, json={"params": {**params, **invalid}}).status_code == 400
+    saved = server._load_panel_settings("jp")
+    assert saved["theme"] == "pixel" and saved["params"]["jp-forge"]["recipe_steel"] == 999
+    assert saved["params"]["jp-daily"] == params
+    assert not (tmp_path / "cn.json").exists()

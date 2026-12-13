@@ -16,7 +16,7 @@ import GameplayPlanner from './GameplayPlanner.vue'
 import PlanningOverview from './PlanningOverview.vue'
 import DayTimeline from '../DayTimeline.vue'
 
-const props = defineProps<{ recoveryRunId?: string; server?: string }>()
+const props = defineProps<{ activeScript?: string | null; recoveryRunId?: string; server?: string }>()
 const isJp = computed(() => props.server === 'jp')
 const emit = defineEmits<{
   gameplaySettingsSaved: [script: string, params: ScriptParams]
@@ -335,6 +335,11 @@ async function gameplayGoalSaved() {
   await scrollToElement('.planning-success')
 }
 
+function gameplaySaved(script: string, params: ScriptParams) {
+  emit('gameplaySettingsSaved', script, params)
+  if (isJp.value) void load()
+}
+
 async function load() {
   loading.value = true
   if (isJp.value) {
@@ -431,9 +436,8 @@ onMounted(load)
     <p v-if="error" class="planning-error">{{ error }}</p>
     <p v-if="goalNotice" class="planning-success" role="status">✓ {{ goalNotice }}</p>
 
-    <p v-if="isJp" class="planning-success">日服目标独立保存。活动日程、玩法试算、自动排班与执行待适配；暂不预测达成日期。</p>
-    <DayTimeline :daily-settings="!isJp" v-if="!isJp" :recovery-run-id="props.recoveryRunId" :refresh-request="focusRefresh" :adopt-recommendation-request="dayTimelineRequest" collapsible @open-dismantle-list="emit('openDismantleList')" @timeline-updated="dayTimeline = $event" @gameplay-settings-saved="(script, params) => emit('gameplaySettingsSaved', script, params)" @open-expedition="emit('openExpedition')" />
-    <PlanningOverview v-if="planning && !isJp" :planning="planning" :budgets="budgetGoals" :resource-focus="dayTimeline?.expedition_help.resource_focus" :suggested-resource="dayTimeline?.expedition_help.suggested_resource" :focus-saving="focusSaving" @change-focus="changeResourceFocus" @open-expedition="emit('openExpedition')" />
+    <DayTimeline daily-settings :jp="isJp" :active-script="props.activeScript" :recovery-run-id="props.recoveryRunId" :refresh-request="focusRefresh" :adopt-recommendation-request="dayTimelineRequest" collapsible @open-dismantle-list="emit('openDismantleList')" @timeline-updated="dayTimeline = $event" @gameplay-settings-saved="gameplaySaved" @open-expedition="emit('openExpedition')" />
+    <PlanningOverview v-if="planning" :jp="isJp" :planning="planning" :budgets="budgetGoals" :resource-focus="dayTimeline?.expedition_help.resource_focus" :suggested-resource="dayTimeline?.expedition_help.suggested_resource" :focus-saving="focusSaving" @change-focus="changeResourceFocus" @open-expedition="emit('openExpedition')" />
     <EventTimeline v-if="!isJp"
       id="event-timeline"
       :timeline="timeline"
@@ -459,7 +463,6 @@ onMounted(load)
     <EventPointsHistory v-if="!isJp" />
     <!-- 活动参谋只读国服刀帐出简报：日服家底走自己的档案，先不混用 -->
     <EventBriefingPanel v-if="!isJp" />
-    <section v-if="isJp && planning" class="planning-form" aria-label="日服规划家底"><h4>最近读取的家底</h4><p v-for="name in goalResources" :key="name">{{ name }}：{{ planning.current?.[name] == null ? '未读取' : fmt(planning.current?.[name]) }}</p></section>
     <header class="planning-toolbar">
       <div><h3>自定目标</h3><span v-if="customGoals.length">{{ customGoals.length }} 个</span></div>
       <button v-if="!formOpen" type="button" class="secondary" @click="openCustomForm">＋ 添加</button>

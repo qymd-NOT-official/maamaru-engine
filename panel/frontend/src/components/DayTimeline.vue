@@ -5,11 +5,12 @@ import { api } from '../api'
 import type { ConductorBlockStatus, DayConductorBlock, DayExpeditionSuggestion, DayScheduleBlock, DayTimeline, DayTimelineExpedition, ScheduleBlockKind, ScriptParams, WorkflowPreset } from '../types'
 import PaperCard from './PaperCard.vue'
 import DailySettings from './DailySettings.vue'
+import JpDailySchedule from './JpDailySchedule.vue'
 import { draggedMinute, paintedMinute } from './timelineDrag'
 import { canAdoptRaidRecommendation, scheduleMinute } from './report/planningLinkModel'
 import { suggestionBooked, suggestionDraftTaken, suggestionTitle, suggestionToBlock } from './timelineSuggestionModel'
 
-const props = withDefaults(defineProps<{ recoveryRunId?: string; collapsible?: boolean; refreshRequest?: number; adoptRecommendationRequest?: number; dailySettings?: boolean }>(), {
+const props = withDefaults(defineProps<{ jp?: boolean; activeScript?: string | null; recoveryRunId?: string; collapsible?: boolean; refreshRequest?: number; adoptRecommendationRequest?: number; dailySettings?: boolean }>(), {
   collapsible: false,
   adoptRecommendationRequest: 0,
 })
@@ -20,6 +21,7 @@ const DAY = 1680
 const GENERIC_BLOCK_MIN = 30
 const MAX_BLOCKS = 6
 const data = ref<DayTimeline | null>(null)
+const jpSchedule = ref<InstanceType<typeof JpDailySchedule>>()
 const expanded = ref(!props.collapsible || !!props.recoveryRunId)
 const editing = ref(false)
 const saving = ref(false)
@@ -75,6 +77,7 @@ async function refreshTimeline() {
 }
 
 async function load(force = false) {
+  if (props.jp) return jpSchedule.value?.refresh()
   if (!force && (drag.value || paint.value || dragBusy.value)) return
   try {
     const fresh = await api.dayTimeline()
@@ -298,6 +301,7 @@ function closePopoverOnEscape(event: KeyboardEvent) {
 }
 
 onMounted(() => {
+  if (props.jp) return
   load()
   syncSmoothClock()
   void loadWorkflowPresets()
@@ -1300,7 +1304,7 @@ const caption = computed(() => {
     <div class="tl-card-head">
       <div>
         <h3><span aria-hidden="true">◷</span> {{ dailySettings ? '今日时间表' : '今天的时间表' }}</h3>
-        <p>{{ caption }}</p>
+        <p>{{ jp ? jpSchedule?.caption : caption }}</p>
       </div>
       <div class="tl-card-actions">
         <small v-if="refreshMessage" role="status">{{ refreshMessage }}</small>
@@ -1311,6 +1315,7 @@ const caption = computed(() => {
         </button>
       </div>
     </div>
+    <JpDailySchedule v-if="jp" v-show="showDetails" ref="jpSchedule" />
     <template v-if="data && showDetails">
       <div class="tl-chart tl-wide">
         <output v-if="paint?.moved" class="tl-drag-time">{{ fmtMin(paint.minute) }} · 松手安排这段</output>
@@ -1497,7 +1502,7 @@ const caption = computed(() => {
         <p v-if="conductorMessage" class="tl-booking-message" role="status">{{ conductorMessage }}</p>
       </template>
     </template>
-    <p v-else-if="!data" class="empty">时间表加载中…</p>
+    <p v-else-if="!data && !jp" class="empty">时间表加载中…</p>
     <dialog v-if="editing" ref="planEditorDialog" class="tl-plan-dialog tl-booking-editor" @cancel="editing = false">
       <div v-for="(row, index) in draft" :key="index" class="tl-booking-row" :class="{ 'is-highlight': index === highlightIndex }">
         <label>开始时间 <input v-model="row.time" type="time" step="60" /></label>
@@ -1531,7 +1536,7 @@ const caption = computed(() => {
       <p v-if="planMessage" class="tl-booking-message" role="status">{{ planMessage }}</p>
     </dialog>
     <p v-if="planMessage && dailySettings && !editing" class="tl-booking-message" role="status">{{ planMessage }}</p>
-    <DailySettings v-if="dailySettings && data" :timeline="data" @saved="load(true)" @open-dismantle-list="emit('openDismantleList')" />
+    <DailySettings v-if="dailySettings && (jp || data)" :timeline="data || undefined" :jp="jp" :active-script="activeScript" @jp-saved="emit('gameplaySettingsSaved', 'jp-daily', $event)" @saved="load(true)" @open-dismantle-list="emit('openDismantleList')" />
   </PaperCard>
   <GameplaySettingsDialog ref="gameplayDialog" @saved="gameplaySaved" />
   <dialog ref="expeditionDialog" class="tl-expedition-dialog" @cancel="expeditionConfigBusy && $event.preventDefault()">

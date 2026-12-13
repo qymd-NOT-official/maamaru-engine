@@ -26,7 +26,6 @@ import HonmaruHome from './components/HonmaruHome.vue'
 import SwordArchivePanel from './components/SwordArchivePanel.vue'
 import { appServer } from './server'
 import type { HomeLayoutEntry, ScriptInfo, ScriptParams, WorkflowPreset, WorkflowIdentity } from './types'
-import JpDailySchedule from './components/JpDailySchedule.vue'
 const jpMode = appServer === 'jp'
 const workflowKey = workflowScript(appServer)
 const dailyKey = jpMode ? 'jp-daily' : 'daily'
@@ -45,8 +44,11 @@ const startingScript = ref<string | null>(null)
 const workflowDraft = ref<WorkflowPreset | null>(null)
 const workflowPanel = ref<{ dirty: boolean; locked: boolean } | null>(null)
 const dailyEntry = ref(0)
-function openDailyWorkflow() { tab.value = jpMode ? 'tasks' : 'planning' }
-function openExpeditionPlanning() { tab.value = 'planning' }
+function openDailyWorkflow() { tab.value = 'planning' }
+function openExpeditionPlanning() {
+  if (jpMode) selected.value = 'jp-expedition'
+  tab.value = jpMode ? 'tasks' : 'planning'
+}
 function openActivityTask(script: 'hanafuda' | 'raid', loops: number) {
   if (!scripts.value[script]) {
     message.value = `当前模式不能直接打开${script === 'raid' ? '联队战' : '秘宝之里'}配置`
@@ -623,7 +625,7 @@ watch(selected, async () => {
   contentEl.value?.closest<HTMLElement>('.tasks-frame')?.scrollTo({ top: 0 })
 })
 watch(tab, value => {
-  if (value === 'tasks' && selected.value.startsWith('wf:')) selected.value = jpMode ? 'jp-daily' : 'sortie'
+  if (value === 'tasks' && (selected.value.startsWith('wf:') || selected.value === dailyKey)) selected.value = jpMode ? 'jp-sortie' : 'sortie'
   stageCollapsed.value = value === 'planning' && !!raidRecoveryRunId.value
   if (stageCollapsed.value) stageCollapseLockedUntil = Date.now() + 260
   if (value === 'office' || value === 'tasks' || value === 'workflow' || value === 'devtools') lastWorkshopTab.value = value
@@ -851,7 +853,7 @@ watch(tab, value => {
       <aside class="sidebar">
         <div class="home-functions-head"><h2>玩法设置</h2></div>
         <nav>
-          <SideNavItem v-for="key in jpScriptKeys" :key="key" :active="selected === key" :running="running && current === key" @click="selected = key">
+          <SideNavItem v-for="key in jpScriptKeys" :key="key" :active="selected === key" :running="running && current === key" @click="key === dailyKey ? openDailyWorkflow() : selected = key">
             <span><img class="task-menu-icon" :src="taskIcon(key)" alt="">{{ scripts[key]?.label || key }}</span><small v-if="running && current === key">运行中</small>
           </SideNavItem>
         </nav>
@@ -881,8 +883,7 @@ watch(tab, value => {
       </section>
     </MaamaruFrame>
     <MaamaruFrame v-else-if="!loading && (tab === 'report' || tab === 'planning')" variant="single" page-class="single-layout report-page" @scroll="onStageScroll">
-      <JpDailySchedule v-if="jpMode && tab === 'planning'" @configure="selected = 'jp-daily'; tab = 'tasks'" />
-      <ReportPanel @open-dismantle-list="openDismantleList" :server="appServer" :recovery-run-id="raidRecoveryRunId" :ledger-mode="ledgerMode" :running="running" :initial-section="reportEntry" :page-section="ledgerMode ? undefined : tab === 'planning' ? 'planning' : 'report'" @gameplay-settings-saved="(script, value) => params[script] = { ...params[script], ...value }" @open-planning="tab = 'planning'" @open-wishlist="openWishlist" @open-expedition="openExpeditionPlanning" @open-activity="openActivityTask" />
+      <ReportPanel :active-script="running ? current : null" @open-dismantle-list="openDismantleList" :server="appServer" :recovery-run-id="raidRecoveryRunId" :ledger-mode="ledgerMode" :running="running" :initial-section="reportEntry" :page-section="ledgerMode ? undefined : tab === 'planning' ? 'planning' : 'report'" @gameplay-settings-saved="(script, value) => params[script] = { ...params[script], ...value }" @open-planning="tab = 'planning'" @open-wishlist="openWishlist" @open-expedition="openExpeditionPlanning" @open-activity="openActivityTask" />
     </MaamaruFrame>
     <MaamaruFrame v-else-if="!loading && (tab === 'swords' || tab === 'archive')" variant="single" page-class="single-layout archive-page" @scroll="onStageScroll"><SwordArchivePanel v-if="swordView === 'archive'" :server="jpMode ? 'jp' : ''" :running="running" :current="current" :stopping="stopping" :starting="startingScript === 'sword_inventory'" @run-inventory="runScript('sword_inventory')" /><FormationPanel v-else :server="appServer" :running="running" :current="current" :stopping="stopping" :starting="startingScript === 'sword_inventory'" @run-inventory="runScript('sword_inventory')" @stop="stop" @notify="message = $event" /></MaamaruFrame>
     <div v-else-if="loading" class="loading">正在整理本丸配置……</div>
