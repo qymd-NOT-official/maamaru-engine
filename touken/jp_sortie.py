@@ -130,7 +130,7 @@ class _Departure(BattleMixin):
         self.team, self.fatigue, self.auto_march = team, fatigue, auto_march
 
     def _pending_expedition_restore(self):
-        # 日服没有远征补花，不读取国服的还原记录。
+        # 日服在选队数据到达后、换队长和补装之前，按本队现状检查还原记录。
         return False
 
     def _pick_team(self, team_no):
@@ -687,6 +687,9 @@ class JpSortie(jp_sally.Sally):
             self._pick_map(chapter, map_no)
             latest = self._await_party_data(party_watch, after=self._last_departure_at)
         self._check_party(party_watch, team_no, latest)
+        if getattr(self, 'expedition_sakura_team', None) != team_no:
+            from .jp_expedition_sakura import guard_team
+            guard_team(latest[1], team_no)
         latest = self._injury_gate(latest, team_no, party_watch, chapter,
                                    map_no, injury_threshold,
                                    repair_on_injury)

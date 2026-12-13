@@ -175,9 +175,18 @@ def _check_teams(data, expected):
         raise SallyStop('编队发生了变化，停止刷花，请核对部队')
 
 
+def without_members(data, team, *, keep_leader=False):
+    party = data['party'][str(team)]
+    slots = {key: entry if keep_leader and key == '1' else {'serial_id': None}
+             for key, entry in party['slot'].items()}
+    return dict(data, party={**data['party'], str(team): dict(party, slot=slots)})
+
+
 def prepare(nav, watch, data, team, target, threshold, clear):
     preset = target.preset(team)
-    expected, _ = presets._plan(preset, data)
+    expected = presets._teams(data)
+    # 远征补花可能选中当前队员，先模拟撤掉队员后的名单，再核对能否选中。
+    presets._plan(preset, without_members(data, team, keep_leader=True))
     equipment(jp_party._sword_map(data)[target.serial], target)
     extras = sorted(set(members(data, team)) - {1}, reverse=True)
     if extras and not clear:
@@ -253,9 +262,32 @@ def restore(nav, watch, data, team, target, threshold, original, loaded):
     return data
 
 
+def train_one(nav, watch, data, team, target, threshold, clear):
+    original, loaded, value = prepare(nav, watch, data, team, target, threshold, clear)
+    for lap in range(1, MAX_ROUNDS+1):
+        yield f'[日服刷花] {target.zh}气力 {value}/100，第 {lap} 圈'
+        nav.one_round(team, target, threshold)
+        data = presets._refresh(nav, watch)
+        row = solo(data, team, target, threshold, equipped=True)
+        if equipment(row, target) != loaded:
+            raise SallyStop('刷花途中刀装发生变化，停止出阵')
+        previous, value = value, energy(nav, team, target, row)
+        if value == 100:
+            break
+        if value <= previous:
+            raise SallyStop(f'{target.zh}回城后气力没有增加，停止刷花')
+    else:
+        raise SallyStop(f'已达 {MAX_ROUNDS} 圈，气力仍未满，停止刷花')
+    data = restore(nav, watch, data, team, target, threshold, original, loaded)
+    return data
+
+
 def train(nav, watch, team, count, threshold, action):
     completed = set()
     data = presets._refresh(nav, watch)
+    if action != 'preview':
+        from .jp_expedition_sakura import guard_team
+        guard_team(data, team)
     while len(completed) < count:
         pool = candidates(data, team, threshold, completed)
         if not pool:
@@ -270,22 +302,7 @@ def train(nav, watch, team, count, threshold, action):
             return
         target = pool[0]
         yield f'[日服刷花] 第{team}部队准备换入{target.zh}（等级 {target.level}）'
-        original, loaded, value = prepare(nav, watch, data, team, target, threshold, action == 'clear')
-        for lap in range(1, MAX_ROUNDS+1):
-            yield f'[日服刷花] {target.zh}气力 {value}/100，第 {lap} 圈'
-            nav.one_round(team, target, threshold)
-            data = presets._refresh(nav, watch)
-            row = solo(data, team, target, threshold, equipped=True)
-            if equipment(row, target) != loaded:
-                raise SallyStop('刷花途中刀装发生变化，停止出阵')
-            previous, value = value, energy(nav, team, target, row)
-            if value == 100:
-                break
-            if value <= previous:
-                raise SallyStop(f'{target.zh}回城后气力没有增加，停止刷花')
-        else:
-            raise SallyStop(f'已达 {MAX_ROUNDS} 圈，气力仍未满，停止刷花')
-        data = restore(nav, watch, data, team, target, threshold, original, loaded)
+        data = yield from train_one(nav, watch, data, team, target, threshold, action == 'clear')
         completed.add(target.serial)
         yield f'[日服刷花] {target.zh}气力 100/100，已核对刀装，完成 {len(completed)}/{count} 振'
 

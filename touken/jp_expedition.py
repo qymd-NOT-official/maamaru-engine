@@ -510,6 +510,14 @@ class JpExpedition(jp_sally.JpNavigator):
         if latest is None:
             return None, '还没收到队伍数据'
         captured_at, payload = latest
+        expected = getattr(self, 'sakura_expected', None)
+        if expected:
+            from .jp_expedition_sakura import snapshot as original_team
+            team, record, since = expected
+            if captured_at <= since:
+                return None, '还没收到队伍数据'
+            if team != team_no or original_team(payload, team_no) != record:
+                raise jp_sally.SallyStop('补花后远征队成员或装备变化，停止派遣')
         if not 0 <= time.time() - captured_at <= jp_sally.PARTY_DATA_MAX_AGE:
             return None, '队伍数据不新鲜'
         snapshot = jp_party.build_team_snapshot(payload, team_no,
@@ -641,8 +649,7 @@ def run_script(config_path=None, params: dict | None = None):
     """面板脚本入口 jp-expedition：generator[str]（日志走 print，worker 捕获）。
 
     深拷贝官方流程单填入实际参数后交给 run_flow(server='jp')——和国服
-    跑的是同一份 JSON、同一套素材包机制。固定重伤即停；不做补花/收菜/
-    排班/再派。安全停止（SallyStop/通道断连）转成 FlowAborted 按退出码 42
+    跑的是同一份 JSON、同一套素材包机制。固定重伤即停，可选派遣前补花。安全停止（SallyStop/通道断连）转成 FlowAborted 按退出码 42
     收尾；缺素材/验伤不过等玩法内停止由流程成绩单的 ✗ 如实呈现。"""
     from .flow_control import FlowAborted
     params = params or {}
@@ -665,6 +672,8 @@ def run_script(config_path=None, params: dict | None = None):
             try:
                 with jp_party.PartyWatch() as watch:
                     host = JpExpedition(device, watch=watch)
+                    from .jp_expedition_sakura import before_dispatch
+                    yield from before_dispatch(host, team_no, params.get('sakura_before_dispatch', False))
                     finished = False
                     flow = dispatch_stream(host, team_no, era, map_slot, map_name)
                     while True:

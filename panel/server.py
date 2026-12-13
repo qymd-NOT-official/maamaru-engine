@@ -1590,7 +1590,13 @@ register_script("apply_training_captains", "更换练级支援队长",
 # ── 日服 ──
 # 日服远征手动派遣：与国服设备链路完全分离，走 touken.jp_expedition。
 # 只派一支部队（选时代+小图卡位），出发前验出重伤绝不派遣；
-# 不收菜、不排班、不补花（共同契约：双服阶段2「远征手动派遣」）。
+_JP_EXPEDITION_SAKURA = {
+    "key": "sakura_before_dispatch", "type": "toggle", "label": "派遣前补花", "default": False,
+    "help": "仅刷原队中已锁、等级大于 1、气力不超过 49 的健康成员。单骑走 1-1，借用库存刀装，"
+            "轻伤即停。刷满后恢复原队和装备再派，可能耗时或损失刀装。",
+}
+
+
 def _build_jp_expedition(config_path, params):
     from touken import jp_expedition
     return jp_expedition.run_script(config_path, params)
@@ -1599,7 +1605,7 @@ def _build_jp_expedition(config_path, params):
 register_script("jp-expedition", "日服远征",
                 "日服远征手动派遣：选时代和小图卡位，派一支部队去跑远征。"
                 "出发前验出重伤绝不派遣；验伤或结果不明确就停，绝不假绿。"
-                "不收菜、不排班、不补花",
+                "可选派遣前补花。",
                 _build_jp_expedition,
                 params=[{"key": "team_no", "type": "select", "label": "部队",
                          "options": [[str(i), f"部队{'一二三四五'[i - 1]}"] for i in range(1, 6)],
@@ -1612,7 +1618,8 @@ register_script("jp-expedition", "日服远征",
                          "default": "1"},
                         {"key": "map_name", "type": "text", "label": "日文图名",
                          "default": "鳥羽・伏見",
-                         "help": "选完图后用来确认选中了目标图；默认 鳥羽・伏見（时代一卡位一）"}],
+                         "help": "选完图后用来确认选中了目标图；默认 鳥羽・伏見（时代一卡位一）"},
+                        _JP_EXPEDITION_SAKURA],
                 hidden=True, server="jp")
 
 
@@ -1941,6 +1948,7 @@ register_script("jp-daily", "日服一键日课",
                          "default": True},
                         {"key": "expedition_redispatch", "type": "toggle", "label": "收完远征再派",
                          "default": False, "help": "核对游戏里的归来部队和麻麻露保存的原图后，再派回同一地点。"},
+                        {**_JP_EXPEDITION_SAKURA, "visibleWhen": {"key": "expedition_redispatch", "is": True}},
                         {"key": "practice_preview", "type": "toggle", "label": "演练只看阵容",
                          "default": False},
                         {"key": "practice_team", "type": "select", "label": "演练部队",
@@ -1986,7 +1994,8 @@ register_script("jp-expedition-collect", "日服收远征",
                 "收取日服远征结算。开启再派后，会核对归来部队和原远征地点。",
                 _build_jp_expedition_collect,
                 params=[{"key": "redispatch", "type": "toggle", "label": "收完远征再派",
-                         "default": False}],
+                         "default": False},
+                        {**_JP_EXPEDITION_SAKURA, "visibleWhen": {"key": "redispatch", "is": True}}],
                 hidden=True, server="jp")
 
 

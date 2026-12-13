@@ -109,7 +109,10 @@ def run(config_path, params, dispatch):
             or any(not isinstance(label, str) or label not in STEP_LABELS for label in selected)):
         raise FlowAborted('请勾选有效的日服日课项目')
     overrides = {
-        'jp-expedition-collect': {'redispatch': params.get('expedition_redispatch') is True},
+        'jp-expedition-collect': {
+            'redispatch': params.get('expedition_redispatch') is True,
+            'sakura_before_dispatch': params.get('sakura_before_dispatch') is True,
+        },
         'jp-forge': {'action': params.get('forge_action', 'preview'), '_daily': True,
                      'times': params.get('forge_times', 3),
                      'single_speedup': params.get('forge_speedup', False),

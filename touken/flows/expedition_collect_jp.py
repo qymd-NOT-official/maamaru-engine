@@ -195,7 +195,7 @@ class JpExpeditionCollectViewMixin:
             time.sleep(.3)
         return {}
 
-    def redispatch_stream(self):
+    def redispatch_stream(self, sakura_before_dispatch=False):
         if not getattr(self, "_settlement_count", 0):
             return
         before = getattr(self, "_before_collection", {})
@@ -220,6 +220,8 @@ class JpExpeditionCollectViewMixin:
             yield "[收菜] 有归来队伍的原图未核实，只再派核对成功的队伍"
         for team, (era, slot, name) in routes.items():
             yield f"[收菜] 部队{team}确认归来，派回「{name}」"
+            from ..jp_expedition_sakura import before_dispatch
+            yield from before_dispatch(self, team, sakura_before_dispatch)
             if not (yield from jp_expedition.dispatch_stream(self, team, era, slot, name)):
                 raise jp_sally.SallyStop(f'部队{team}再派未确认成功')
 
@@ -270,6 +272,6 @@ def run_script(config_path=None, params: dict | None = None):
             if completed is False:
                 raise FlowAborted('日服远征收取未确认')
             if watch is not None:
-                yield from host.redispatch_stream()
+                yield from host.redispatch_stream(params.get('sakura_before_dispatch', False))
     except jp_sally.SallyStop as exc:
         raise FlowAborted(str(exc)) from exc
