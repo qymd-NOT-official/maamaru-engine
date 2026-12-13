@@ -15,6 +15,7 @@ STEPS = (
     ('演练', 'jp-practice'),
     ('出阵', 'jp-sortie'),
     ('手入', 'jp-repair'),
+    ('锻刀', 'jp-forge'),
     ('刀解', 'jp-dismantle'),
     ('合成', 'jp-compose'),
     ('任务奖励', 'jp-task-rewards'),
@@ -23,7 +24,7 @@ STEPS = (
     ('炼糖', 'jp-sugar'),
 )
 STEP_LABELS = [label for label, _ in STEPS]
-DEFAULT_STEPS = [label for label in STEP_LABELS if label not in ('出阵', '收件箱体检', '刀解', '合成', '炼糖')]
+DEFAULT_STEPS = [label for label in STEP_LABELS if label not in ('出阵', '收件箱体检', '锻刀', '刀解', '合成', '炼糖')]
 
 _CATALOG_PAGES = frozenset({
     'duty_table', 'practice_list', 'practice_opponent', 'practice_team',
@@ -109,6 +110,11 @@ def run(config_path, params, dispatch):
         raise FlowAborted('请勾选有效的日服日课项目')
     overrides = {
         'jp-expedition-collect': {'redispatch': params.get('expedition_redispatch') is True},
+        'jp-forge': {'action': params.get('forge_action', 'preview'), '_daily': True,
+                     'times': params.get('forge_times', 3),
+                     'single_speedup': params.get('forge_speedup', False),
+                     **{k: params.get(k, 50) for k in ('recipe_charcoal', 'recipe_steel',
+                                                       'recipe_coolant', 'recipe_whetstone')}},
         'jp-dismantle': {'action': params.get('dismantle_action', 'preview')},
         'jp-compose': {'action': params.get('compose_action', 'preview')},
         'jp-sugar': {'action': params.get('sugar_action', 'preview')},

@@ -9,7 +9,7 @@ training.captured / forge.collected / resource.change），下游日报、
 - 时间戳一律取报文里的服务器时间 ``now``（日服为 JST，UTC+9），
   不用导入时刻——同步昨天的记录，账也记在昨天。
 - 只记实锤：资源快照、刀帐快照、锻刀开炉消耗（来自开炉请求体配方）、
-  锻刀领取结果。推断不出来的收支不合成、不猜账。
+  锻刀开炉和领取结果。推断不出来的收支不合成、不猜账。
 - 连续重复的快照去重（同一份资源/刀帐被多个接口反复携带是常态）。
 - 战斗结算（battle/battle）是密文，跳过不记。
 """
@@ -79,7 +79,7 @@ class JpLedgerSession:
         self.script = script
         self.card = jp_import.load_card()
         self.stats = {"inventory.captured": 0, "training.captured": 0,
-                      "forge.started": 0, "forge.collected": 0,
+                      "forge.room": 0, "forge.started": 0, "forge.collected": 0,
                       "compose.completed": 0, "compose.unconfirmed": 0,
                       "union.completed": 0, "union.unconfirmed": 0,
                       "dismantle.completed": 0, "dismantle.unconfirmed": 0,
@@ -87,6 +87,7 @@ class JpLedgerSession:
                       "pumpkin.sheet_observed": 0, "training.newcomers": 0,
                       "skipped_encrypted": 0, "skipped_no_now": 0,
                       "dedup_snapshots": 0}
+        self._forge_balance = None
         self._last_resource: tuple | None = None
         self._last_roster_fp: tuple | None = None
         self._last_items = None
@@ -208,7 +209,66 @@ class JpLedgerSession:
                 stats["dedup_snapshots"] += 1
 
         path = jp_import.endpoint_path(tx.path or tx.url)
-        if path == "/forge/complete" and payload.get("sword_id"):
+        if path in ("/forge", "/forge/start", "/forge/complete") and tx.method == "POST":
+            self._forge(path, ts, payload)
+
+        self._feed_strike_sheet(payload, ts)
+        self._feed_newcomers(roster, ts)
+
+        if path == "/forge" and tx.request_body and "forge" not in payload and payload.get("status") == 0:
+            self._legacy_forge(tx, ts)
+
+    def _forge(self, path, ts, payload):
+        if (payload.get("error") or payload.get("error_code") or payload.get("status", 0) != 0
+                or payload.get("success", 1) != 1):
+            return
+        stats = self.stats
+        slot = payload.get("slot_no")
+        resource = payload.get("resource") or {}
+        if path == "/forge":
+            if not isinstance(payload.get("forge"), dict):
+                return
+            self._forge_balance = resource
+            _record(self.store, ts, "forge.room", {
+                "slots": payload["forge"], "resource": resource,
+                "held": len(payload["sword"]) if isinstance(payload.get("sword"), dict) else None,
+            }, self.script)
+            stats["forge.room"] += 1
+            return
+        if path == "/forge/start":
+            if (payload.get("status") != 0 or type(slot) is not int or not 1 <= slot <= 4
+                    or not isinstance(resource, dict) or type(resource.get("bill")) is not int
+                    or not _parse_now(payload.get("finished_at"))):
+                return
+            before, self._forge_balance = self._forge_balance or {}, resource
+            details = {"slot_no": slot, "finished_at": payload["finished_at"],
+                       "resource": resource, "assist_item_num": payload.get("assist_item_num"),
+                       "sword_id": payload.get("sword_id"), "serial_id": payload.get("serial_id"),
+                       "source": f"forge.{self.script}"}
+            if all(type(row.get("bill")) is int for row in (before, resource)):
+                count = {1: 1, 9: 10}.get(before["bill"] - resource["bill"])
+                if count:
+                    details["count"] = count
+            # 仅在开炉前核对的配方与实际扣款一致时关联，手动开炉缺配方则留空。
+            if self.script == "jp_listener" and details.get("count"):
+                plans = self.store.recent_events(event_type="forge.requested", limit=1,
+                                                 from_ts=ts-120, to_ts=ts+2)
+                plan = plans[0]["payload"] if plans else {}
+                recipe = plan.get("recipe")
+                if (plan.get("slot_no") == slot and plan.get("count") == details["count"]
+                        and isinstance(recipe, list) and len(recipe) == 4
+                        and all(type(v) is int and type(before.get(k)) is int
+                                and before[k]-v*details["count"] == resource.get(k)
+                                for k, v in zip(FORGE_RECIPE_KEYS, recipe))):
+                    details.update(zip(FORGE_RECIPE_KEYS, recipe))
+            # 同一炉同一秒仅能开一次，重复同步不计入日课。
+            if self.store._conn().execute(
+                    "SELECT 1 FROM events WHERE event_type='forge.started' AND ts=? "
+                    "AND json_extract(payload, '$.slot_no')=?", (ts, slot)).fetchone():
+                return
+            _record(self.store, ts, "forge.started", details, self.script)
+            stats["forge.started"] += 1
+        if type(payload.get("sword_id")) is int and payload["sword_id"] > 0:
             name = None
             found = sword_db.find_by_id(payload["sword_id"])
             if found:
@@ -221,39 +281,36 @@ class JpLedgerSession:
                     "is_first_get_sword": bool(
                         payload.get("is_first_get_sword")),
                 }],
-                "count": 1,
+                "count": 1, "slot_no": slot,
                 "source": f"forge.{self.script}",
                 "acquired_at": _display_time(ts)}, self.script)
             stats["forge.collected"] += 1
 
-        self._feed_strike_sheet(payload, ts)
-        self._feed_newcomers(roster, ts)
-
-        if path == "/forge" and tx.request_body:
-            form = urllib.parse.parse_qs(
-                tx.request_body.decode("utf-8", errors="replace"))
-            recipe = {key: _first_int(form.get(key))
-                      for key in FORGE_RECIPE_KEYS}
-            if any(recipe.values()):
-                _record(self.store, ts, "forge.started", {
-                    "slot_no": (_first_int(form.get("slot_no"))
-                                or _first_int(form.get("slot"))),
-                    **recipe,
-                    "source": f"forge.{self.script}"}, self.script)
-                stats["forge.started"] += 1
-            for res_key in FORGE_RECIPE_KEYS:
-                amount = recipe[res_key]
-                if not amount:
-                    continue
-                cn_name = card["resource_keys"][res_key]
-                _record(self.store, ts, "resource.change", {
-                    "resource": cn_name, "delta": -amount,
-                    "before": None, "after": None,
-                    "source": f"forge.{self.script}./forge",
-                    "note": f"锻刀 {cn_name} -{amount}",
-                    "attribution": "confirmed"}, self.script)
-                stats["resource.change"] += 1
-
+    def _legacy_forge(self, tx, ts):
+        stats = self.stats
+        form = urllib.parse.parse_qs(
+            tx.request_body.decode("utf-8", errors="replace"))
+        recipe = {key: _first_int(form.get(key))
+                  for key in FORGE_RECIPE_KEYS}
+        if any(recipe.values()):
+            _record(self.store, ts, "forge.started", {
+                "slot_no": (_first_int(form.get("slot_no"))
+                            or _first_int(form.get("slot"))),
+                **recipe,
+                "source": f"forge.{self.script}"}, self.script)
+            stats["forge.started"] += 1
+        for res_key in FORGE_RECIPE_KEYS:
+            amount = recipe[res_key]
+            if not amount:
+                continue
+            cn_name = self.card["resource_keys"][res_key]
+            _record(self.store, ts, "resource.change", {
+                "resource": cn_name, "delta": -amount,
+                "before": None, "after": None,
+                "source": f"forge.{self.script}./forge",
+                "note": f"锻刀 {cn_name} -{amount}",
+                "attribution": "confirmed"}, self.script)
+            stats["resource.change"] += 1
 
     def _feed_strike_sheet(self, payload: dict, ts: float) -> None:
         """九宫格活动（かぼちゃ大作戦）的板子状态观测。

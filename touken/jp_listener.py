@@ -377,7 +377,7 @@ class JpListener:
                 if not entry or not session_id:
                     continue
                 url, http_method, path, req_body, status = entry
-                consumes = path in jp_ledger.CONSUME_PATHS
+                consumes = path in jp_ledger.CONSUME_PATHS or path in ("/forge/start", "/forge/complete")
                 if method == "Network.loadingFailed" and not consumes:
                     continue
                 if consumes and (method == "Network.loadingFailed" or status != 200):
@@ -402,7 +402,7 @@ class JpListener:
 
     # 只数真正落账的事件；去重/跳过计数不算入账
     _WRITTEN_KEYS = ("inventory.captured", "training.captured",
-                     "forge.started", "forge.collected", "resource.change",
+                     "forge.room", "forge.started", "forge.collected", "resource.change",
                      "compose.completed", "compose.unconfirmed",
                      "union.completed", "union.unconfirmed",
                      "dismantle.completed", "dismantle.unconfirmed")

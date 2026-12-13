@@ -1760,6 +1760,46 @@ register_script("jp-task-rewards", "日服任务奖励",
                 _build_jp_task_rewards, hidden=True, server="jp")
 
 
+def _build_jp_forge(config_path, params):
+    from touken import jp_forge
+    return jp_forge.run_script(config_path, params, daily=params.get("_daily") is True)
+
+
+_JP_FORGE_ACTION = {
+    "key": "action", "type": "select", "label": "锻刀操作", "default": "preview",
+    "options": [["preview", "只预览，不收刀、不点火"], ["collect", "只收已完成的单锻"],
+                ["start", "收已完成的单锻并点火（消耗资源）"]],
+    "help": "不动计时中的炉位，不用御札。刀位不足就停，不自动刀解或习合。"
+}
+_JP_RECIPE = [{**field, "default": 50, "min": 50,
+               "help": "每振用量 50～999。点火前核对四项消耗。"} for field in recipe_fields()]
+
+
+def _jp_forge_field(field, mode=None):
+    visible = {"key": "action", "not": "collect"}
+    if mode:
+        visible = {"all": [visible, {"key": "mode", "is": mode}]}
+    return {**field, "visibleWhen": visible}
+
+
+register_script("jp-forge", "日服锻刀", "普通配方。先收已完成的单锻，再按空炉和刀位开炉，不等待。",
+                _build_jp_forge, hidden=True, server="jp", params=[
+                    _JP_FORGE_ACTION,
+                    _jp_forge_field({"key": "mode", "type": "select", "label": "锻刀方式",
+                                     "default": "single", "options": [["single", "单锻"], ["ten", "十连锻刀"]]}),
+                    _jp_forge_field({"key": "times", "type": "number", "label": "单锻炉数",
+                                     "default": 3, "min": 1, "max": 200}, "single"),
+                    _jp_forge_field({"key": "single_speedup", "type": "toggle", "label": "单锻使用加速符",
+                                     "default": False, "help": "每炉使用 1 张。"}, "single"),
+                    _jp_forge_field({"key": "ten_batches", "type": "number", "label": "十连组数",
+                                     "default": 1, "min": 1, "max": 20,
+                                     "help": "每组需要 10 个空刀位、9 张委托符和 10 份资源。"}, "ten"),
+                    _jp_forge_field({"key": "ten_speedup", "type": "toggle", "label": "十连使用加速符",
+                                     "default": False, "help": "每组使用 10 张。"}, "ten"),
+                    *[_jp_forge_field(field) for field in _JP_RECIPE],
+                ])
+
+
 def _build_jp_dismantle(config_path, params):
     from touken import jp_dismantle
     return jp_dismantle.run_script(config_path, params)
@@ -1861,6 +1901,16 @@ register_script("jp-daily", "日服一键日课",
                 _build_jp_daily,
                 params=[{"key": "steps", "type": "checks", "label": "日课项目",
                          "options": JP_DAILY_STEPS, "default": JP_DAILY_DEFAULTS},
+                        {**_JP_FORGE_ACTION, "key": "forge_action",
+                         "visibleWhen": {"key": "steps", "includes": "锻刀"}},
+                        *[{**field, "visibleWhen": {"all": [{"key": "steps", "includes": "锻刀"},
+                                                             {"key": "forge_action", "not": "collect"}]}}
+                          for field in [
+                              {"key": "forge_times", "type": "number", "label": "今日单锻目标",
+                               "min": 1, "max": 200, "default": 3,
+                               "help": "按本地自然日扣除已同步的开炉数量。没有空炉就收工。"},
+                              {"key": "forge_speedup", "type": "toggle", "label": "锻刀使用加速符",
+                               "default": False}, *_JP_RECIPE]],
                         {**_JP_DISMANTLE_ACTION, "key": "dismantle_action",
                          "visibleWhen": {"key": "steps", "includes": "刀解"}},
                         {**_JP_STRENGTHEN["compose"], "key": "compose_action",
