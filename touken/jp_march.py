@@ -344,7 +344,7 @@ def _check_advance(watch, team_no, expected_team, since, *, verify_full=False):
     return True
 
 
-def _field_rows(image, team_no, expected_team, expected_payload):
+def _field_rows(image, team_no, expected_team, expected_payload, *, battle_levels=None):
     """日服 1508 宽行军决策页。逐行比对部队、等级、生存、姓名和整条生存槽。"""
     import numpy as np
 
@@ -368,7 +368,7 @@ def _field_rows(image, team_no, expected_team, expected_payload):
         record = records.get(member.serial_id, {})
         level = record.get('level')
         sword_id = record.get('sword_id')
-        info = sword_db.find_by_id(sword_id) if type(sword_id) is int else None
+        info = sword_db.find_game_sword(sword_id) if type(sword_id) is int else None
         if (type(level) is not int or level < 1 or not info or not info[1].get('name')
                 or not member.hp_max or member.hp != member.hp_max):
             return False
@@ -383,8 +383,20 @@ def _field_rows(image, team_no, expected_team, expected_payload):
             areas.append(np.asarray(area.resize((area.width*3, area.height*3))))
     # 每块只有一行，直接批量识别，不通过检测框猜行号。
     readings, _ = jp_ocr._get_engine().text_rec(areas)
-    return len(readings) == len(expected) and all(
-        text == target and score >= .93 for (text, score), target in zip(readings, expected))
+    if len(readings) != len(expected):
+        return False
+    for i, ((text, score), target) in enumerate(zip(readings, expected)):
+        if not score >= .93:
+            return False
+        # 只有见过本次结算才允许升级。两帧必须读到相同等级，不能降级。
+        if i % 4 == 1 and battle_levels is not None:
+            if (not text.isascii() or not text.isdigit() or len(text) > 3
+                    or text.startswith('0') or int(text) < int(target)
+                    or battle_levels.setdefault(i, text) != text):
+                return False
+        elif text != target:
+            return False
+    return True
 
 
 def _verify_field(nav, image, watch, team_no, expected_team, expected_payload, since):
@@ -393,6 +405,7 @@ def _verify_field(nav, image, watch, team_no, expected_team, expected_payload, s
     error = '战后伤势尚未更新，画面未能确认全员满血，已停止行军'
     if not expected_payload:
         raise jp_sally.SallyStop(error)
+    battle_levels = {} if since is not None else None
     for index in range(2):
         if index:
             time.sleep(.4)
@@ -400,7 +413,8 @@ def _verify_field(nav, image, watch, team_no, expected_team, expected_payload, s
             if nav.classify(image) != 'field':
                 raise jp_sally.SallyStop('行军画面已变化，已停止行军')
         try:
-            verified = _field_rows(image, team_no, expected_team, expected_payload)
+            verified = _field_rows(image, team_no, expected_team, expected_payload,
+                                   battle_levels=battle_levels)
         except (RuntimeError, ValueError, TypeError, ImportError, AttributeError) as exc:
             raise jp_sally.SallyStop(error) from exc
         if not verified:

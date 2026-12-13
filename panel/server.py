@@ -1760,6 +1760,26 @@ register_script("jp-task-rewards", "日服任务奖励",
                 _build_jp_task_rewards, hidden=True, server="jp")
 
 
+def _build_jp_sakura(config_path, params):
+    from touken import jp_sakura
+    return jp_sakura.run_script(config_path, params)
+
+
+register_script("jp-sakura", "日服刷花", "单骑走 1-1，气力到 100 后归还借用的刀装，最后一振留队。",
+                _build_jp_sakura, hidden=True, server="jp", params=[
+                    {"key": "action", "type": "select", "label": "刷花方式", "default": "preview",
+                     "options": [["preview", "只看候选"], ["run", "空队或替换单人队长"],
+                                 ["clear", "撤下队员并替换队长"]],
+                     "help": "只动所选部队。按气力从低到高选择未编队、已上锁、等级大于 1 且气力不超过 49 的刀剑。"},
+                    {"key": "team_no", "type": "select", "label": "部队", "default": "3",
+                     "options": [[str(i), f"部队{'一二三四五'[i-1]}"] for i in range(1, 6)]},
+                    next(field for field in _march_and_injury_fields() if field["key"] == "repair_threshold"),
+                    {"key": "sword_count", "type": "number", "label": "本次刷几振",
+                     "default": 1, "min": 1, "max": 1000,
+                     "help": "用库存补空槽，可能消耗刀装。受伤达到停止条件时不自动手入。"},
+                ])
+
+
 def _build_jp_forge(config_path, params):
     from touken import jp_forge
     return jp_forge.run_script(config_path, params, daily=params.get("_daily") is True)

@@ -683,3 +683,14 @@ def test_field_requires_both_frames_and_rechecks_updates(monkeypatch, templates_
     with pytest.raises(jp_sally.SallyStop, match='停止行军'):
         jp_march.march_stream(host, watch, 1, expected_team=_expected(), expected_payload=payload)
     assert not hits
+
+
+@pytest.mark.parametrize('level,ok', [('93', True), ('92', True), ('91', False), ('9?', False)])
+def test_field_after_result_allows_consistent_level_gain(monkeypatch, level, ok):
+    image, payload = _full_field(monkeypatch, texts=('一', level, '40/40', '三日月宗近'))
+    levels = {}
+    for _ in range(2):
+        assert jp_march._field_rows(image, 1, _expected(), payload, battle_levels=levels) is ok
+    if ok:
+        _full_field(monkeypatch, texts=('一', '94', '40/40', '三日月宗近'))
+        assert not jp_march._field_rows(image, 1, _expected(), payload, battle_levels=levels)
