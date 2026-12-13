@@ -1,12 +1,100 @@
 from copy import deepcopy
+from datetime import datetime, timedelta
+import json
 from unittest.mock import Mock
 
 import pytest
 from PIL import Image
 
-from touken import jp_dismantle as flow, jp_daily, jp_sally
+from touken import jp_dismantle as flow, jp_daily, jp_sally, jp_ledger, jp_listener
+from touken.netlog import Transaction
+from touken.telemetry import TelemetryStore
 
 CATALOG, INFO, _ = flow.sword_db.find_game_sword(3)
+
+
+@pytest.fixture(autouse=True)
+def ledger(tmp_path, monkeypatch):
+    store = TelemetryStore(tmp_path / "jp.db")
+    monkeypatch.setattr(flow, "STATE", tmp_path / "day.json")
+    monkeypatch.setattr(flow, "get_jp_telemetry_store", lambda: store)
+    yield store
+    store.close()
+
+
+def receipt(when, method="POST", **fields):
+    path = "/forge/dismantle?uid=42"
+    now = when.astimezone(jp_ledger.JST).strftime("%Y-%m-%d %H:%M:%S")
+    return Transaction("https://w007.touken-ranbu.jp" + path, method, path, None,
+                       json.dumps({"now": now, **fields}).encode())
+
+
+def test_manual_receipt_skips_before_browser_and_deduplicates(ledger, monkeypatch):
+    session = jp_ledger.JpLedgerSession(ledger)
+    midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    for when in (midnight - timedelta(seconds=1), midnight + timedelta(days=1)):
+        session.feed(receipt(when, success=True))
+    assert not flow.done_today()
+    flow.remember("pending", "小夜左文字")
+    tx = receipt(midnight, resource=dict(charcoal=10, steel=10, coolant=10, file=10))
+    session.feed(tx)
+    jp_ledger.JpLedgerSession(ledger).feed(tx)
+    assert len(ledger.recent_events(event_type="dismantle.completed")) == 3
+    browser = Mock()
+    monkeypatch.setattr(flow.jp_browser, "JpBrowser", browser)
+    assert "跳过" in next(flow.run_script(params={"action": "one"}))
+    browser.assert_not_called()
+
+
+def test_late_manual_receipt_blocks_final_click(ledger, monkeypatch):
+    session = jp_ledger.JpLedgerSession(ledger)
+    session.feed(receipt(datetime.now(), "GET", success=True))
+    assert not flow.done_today()
+    session.feed(receipt(datetime.now(), success=True))
+    monkeypatch.setattr(flow.time, "sleep", lambda _: None)
+    monkeypatch.setattr(flow, "label", lambda *_: True)
+    nav = Mock()
+    nav.device.screenshot.return_value = Image.new("RGB", (1508, 1003))
+    with pytest.raises(flow.SallyStop, match="未点确认"):
+        flow.confirm_one(nav, "小夜左文字")
+    nav.device.click.assert_not_called()
+    assert not flow.STATE.exists()
+
+
+@pytest.mark.parametrize("status, body, completed", [
+    (200, {"success": True}, True),
+    (200, {"success": False}, False),
+    (200, {"success": True, "error": 300018}, False),
+    (200, {}, False),
+    (200, None, False),
+    (500, {"success": True}, False),
+])
+def test_live_receipt(ledger, status, body, completed):
+    listener = jp_listener.JpListener(launch=False)
+    listener._ledger = jp_ledger.JpLedgerSession(ledger, script="jp_listener")
+    sock = Mock()
+    tx = receipt(datetime.now(), **(body or {}))
+    sock.backlog = [
+        dict(method="Network." + method, sessionId="s", params=dict(requestId="1", **params))
+        for method, params in [
+            ("requestWillBeSent", dict(request=dict(url=tx.url, method="POST"))),
+            ("responseReceived", dict(response=dict(status=status))),
+            ("loadingFinished", {}),
+        ]
+    ]
+    sock.recv.side_effect = listener._stop.set
+    if body is None:
+        sock.call.side_effect = TimeoutError
+    else:
+        sock.call.return_value = {"body": tx.response_body.decode()}
+    listener._event_loop(sock, {})
+    assert listener.status()["events_written"] == 1
+    if completed:
+        assert flow.done_today()
+    else:
+        assert not ledger.recent_events(event_type="dismantle.completed")
+        with pytest.raises(flow.SallyStop, match="结果未确认"):
+            flow.done_today()
 
 
 def board():

@@ -21,6 +21,7 @@
     "/composition/union": {"kind": "compose", "note": "习合（乱舞）"},
     "/composition/compose": {"kind": "compose", "note": "合成执行"},
     "/forge": {"kind": "forge", "note": "锻刀开炉/锻刀界面"},
+    "/forge/dismantle": {"kind": "dismantle", "note": "刀解结果"},
     "/forge/complete": {"kind": "forge", "note": "锻刀领取：sword_id/is_new_sword/assist_item"},
     "/produce": {"kind": "produce", "note": "刀装制作"},
     "/repair": {"kind": "repair", "note": "手入"},

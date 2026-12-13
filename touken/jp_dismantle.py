@@ -1,6 +1,8 @@
 """日服刀解：以本次结成名单为准，核对可刀解列表。"""
 from collections import defaultdict
+from datetime import datetime, timedelta
 import json
+import sqlite3
 from pathlib import Path
 import time
 
@@ -12,6 +14,7 @@ from .flows.smith import DISMANTLE_WHITELIST
 from .jp_sally import SallyStop
 from .jp_sortie import JpSortie
 from .runtime_paths import JP_DATA_DIR
+from .telemetry import get_jp_telemetry_store
 
 STATE = JP_DATA_DIR / "state" / "dismantle.json"
 
@@ -180,6 +183,8 @@ def confirm_one(nav, name):
                 and label(image, (443, 345, 529, 369), 'Lv.1', .89)
                 and label(image, (790, 729, 1012, 798), 'はい', .97)):
             raise SallyStop('刀解弹窗未确认唯一目标，未点确认')
+    if done_today():
+        raise SallyStop('今天已经刀解过，未点确认')
     remember('pending', name)
     nav.device.click(Point(904, 763))
 
@@ -193,14 +198,19 @@ def remember(status, name):
 
 
 def done_today():
-    if not STATE.exists():
-        return False
-    state = json.loads(STATE.read_text('utf-8'))
-    if state.get('date') != time.strftime('%Y-%m-%d'):
-        return False
-    if state.get('status') != 'done':
+    now = datetime.now()
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    window = dict(limit=1, from_ts=start.timestamp(), to_ts=(start + timedelta(days=1)).timestamp())
+    store = get_jp_telemetry_store()
+    if store.recent_events(event_type='dismantle.completed', **window):
+        return True
+    state = json.loads(STATE.read_text('utf-8')) if STATE.exists() else {}
+    today = state.get('date') == now.date().isoformat()
+    if today and state.get('status') == 'done':
+        return True
+    if today or store.recent_events(event_type='dismantle.unconfirmed', **window):
         raise SallyStop('今天的刀解结果未确认，请核对刀帐，今天不再自动刀解')
-    return True
+    return False
 
 
 def verify(before, after, serial):
@@ -261,5 +271,5 @@ def run_script(config_path=None, params=None):
                 result = execute(JpSortie(device), watch, config_path, action == 'preview')
         yield f'[日服刀解] {result}'
     except (jp_party.PartyWatchError, jp_vision.TemplateNotFound, SallyStop,
-            jp_browser.BrowserError, OSError, ValueError) as exc:
+            jp_browser.BrowserError, OSError, sqlite3.Error, ValueError) as exc:
         raise FlowAborted(f'刀解流程未完成：{exc}') from exc

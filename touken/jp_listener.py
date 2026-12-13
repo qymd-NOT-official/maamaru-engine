@@ -20,6 +20,7 @@ import os
 import subprocess
 import threading
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -125,6 +126,9 @@ def debug_port_alive() -> bool:
 def _interesting(url: str, card: dict) -> str | None:
     """URL 命中游戏域名 + 数据卡端点则返回端点路径，否则 None。"""
     if not url or GAME_HOST not in url:
+        return None
+    host = urllib.parse.urlsplit(url).hostname or ""
+    if host != GAME_HOST and not host.endswith("." + GAME_HOST):
         return None
     if not jp_import.classify(url, card):
         return None
@@ -322,8 +326,7 @@ class JpListener:
 
     def _event_loop(self, sock: _CdpSocket, known: dict) -> None:
         card = jp_import.load_card()
-        # requestId -> (url, method, path, request_body)；只记命中数据卡的
-        pending: dict[str, tuple] = {}
+        pending: dict[tuple, tuple] = {}
         last_sweep = time.monotonic()
         while not self._stop.is_set():
             msg = sock.backlog.pop(0) if sock.backlog else sock.recv()
@@ -354,27 +357,40 @@ class JpListener:
                         del known[tid]
                 self._set(sessions=len(known))
                 continue
+            key = (session_id, params.get("requestId"))
             if method == "Network.requestWillBeSent":
+                pending.pop(key, None)
                 request = params.get("request", {})
                 url = request.get("url", "")
                 path = _interesting(url, card)
                 if path:
                     body = request.get("postData")
-                    pending[params["requestId"]] = (
+                    pending[key] = (
                         url, request.get("method", "GET"), path,
-                        body.encode("utf-8") if body else None)
+                        body.encode("utf-8") if body else None, None)
                 continue
-            if method == "Network.loadingFinished":
-                entry = pending.pop(params.get("requestId"), None)
+            if method == "Network.responseReceived" and key in pending:
+                pending[key] = (*pending[key][:4], params["response"]["status"])
+                continue
+            if method in ("Network.loadingFinished", "Network.loadingFailed"):
+                entry = pending.pop(key, None)
                 if not entry or not session_id:
                     continue
-                url, http_method, path, req_body = entry
+                url, http_method, path, req_body, status = entry
+                dismantle = path == "/forge/dismantle"
+                if method == "Network.loadingFailed" and not dismantle:
+                    continue
+                if dismantle and (method == "Network.loadingFailed" or status != 200):
+                    self._ingest(Transaction(url, http_method, path, None, b"", time.time()))
+                    continue
                 try:
                     result = sock.call("Network.getResponseBody",
                                        {"requestId": params["requestId"]},
                                        session_id=session_id)
                 except (RuntimeError, TimeoutError):
-                    continue  # 响应体被浏览器回收了，这条跳过
+                    if not dismantle:
+                        continue
+                    result = {}  # 刀解结果缺失时阻止当天重复执行
                 raw = result.get("body", "")
                 body = (base64.b64decode(raw)
                         if result.get("base64Encoded")
@@ -386,7 +402,8 @@ class JpListener:
 
     # 只数真正落账的事件；去重/跳过计数不算入账
     _WRITTEN_KEYS = ("inventory.captured", "training.captured",
-                     "forge.started", "forge.collected", "resource.change")
+                     "forge.started", "forge.collected", "resource.change",
+                     "dismantle.completed", "dismantle.unconfirmed")
 
     def _ingest(self, tx: Transaction) -> None:
         assert self._ledger is not None

@@ -32,7 +32,7 @@ FORGE_RECIPE_KEYS = ("charcoal", "steel", "coolant", "file")
 
 def _parse_now(text: str | None) -> float | None:
     """'2026-10-07 03:48:16'（JST）→ epoch 秒；解析失败返回 None。"""
-    if not text:
+    if not isinstance(text, str) or not text:
         return None
     try:
         return datetime.strptime(
@@ -79,6 +79,7 @@ class JpLedgerSession:
         self.card = jp_import.load_card()
         self.stats = {"inventory.captured": 0, "training.captured": 0,
                       "forge.started": 0, "forge.collected": 0,
+                      "dismantle.completed": 0, "dismantle.unconfirmed": 0,
                       "resource.change": 0,
                       "pumpkin.sheet_observed": 0, "training.newcomers": 0,
                       "skipped_encrypted": 0, "skipped_no_now": 0,
@@ -95,6 +96,36 @@ class JpLedgerSession:
             self.feed(tx)
         return self.stats
 
+    def _dismantle(self, tx: Transaction, payload) -> bool:
+        """只记录一次操作，不根据资源变化推算振数或刀名。"""
+        if tx.method != "POST":
+            return False
+        data = payload if isinstance(payload, dict) else {}
+        ts = _parse_now(data.get("now"))
+        # 只有实时连接知道本次操作的本机时刻，旧记录缺时间不能算到今天。
+        observed = ts or (tx.ts if self.script == "jp_listener" else None)
+        if not observed:
+            return False
+        resource = data.get("resource")
+        confirmed = bool(
+            ts and not data.get("error") and not data.get("error_code")
+            and data.get("status") in (None, "ok", "success", 200)
+            and data.get("code") in (None, 0, 200)
+            and (data.get("success") is True or (
+                "success" not in data and isinstance(resource, dict)
+                and all(jp_import._count(resource.get(k)) is not None
+                        for k in FORGE_RECIPE_KEYS))))
+        kind = "dismantle.completed" if confirmed else "dismantle.unconfirmed"
+        conn = self.store._conn()
+        cursor = conn.execute(
+            "INSERT INTO events(ts, run_id, script, event_type, payload) "
+            "SELECT ?, NULL, ?, ?, ? WHERE NOT EXISTS "
+            "(SELECT 1 FROM events WHERE event_type = ? AND ts = ?)",
+            (observed, self.script, kind, '{"endpoint":"/forge/dismantle"}', kind, observed))
+        conn.commit()
+        self.stats[kind] += cursor.rowcount
+        return confirmed
+
     def feed(self, tx: Transaction) -> None:
         stats = self.stats
         card = self.card
@@ -104,6 +135,8 @@ class JpLedgerSession:
                 stats["skipped_encrypted"] += 1
             return
         payload = tx.response_json()
+        if info["kind"] == "dismantle" and not self._dismantle(tx, payload):
+            return
         if not isinstance(payload, dict):
             return
         ts = _parse_now(payload.get("now"))
