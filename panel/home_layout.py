@@ -65,9 +65,9 @@ def _unify_daily(order, hidden):
 
 # ── 存取（STATUS_DIR/home_layout.json）──
 
-def load_layout() -> dict:
+def load_layout(*, path=None) -> dict:
     """读布局；坏文件备份后回落默认，绝不让面板崩。"""
-    path = _layout_path()
+    path = path or _layout_path()
     if not path.exists():
         return _default_layout()
     try:
@@ -90,8 +90,8 @@ def load_layout() -> dict:
     return _unify_daily(list(dict.fromkeys(order)), list(dict.fromkeys(hidden)))
 
 
-def save_layout(layout: dict):
-    path = _layout_path()
+def save_layout(layout: dict, *, path=None):
+    path = path or _layout_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     # 保存前保留旧结构，替换失败时原文件仍在（workflow.save_presets 同款）
     if path.exists():
@@ -129,7 +129,7 @@ def normalize_layout(body) -> dict:
 
 # ── 解析 ──
 
-def resolve_layout() -> list[dict]:
+def resolve_layout(*, layout=None, presets=None, jp=False) -> list[dict]:
     """解析成有序可见项 [{kind, key, label}]。
 
     - kind "script"：key = 脚本注册名，label 取注册表显示名；
@@ -138,12 +138,18 @@ def resolve_layout() -> list[dict]:
     - order/hidden 都没提到的合法脚本按注册顺序追加末尾。
       未钉的工作流预设**不**自动出现（编辑面板里作为候选单独列出）。
     """
-    layout = load_layout()
+    if layout is None:
+        layout = load_layout()
     order, hidden = layout["order"], layout["hidden"]
     hidden_set = set(hidden)
-    script_keys = {k for k, v in _SCRIPTS.items() if not v.get("hidden")}
+    if jp:
+        script_keys = {k for k, v in _SCRIPTS.items() if v.get("server") == "jp" and k != "jp-workflow"}
+    else:
+        script_keys = {k for k, v in _SCRIPTS.items() if not v.get("hidden") and v.get("server") != "jp"}
+    if presets is None:
+        presets = workflow.load_presets()
     preset_names = {p["id"]: p.get("name", "")
-                    for p in workflow.load_presets() if p.get("id")}
+                    for p in presets if p.get("id")}
 
     entries: list[dict] = []
     seen: set[str] = set()

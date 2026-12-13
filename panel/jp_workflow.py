@@ -1,4 +1,6 @@
 """日服工作流沿用日服任务的参数定义、执行器和回本丸检查。"""
+import uuid
+
 from touken import jp_daily
 from touken.flow_control import FlowAborted
 from touken.flows.report_judge import _practice_report_status
@@ -14,7 +16,63 @@ def _valid(field, value):
     if kind == "number":
         return (type(value) is int and value >= field.get("min", 0)
                 and ("max" not in field or value <= field["max"]))
-    return kind == "text" and isinstance(value, str) and bool(value.strip())
+    return kind == "text" and isinstance(value, str) and (field.get("default") == "" or bool(value.strip()))
+
+
+def available(script, scripts):
+    return (isinstance(script, str) and script.startswith("jp-")
+            and script not in ("jp-workflow", "jp-daily") and script in scripts)
+
+
+def catalog(scripts):
+    for key, info in scripts.items():
+        if not available(key, scripts):
+            continue
+        category = "chore"
+        if key in ("jp-practice", "jp-sortie", "jp-sakura", "jp-pumpkin", "jp-edocastle"):
+            category = "battle"
+        elif key == "jp-formation-preset":
+            category = "cold"
+        yield {**info, "type": key, "category": category,
+               "params": [{**f, "default": 0} if f["key"] == "max_skips" else f for f in info["params"]]}
+
+
+def legacy_presets(settings):
+    steps = settings.get("params", {}).get("jp-workflow", {}).get("nodes")
+    if not isinstance(steps, list) or not steps:
+        return []
+    nodes = []
+    for step in steps:
+        step = step if isinstance(step, dict) else {}
+        valid = isinstance(step.get("script"), str) and isinstance(step.get("params", {}), dict)
+        nodes.append({"type": step["script"] if valid else "不可用的任务",
+                      "params": step.get("params", {}) if valid else {}})
+    return [{"id": "jp-legacy", "name": "日服自定义工作流", "nodes": nodes, "after": "none"}]
+
+
+def execution(preset):
+    return {"nodes": [{"script": n["type"], "params": n.get("params", {})} for n in preset["nodes"]],
+            "workflow_id": preset["id"], "workflow_name": preset["name"]}
+
+
+def make_preset(body, scripts, preset_id=None):
+    from .workflow import MAX_NODES, WorkflowError
+    if not isinstance(body, dict) or not isinstance(body.get("name"), str) or not 1 <= len(body["name"].strip()) <= 30:
+        raise WorkflowError("流程名称请填写 1 到 30 个字")
+    if body.get("after", "none") != "none" or body.get("daily_mode"):
+        raise WorkflowError("日服流程结束后留在本丸")
+    nodes = body.get("nodes")
+    if not isinstance(nodes, list) or not 1 <= len(nodes) <= MAX_NODES:
+        raise WorkflowError(f"请添加 1 到 {MAX_NODES} 块积木")
+    if any(not isinstance(n, dict) or not available(n.get("type"), scripts) for n in nodes):
+        raise WorkflowError("流程里有不可用的日服任务")
+    preset = {"id": preset_id or uuid.uuid4().hex[:8], "name": body["name"].strip(), "after": "none",
+              "nodes": [{"type": n["type"], "params": n.get("params", {})} for n in nodes]}
+    try:
+        plan(execution(preset), scripts)
+    except FlowAborted as exc:
+        raise WorkflowError(str(exc)) from exc
+    return preset
 
 
 def plan(params, scripts):
@@ -25,8 +83,7 @@ def plan(params, scripts):
     steps = []
     for number, node in enumerate(nodes, 1):
         script = node.get("script") if isinstance(node, dict) else None
-        if (not isinstance(script, str) or not script.startswith("jp-")
-                or script in ("jp-workflow", "jp-daily") or script not in scripts):
+        if not available(script, scripts):
             raise FlowAborted(f"第{number}步不是可用的日服任务")
         info = scripts[script]
         fields = {field["key"]: field for field in info["params"]}

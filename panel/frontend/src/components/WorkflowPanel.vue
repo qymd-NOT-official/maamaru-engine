@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { api } from '../api'
+import { api, workflowScript } from '../api'
+import { appServer } from '../server'
 import PaperCard from './PaperCard.vue'
 import PixelControl from './PixelControl.vue'
 import ParamField from './ParamField.vue'
@@ -8,11 +9,12 @@ import type { ParamField as Field, WorkflowNode, WorkflowNodeCategory, WorkflowN
 import { matchesRule } from '../visibility'
 
 const props = withDefaults(defineProps<{ embedded?: boolean; running?: boolean; current?: string | null; stopping?: boolean; busy?: boolean; runningWorkflow?: WorkflowIdentity | null; dailyEntry?: number; presetJump?: { id: string; tick: number } | null; active?: boolean }>(), { embedded: false, running: false, current: null, stopping: false, busy: false, runningWorkflow: null, dailyEntry: 0, presetJump: null, active: true })
-const emit = defineEmits<{ started: [identity: WorkflowIdentity]; saved: [preset: WorkflowPreset]; stop: []; office: [] }>()
+const emit = defineEmits<{ started: [identity: WorkflowIdentity]; saved: [preset: WorkflowPreset]; deleted: [id: string]; stop: []; office: [] }>()
 // Keep the draft in the parent so switching pages does not discard edits.
 const draft = defineModel<WorkflowPreset | null>('draft', { default: null })
 const maxNodes = 30 // panel/workflow.py: MAX_NODES
-const categoryOrder: WorkflowNodeCategory[] = ['cold', 'time', 'chore', 'battle']
+const categoryOrder = computed(() => (['cold', 'time', 'chore', 'battle'] as WorkflowNodeCategory[])
+  .filter(item => defs.value.some(def => def.category === item && !def.template_only)))
 const categoryLabels: Record<WorkflowNodeCategory, string> = { cold: '准备', time: '进阶', chore: '后勤', battle: '出阵', finish: '收尾' }
 const presets = ref<WorkflowPreset[]>([])
 const defs = ref<WorkflowNodeDef[]>([])
@@ -46,7 +48,7 @@ const dirty = computed(() => {
   return !saved || saved.name !== draft.value.name || canonical(saved.nodes) !== canonical(draft.value.nodes) || (saved.after || 'none') !== (draft.value.after || 'none') || !!saved.daily_mode !== !!draft.value.daily_mode
 })
 const valid = computed(() => !!draft.value?.name.trim() && !!draft.value?.nodes.length)
-const groups = computed(() => categoryOrder
+const groups = computed(() => categoryOrder.value
   .filter(item => category.value === 'all' || category.value === item)
   .map(item => ({ category: item, nodes: defs.value.filter(def => def.type !== 'logout' && !def.template_only && def.category === item && `${def.label} ${def.desc}`.toLowerCase().includes(search.value.trim().toLowerCase())) }))
   .filter(group => group.nodes.length))
@@ -121,7 +123,7 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const [workflowData, nodeData] = await Promise.all([api.workflows(), api.workflowNodes()])
+    const [workflowData, nodeData] = await Promise.all([api.workflows(appServer), api.workflowNodes(appServer)])
     presets.value = (workflowData.presets || []).filter(preset => preset.id !== 'builtin-daily')
     defs.value = nodeData.nodes || []
     if (draft.value?.id === 'builtin-daily') draft.value = null
@@ -182,9 +184,10 @@ async function remove(preset: WorkflowPreset) {
   if (!window.confirm(`删除「${preset.name}」？这条已保存的流程将无法恢复。`)) return
   saving.value = true
   try {
-    const result = await api.deleteWorkflow(preset.id)
+    const result = await api.deleteWorkflow(preset.id, appServer)
     if (!result.ok) throw new Error('没有删除成功，请重试')
     presets.value = presets.value.filter(item => item.id !== preset.id)
+    emit('deleted', preset.id)
     if (draft.value?.id === preset.id) setDraft(presets.value[0] || { id: '', name: '', nodes: [] })
     tell(`已删除「${preset.name}」`)
   } catch (error) { tell(error instanceof Error ? error.message : '删除失败，请重试', true) }
@@ -238,10 +241,10 @@ async function save(): Promise<boolean> {
   snapshot.name = snapshot.name.trim()
   try {
     if (snapshot.id) {
-      const result = await api.updateWorkflow(snapshot)
+      const result = await api.updateWorkflow(snapshot, appServer)
       if (!result.ok) throw new Error('没有保存成功，请重试')
     } else {
-      const result = await api.createWorkflow({ name: snapshot.name, nodes: snapshot.nodes, after: snapshot.after || 'none', daily_mode: !!snapshot.daily_mode })
+      const result = await api.createWorkflow({ name: snapshot.name, nodes: snapshot.nodes, after: snapshot.after || 'none', daily_mode: !!snapshot.daily_mode }, appServer)
       if (!result.ok || !result.id) throw new Error('没有保存成功，请重试')
       snapshot.id = result.id
     }
@@ -265,7 +268,7 @@ async function run() {
   starting.value = true
   try {
     if (dirty.value && !await save()) return
-    const result = await api.run('workflow', { workflow_id: draft.value!.id })
+    const result = await api.run(workflowScript(appServer), { workflow_id: draft.value!.id }, appServer)
     if (!result.ok) throw new Error('没有启动成功，请稍后重试')
     emit('started', result.workflow || { id: draft.value!.id, name: draft.value!.name })
   } catch (error) { tell(error instanceof Error ? `启动失败：${error.message}` : '启动失败，请重试', true) }
@@ -335,7 +338,7 @@ onBeforeUnmount(() => { window.removeEventListener('beforeunload', protectDraft)
             <button type="button" class="wf-button wf-add" :disabled="draft.nodes.length >= maxNodes" @click="openPicker(draft.nodes.length)">{{ draft.nodes.length >= maxNodes ? '已达到 30 步上限' : '＋ 添加下一步' }}</button>
           </div>
           <div v-if="removed" class="wf-undo" role="status">已移除「{{ defOf(removed.node.type)?.label || removed.node.type }}」<button type="button" :disabled="draft.nodes.length >= maxNodes" @click="undoRemove">撤销</button></div>
-          <div class="wf-finish">
+          <div v-if="appServer !== 'jp'" class="wf-finish">
             <label>结束后做什么<PixelControl as="select" :model-value="draft.after || 'none'" :disabled="draft.nodes.some(node => node.type === 'logout')" @update:model-value="draft.after = $event as WorkflowPreset['after']"><option value="none">留在本丸</option><option value="logout">退出游戏</option><option value="shutdown">退出游戏并关闭模拟器</option><option value="sleep">退出游戏、关闭模拟器并休眠电脑</option></PixelControl></label>
             <p v-if="draft.nodes.some(node => node.type === 'logout')">这份旧流程仍有下班步骤。移除它后，就可以在这里统一安排收尾。</p>
             <p v-else>走完最后一步才会执行；中途停止时不会退出游戏或休眠。</p>
@@ -343,7 +346,7 @@ onBeforeUnmount(() => { window.removeEventListener('beforeunload', protectDraft)
         </fieldset>
         <footer class="wf-toolbar">
           <span class="wf-save-state" :class="{ unsaved: dirty }">{{ dirty ? '● 尚未保存' : '✓ 已保存' }}</span>
-          <div class="wf-actions"><button type="button" class="wf-button" :disabled="!dirty || !valid || locked" @click="save">{{ saving ? '保存中…' : '保存流程' }}</button><button v-if="current === 'workflow'" type="button" class="wf-button wf-danger" :disabled="stopping" @click="emit('stop')">{{ stopping ? '正在停止…' : '停止工作流' }}</button><button v-else type="button" class="wf-button wf-primary" :disabled="running || locked || !valid" @click="run">{{ starting ? '正在启动…' : dirty ? '保存并运行' : '运行这条' }}<span aria-hidden="true"> →</span></button></div>
+          <div class="wf-actions"><button type="button" class="wf-button" :disabled="!dirty || !valid || locked" @click="save">{{ saving ? '保存中…' : '保存流程' }}</button><button v-if="current === workflowScript(appServer)" type="button" class="wf-button wf-danger" :disabled="stopping" @click="emit('stop')">{{ stopping ? '正在停止…' : '停止工作流' }}</button><button v-else type="button" class="wf-button wf-primary" :disabled="running || locked || !valid" @click="run">{{ starting ? '正在启动…' : dirty ? '保存并运行' : '运行这条' }}<span aria-hidden="true"> →</span></button></div>
         </footer>
         <div v-if="running" class="wf-running"><span v-if="current !== 'workflow'">当前有其他任务在执行，结束后可运行这份安排</span><button type="button" class="wf-text-button" @click="emit('office')">去执务台看实况 →</button></div>
         <p v-if="message" class="wf-message" :class="{ 'wf-danger': failed }" :role="failed ? 'alert' : 'status'">{{ message }}</p>

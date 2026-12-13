@@ -163,6 +163,8 @@ class ScriptRunner:
             self._workflow_snapshot = None
 
             try:
+                if script_name == "jp-workflow" and (params or {}).get("workflow_id"):
+                    self._current_workflow = {"id": params["workflow_id"], "name": params["workflow_name"]}
                 if script_name == "workflow":
                     from .workflow import find_preset
                     preset = find_preset(str((params or {}).get("workflow_id") or ""))
@@ -185,7 +187,7 @@ class ScriptRunner:
                     workflow_label = f"今日{gameplay.get('label', '玩法')} · {(params or {}).get('runs', '?')} 次"
                 script_info = _SCRIPTS[script_name]
                 if script_info.get("server") == "jp":
-                    workflow_label = script_info["label"]
+                    workflow_label = workflow_label or script_info["label"]
                 _telemetry_for_script(script_name).start_run(
                     run_id, script_name, self._current_started, label=workflow_label)
             except Exception as exc:

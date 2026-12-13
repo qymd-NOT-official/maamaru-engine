@@ -21,6 +21,7 @@ function visible(field: ParamField) {
 
 function display(field: ParamField) {
   const value = props.params[field.key]
+  if (typeof value === 'boolean') return value ? '开启' : '关闭'
   if (Array.isArray(value)) return `${value.length} 项`
   if (field.type === 'select') {
     const option = field.options?.find(item => String(Array.isArray(item) ? item[0] : item) === String(value))

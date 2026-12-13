@@ -2047,7 +2047,7 @@ from touken.flows.report_judge import (  # noqa: E402
     _hyakki_report_status,
     _practice_report_status,
 )
-from . import workflow as _workflow  # noqa: E402
+from . import jp_workflow, workflow as _workflow  # noqa: E402
 from . import home_layout as _home_layout  # noqa: E402
 
 
@@ -2620,6 +2620,11 @@ async def api_run_script(request: Request, server: str = ""):
     if script_name == "jp-workflow":
         from touken.flow_control import FlowAborted
         try:
+            if isinstance(params, dict) and "workflow_id" in params:
+                preset = next((p for p in _jp_presets() if p["id"] == params["workflow_id"]), None)
+                if not preset:
+                    raise FlowAborted("找不到这条日服流程")
+                params = jp_workflow.execution(preset)
             _jp_workflow_plan(params)
         except FlowAborted as exc:
             return JSONResponse({"ok": False, "reason": str(exc)}, status_code=400)
@@ -2769,15 +2774,43 @@ async def api_delete_custom_formation(fid: str, server: str = ""):
 
 # ── API：自定义工作流（乐高排班）──
 
+def _jp_presets():
+    path = JP_DATA_DIR / "state" / "workflows.json"
+    if not path.exists():
+        return jp_workflow.legacy_presets(_load_panel_settings("jp"))
+    return _workflow.load_presets(path=path)
+
+
+def _edit_jp_preset(body, preset_id=None, *, delete=False):
+    presets = _jp_presets()
+    index = next((i for i, p in enumerate(presets) if p["id"] == preset_id), None)
+    if preset_id is not None and index is None:
+        return None
+    if delete:
+        result = presets.pop(index)
+    else:
+        result = jp_workflow.make_preset(body, _jp_preset_scripts(list_scripts("jp")), preset_id)
+        if index is None:
+            presets.append(result)
+        else:
+            presets[index] = result
+    _workflow.save_presets(presets, path=JP_DATA_DIR / "state" / "workflows.json")
+    return result
+
+
 @app.get("/api/workflows")
-async def api_list_workflows():
+async def api_list_workflows(server: str = ""):
+    if _game_server(server) == "jp":
+        return {"presets": _jp_presets()}
     from .workflow_waits import projection
     return {"presets": [{**preset, "steps": projection(preset, None)} for preset in _workflow.list_presets()]}
 
 
 @app.get("/api/workflows/nodes")
-async def api_workflow_nodes():
+async def api_workflow_nodes(server: str = ""):
     """节点目录：type/label/desc/category/params schema，前端渲染积木选择器用"""
+    if _game_server(server) == "jp":
+        return {"nodes": list(jp_workflow.catalog(_jp_preset_scripts(list_scripts("jp"))))}
     nodes = _workflow.node_catalog()
     from touken.custom_formations import load_formations
     formations = load_formations()
@@ -2802,20 +2835,22 @@ async def api_workflow_nodes():
 
 
 @app.post("/api/workflows")
-async def api_create_workflow(request: Request):
+async def api_create_workflow(request: Request, server: str = ""):
     body = await request.json()
     try:
-        preset = _workflow.create_preset(body)
+        preset = (_edit_jp_preset(body) if _game_server(server) == "jp"
+                  else _workflow.create_preset(body))
     except _workflow.WorkflowError as exc:
         return JSONResponse({"ok": False, "reason": str(exc)}, status_code=400)
     return {"ok": True, "id": preset["id"], "preset": preset}
 
 
 @app.put("/api/workflows/{preset_id}")
-async def api_update_workflow(preset_id: str, request: Request):
+async def api_update_workflow(preset_id: str, request: Request, server: str = ""):
     body = await request.json()
     try:
-        preset = _workflow.update_preset(preset_id, body)
+        preset = (_edit_jp_preset(body, preset_id) if _game_server(server) == "jp"
+                  else _workflow.update_preset(preset_id, body))
     except _workflow.WorkflowError as exc:
         return JSONResponse({"ok": False, "reason": str(exc)}, status_code=400)
     if preset is None:
@@ -2825,9 +2860,10 @@ async def api_update_workflow(preset_id: str, request: Request):
 
 
 @app.delete("/api/workflows/{preset_id}")
-async def api_delete_workflow(preset_id: str):
+async def api_delete_workflow(preset_id: str, server: str = ""):
     try:
-        deleted = _workflow.delete_preset(preset_id)
+        deleted = (_edit_jp_preset(None, preset_id, delete=True) if _game_server(server) == "jp"
+                  else _workflow.delete_preset(preset_id))
     except _workflow.WorkflowError as exc:
         return JSONResponse({"ok": False, "reason": str(exc)}, status_code=400)
     if not deleted:
@@ -2839,14 +2875,18 @@ async def api_delete_workflow(preset_id: str):
 # ── API：执务页常用功能布局（自定义/排序/隐藏）──
 
 @app.get("/api/home-layout")
-async def api_get_home_layout():
+async def api_get_home_layout(server: str = ""):
+    if _game_server(server) == "jp":
+        path = JP_DATA_DIR / "state" / "home_layout.json"
+        layout = _home_layout.load_layout(path=path) if path.exists() else {"order": ["jp-daily"], "hidden": []}
+        return {**layout, "entries": _home_layout.resolve_layout(layout=layout, presets=_jp_presets(), jp=True)}
     layout = _home_layout.load_layout()
     return {"order": layout["order"], "hidden": layout["hidden"],
             "entries": _home_layout.resolve_layout()}
 
 
 @app.put("/api/home-layout")
-async def api_put_home_layout(request: Request):
+async def api_put_home_layout(request: Request, server: str = ""):
     try:
         body = await request.json()
     except Exception:
@@ -2856,6 +2896,9 @@ async def api_put_home_layout(request: Request):
         layout = _home_layout.normalize_layout(body)
     except _home_layout.HomeLayoutError as exc:
         return JSONResponse({"ok": False, "reason": str(exc)}, status_code=400)
+    if _game_server(server) == "jp":
+        _home_layout.save_layout(layout, path=JP_DATA_DIR / "state" / "home_layout.json")
+        return {"ok": True, "entries": _home_layout.resolve_layout(layout=layout, presets=_jp_presets(), jp=True)}
     _home_layout.save_layout(layout)
     return {"ok": True, "entries": _home_layout.resolve_layout()}
 

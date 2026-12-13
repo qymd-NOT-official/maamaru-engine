@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { api } from './api'
+import { api, workflowScript } from './api'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -79,4 +79,28 @@ it('routes JP homepage reads and editable profile/notes to JP only', async () =>
     '/api/honmaru-home/situation/refresh?server=jp', '/api/honmaru-home/profile?server=jp',
     '/api/honmaru-home/notes?server=jp', '/api/honmaru-home/notes/note-id?server=jp',
   ])
+})
+
+
+it('keeps office layout, workflow editing and launch on the selected server', async () => {
+  const fetcher = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) }))
+  vi.stubGlobal('fetch', fetcher)
+  const preset = { id: 'abc', name: '内番', nodes: [{ type: 'jp-duty', params: {} }] }
+  await api.homeLayout('jp')
+  await api.saveHomeLayout(['wf:abc'], [], 'jp')
+  await api.workflows('jp')
+  await api.workflowNodes('jp')
+  await api.createWorkflow(preset, 'jp')
+  await api.updateWorkflow(preset, 'jp')
+  await api.run(workflowScript('jp'), { workflow_id: preset.id }, 'jp')
+  await api.deleteWorkflow(preset.id, 'jp')
+  await api.workflows('cn')
+  const calls = fetcher.mock.calls as unknown as [string, RequestInit][]
+  expect(calls.map(([url]) => url)).toEqual([
+    '/api/home-layout?server=jp', '/api/home-layout?server=jp', '/api/workflows?server=jp',
+    '/api/workflows/nodes?server=jp', '/api/workflows?server=jp', '/api/workflows/abc?server=jp',
+    '/api/scripts/run?server=jp', '/api/workflows/abc?server=jp', '/api/workflows',
+  ])
+  expect(JSON.parse(String(calls[6][1].body))).toEqual({ script: 'jp-workflow', params: { workflow_id: 'abc' } })
+  expect(workflowScript('cn')).toBe('workflow')
 })

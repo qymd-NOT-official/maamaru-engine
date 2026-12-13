@@ -38,6 +38,9 @@ type JpDailySchedule = {
   expedition: JpExpeditionSchedule
 }
 
+const workshopUrl = (path: string, server: string) => server === 'jp' ? path + '?server=jp' : path
+export const workflowScript = (server: string) => server === 'jp' ? 'jp-workflow' : 'workflow'
+
 export const api = {
   inboxWatch: () => request<InboxWatchStatus>('/api/inbox-watch'),
   saveInboxWatch: (settings: InboxWatchSettings) => request<{settings: InboxWatchSettings}>('/api/inbox-watch', {
@@ -148,22 +151,22 @@ export const api = {
   stop: (server = '') => request<{ ok: boolean }>(`/api/scripts/stop${server ? `?server=${server}` : ''}`, { method: 'POST' }),
   stopToday: () => request<{ ok: boolean; message: string }>('/api/today/stop', { method: 'POST' }),
   stopExpeditions: () => request<{ ok: boolean; message: string }>('/api/expedition-stop', { method: 'POST' }),
-  workflows: () => request<{ presets: WorkflowPreset[] }>('/api/workflows'),
+  workflows: (server = '') => request<{ presets: WorkflowPreset[] }>(workshopUrl('/api/workflows', server)),
   cancelWorkflowWait: (id: string) => request<{ ok: boolean }>(`/api/workflows/waits/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   resumeWorkflowBreakpoint: () => request<{ ok: boolean; run_id?: string; reason?: string }>('/api/workflows/breakpoint/resume', { method: 'POST' }),
   dismissWorkflowBreakpoint: () => request<{ ok: boolean }>('/api/workflows/breakpoint', { method: 'DELETE' }),
-  homeLayout: () => request<HomeLayout>('/api/home-layout'),
-  saveHomeLayout: (order: string[], hidden: string[]) => request<{ ok: boolean; entries: HomeLayoutEntry[] }>('/api/home-layout', {
+  homeLayout: (server = '') => request<HomeLayout>(workshopUrl('/api/home-layout', server)),
+  saveHomeLayout: (order: string[], hidden: string[], server = '') => request<{ ok: boolean; entries: HomeLayoutEntry[] }>(workshopUrl('/api/home-layout', server), {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ order, hidden }),
   }),
-  workflowNodes: () => request<{ nodes: WorkflowNodeDef[] }>('/api/workflows/nodes'),
-  createWorkflow: (preset: Omit<WorkflowPreset, 'id'>) => request<{ ok: boolean; id?: string }>('/api/workflows', {
+  workflowNodes: (server = '') => request<{ nodes: WorkflowNodeDef[] }>(workshopUrl('/api/workflows/nodes', server)),
+  createWorkflow: (preset: Omit<WorkflowPreset, 'id'>, server = '') => request<{ ok: boolean; id?: string }>(workshopUrl('/api/workflows', server), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(preset),
   }),
-  updateWorkflow: (preset: WorkflowPreset) => request<{ ok: boolean; preset: WorkflowPreset }>(`/api/workflows/${encodeURIComponent(preset.id)}`, {
+  updateWorkflow: (preset: WorkflowPreset, server = '') => request<{ ok: boolean; preset: WorkflowPreset }>(workshopUrl(`/api/workflows/${encodeURIComponent(preset.id)}`, server), {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(preset),
   }),
-  deleteWorkflow: (id: string) => request<{ ok: boolean }>(`/api/workflows/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  deleteWorkflow: (id: string, server = '') => request<{ ok: boolean }>(workshopUrl(`/api/workflows/${encodeURIComponent(id)}`, server), { method: 'DELETE' }),
   dashboard: () => request<any>('/api/dashboard'),
   dataSummary: (days = 30) => request<any>(`/api/data/summary?days=${days}`),
   swordInventory: () => request<SwordInventoryResponse>('/api/data/sword-inventory/latest'),

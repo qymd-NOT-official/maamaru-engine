@@ -3,7 +3,7 @@ import { applyCompanion } from './companion'
 import { applyScenery } from './scenery'
 import { activityTitle } from './components/report/reportModel'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { api } from './api'
+import { api, workflowScript } from './api'
 import TaskForm from './components/TaskForm.vue'
 import ReportPanel from './components/ReportPanel.vue'
 import LogPanel from './components/LogPanel.vue'
@@ -27,30 +27,25 @@ import SwordArchivePanel from './components/SwordArchivePanel.vue'
 import { appServer } from './server'
 import type { HomeLayoutEntry, ScriptInfo, ScriptParams, WorkflowPreset, WorkflowIdentity } from './types'
 import JpDailySchedule from './components/JpDailySchedule.vue'
-import JpWorkflow from './components/JpWorkflow.vue'
-import { stepProblem, workflowSteps } from './jpWorkflow'
-
-// 日服入口共用首页、仓库、刀剑和外观设置；不启用国服自动执行。
-// 日服「功能 · 执务台」与国服共用同一条管线：清单来自 /api/scripts?server=jp
-// （后端只放行日服脚本），状态轮询与参数保存都带 server=jp，渲染复用通用任务卡，
-// 每加一个日服脚本前端零改动。
 const jpMode = appServer === 'jp'
+const workflowKey = workflowScript(appServer)
+const dailyKey = jpMode ? 'jp-daily' : 'daily'
 const jpScriptKeys = computed(() => {
   if (!jpMode) return []
-  const keys = Object.keys(scripts.value)
+  const keys = Object.keys(scripts.value).filter(key => key !== workflowKey)
   return keys.includes('jp-daily') ? ['jp-daily', ...keys.filter(key => key !== 'jp-daily')] : keys
 })
 
 const scripts = ref<Record<string, ScriptInfo>>({})
 const params = ref<Record<string, ScriptParams>>({})
-const selected = ref('daily')
+const selected = ref(dailyKey)
 const running = ref(false)
 const current = ref<string | null>(null)
 const startingScript = ref<string | null>(null)
 const workflowDraft = ref<WorkflowPreset | null>(null)
 const workflowPanel = ref<{ dirty: boolean; locked: boolean } | null>(null)
 const dailyEntry = ref(0)
-function openDailyWorkflow() { tab.value = 'planning' }
+function openDailyWorkflow() { tab.value = jpMode ? 'tasks' : 'planning' }
 function openExpeditionPlanning() { tab.value = 'planning' }
 function openActivityTask(script: 'hanafuda' | 'raid', loops: number) {
   if (!scripts.value[script]) {
@@ -73,7 +68,7 @@ function viewRunningWorkflow() {
 function workflowStarted(identity: WorkflowIdentity) {
   statusRevision++
   running.value = true
-  current.value = 'workflow'
+  current.value = workflowKey
   runningWorkflow.value = identity
 }
 function workflowSaved(preset: WorkflowPreset) {
@@ -81,6 +76,13 @@ function workflowSaved(preset: WorkflowPreset) {
   if (index < 0) homeWorkflows.value.push(preset)
   else homeWorkflows.value[index] = preset
   homeLayoutEntries.value = homeLayoutEntries.value.map(entry => entry.key === `wf:${preset.id}` ? { ...entry, label: preset.name } : entry)
+}
+function workflowDeleted(id: string) {
+  const key = 'wf:' + id
+  homeWorkflows.value = homeWorkflows.value.filter(item => item.id !== id)
+  homeLayoutEntries.value = homeLayoutEntries.value.filter(entry => entry.key !== key)
+  editOrder.value = editOrder.value.filter(item => item !== key)
+  if (selected.value === key) selected.value = homeEntries.value[0]?.key || ''
 }
 const loading = ref(true)
 const message = ref('')
@@ -132,11 +134,10 @@ const immediateExpedition = ref<{ save: () => Promise<void> } | null>(null)
 const clock = ref(Date.now())
 const logRunning = computed(() => running.value || !!dashboardRun.value?.active)
 const logTaskLabel = computed(() => running.value
-  ? (current.value === 'workflow' ? runningWorkflow.value?.name || '工作流' : scripts.value[current.value || '']?.label || '任务')
+  ? (current.value === workflowKey ? runningWorkflow.value?.name || '工作流' : scripts.value[current.value || '']?.label || '任务')
   : dashboardRun.value?.active ? activityTitle(dashboardRun.value) : '')
 
 const taskIcons: Record<string, string> = {
-  'jp-workflow': 'daily.png',
   // 活动任务也必须使用自己的素材，不能临时借用通用出阵图标后一直漏接。
   daily: 'daily.png', raid: 'raid.png', pumpkin: 'pumpkin.png', edocastle: 'edocastle.png', hanafuda: 'hanafuda.png?v=2', sortie: 'sortie.png', yosari: 'yosari.png', osaka: 'digging.png',
   sakura: 'sakura.png', practice: 'practice.png', expedition: 'expedition.png', smith: 'forge.png',
@@ -148,13 +149,7 @@ const taskIcons: Record<string, string> = {
   'jp-repair': 'repair-tools.png', 'jp-daily': 'daily.png', 'jp-inbox-supplies': 'request-token.png',
 }
 
-const selectedInfo = computed(() => {
-  const info = scripts.value[selected.value]
-  if (!info || selected.value !== 'jp-workflow') return info
-  const steps = workflowSteps(params.value[selected.value]?.nodes)
-  const order = steps.map(step => scripts.value[step.script]?.label || '不可用的任务').join(' → ')
-  return { ...info, desc: order ? info.desc + ' ' + order : '请先在玩法设置中添加步骤。' }
-})
+const selectedInfo = computed(() => scripts.value[selected.value])
 // 常用功能默认清单：后端布局接口不可用时兜底用，顺序与旧版硬编码一致。
 const fallbackHomeOrder = ['daily', 'sortie', 'yosari', 'hyakki', 'kyouka', 'osaka', 'edocastle', 'hanafuda', 'expedition', 'smith', 'pumpkin', 'raid', 'sugar', 'sakura', 'practice', 'snapshot']
 const homeLayoutEntries = ref<HomeLayoutEntry[]>([])
@@ -163,7 +158,7 @@ const homeHiddenList = ref<string[]>([])
 const homeWorkflows = ref<WorkflowPreset[]>([])
 // 活动没开放的脚本从常用功能收起来（后端 /api/scripts 下发，配置页不受影响）
 const eventHidden = ref<string[]>([])
-const homeEntries = computed<HomeLayoutEntry[]>(() => (homeLayoutLoaded.value ? homeLayoutEntries.value : fallbackHomeOrder
+const homeEntries = computed<HomeLayoutEntry[]>(() => (homeLayoutLoaded.value ? homeLayoutEntries.value : (jpMode ? jpScriptKeys.value : fallbackHomeOrder)
   .filter(key => scripts.value[key])
   .map(key => ({ kind: 'script' as const, key, label: scripts.value[key].label })))
   .filter(entry => entry.kind !== 'script' || (scripts.value[entry.key] && !eventHidden.value.includes(entry.key))))
@@ -181,14 +176,24 @@ const editEntries = computed<HomeLayoutEntry[]>(() => editOrder.value.map(key =>
 const eventHiddenLabels = computed(() => eventHidden.value
   .filter(key => scripts.value[key])
   .map(key => scripts.value[key].label))
+function entryRunning(key: string) {
+  return running.value && (current.value === key || (current.value === workflowKey && key === 'wf:' + runningWorkflow.value?.id))
+}
 const homeScriptIndex = computed(() => homeEntries.value.findIndex(entry => entry.key === selected.value))
-async function chooseAdjacentHome(direction: -1 | 1) {
+function chooseAdjacentHome(direction: -1 | 1) {
   const next = homeScriptIndex.value + direction
   if (next < 0 || next >= homeEntries.value.length) return
   selected.value = homeEntries.value[next].key
-  await nextTick()
-  homeFunctionsNav.value?.querySelector<HTMLElement>(`[data-script="${selected.value}"]`)
-    ?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' })
+}
+function revealSelection() {
+  const nav = homeFunctionsNav.value
+  const active = nav?.querySelector<HTMLElement>('button.active')
+  if (!nav || !active) return
+  const box = nav.getBoundingClientRect()
+  const item = active.getBoundingClientRect()
+  const left = item.left < box.left || item.right > box.right ? item.left - box.left + (item.width - box.width) / 2 : 0
+  const top = item.top < box.top ? item.top - box.top : Math.max(0, item.bottom - box.bottom)
+  if (left || top) nav.scrollBy({ left, top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
 }
 // ---- 常用功能自定义（编辑模式：排序、收起、把工作流钉进来）----
 const editingHome = ref(false)
@@ -213,12 +218,15 @@ async function startHomeEdit() {
   editOrder.value = (homeLayoutLoaded.value ? homeLayoutEntries.value : homeEntries.value).map(entry => entry.key)
   editHidden.value = [...homeHiddenList.value]
   try {
-    homeWorkflows.value = (await api.workflows()).presets || []
+    homeWorkflows.value = (await api.workflows(appServer)).presets || []
   } catch (error) {
     message.value = error instanceof Error ? `工作流列表没加载出来：${error.message}` : '工作流列表没加载出来，只能调整现有功能'
   }
 }
-function finishHomeEdit() { editingHome.value = false }
+function finishHomeEdit() {
+  editingHome.value = false
+  if (homeScriptIndex.value < 0) selected.value = homeEntries.value[0]?.key || ''
+}
 async function applyHomeEdit(mutate: () => void) {
   if (savingHomeLayout.value) return
   const prevOrder = [...editOrder.value]
@@ -226,7 +234,7 @@ async function applyHomeEdit(mutate: () => void) {
   mutate()
   savingHomeLayout.value = true
   try {
-    const result = await api.saveHomeLayout(editOrder.value, editHidden.value)
+    const result = await api.saveHomeLayout(editOrder.value, editHidden.value, appServer)
     homeLayoutEntries.value = result.entries || []
     homeLayoutLoaded.value = true
     homeHiddenList.value = [...editHidden.value]
@@ -291,7 +299,7 @@ async function startWorkflow(preset: WorkflowIdentity) {
   startingWorkflow.value = true
   statusRevision++
   try {
-    const result = await api.run('workflow', { workflow_id: preset.id })
+    const result = await api.run(workflowKey, { workflow_id: preset.id }, appServer)
     if (!result.ok) throw new Error('这条流程没有启动，请重试')
     workflowStarted(result.workflow || preset)
     message.value = `「${runningWorkflow.value!.name}」已开始`
@@ -341,7 +349,7 @@ const dailyPumpkinTargets = computed({
 })
 
 const stagePlace = computed(() => {
-  if (jpMode) return '日服账房'
+  if (jpMode) return '日服本丸'
   if (ledgerMode.value) return '本丸账房'
   if (!dashboardRun.value?.active) return '本丸庭院'
   const script = String(dashboardRun.value.script || '')
@@ -350,10 +358,10 @@ const stagePlace = computed(() => {
   if (/(出阵|合战|异去|演练|远征|联队|南瓜|刷花|换队长|派遣|花牌|秘宝|强化训练)/.test(step) || ['raid', 'pumpkin', 'sortie', 'yosari', 'hyakki', 'kyouka', 'sakura', 'practice', 'expedition', 'dispatch', 'osaka', 'hanafuda'].includes(script)) return '出阵之路'
   return '本丸庭院'
 })
-const stageActive = computed(() => !jpMode && !ledgerMode.value && (running.value || Boolean(dashboardRun.value?.active)))
-const stageFlavor = computed(() => jpMode ? '日服本丸' : ledgerMode.value ? '今天只算账' : dashboardRun.value?.active ? (dashboardRun.value.flavor || '正在本丸干活🔧') : '本丸待命')
+const stageActive = computed(() => !ledgerMode.value && (running.value || Boolean(dashboardRun.value?.active)))
+const stageFlavor = computed(() => jpMode ? (running.value ? '正在本丸干活🔧' : '本丸待命') : ledgerMode.value ? '今天只算账' : dashboardRun.value?.active ? (dashboardRun.value.flavor || '正在本丸干活🔧') : '本丸待命')
 const stageSub = computed(() => {
-  if (jpMode) return '独立家底 · 自动更新'
+  if (jpMode) return logTaskLabel.value || '庭院无事'
   if (ledgerMode.value) return '不连接游戏 · 手动记录与规划'
   if (!dashboardRun.value?.active) return '庭院无事'
   const label = activityTitle(dashboardRun.value)
@@ -392,27 +400,7 @@ function migrateParams(script: string, value: ScriptParams): ScriptParams {
 async function load() {
   loading.value = true
   try {
-    // 日服入口：脚本清单/状态/参数全走 server=jp 的同一条管线，落点在我的本丸。
-    if (jpMode) {
-      const [scriptData, saved] = await Promise.all([api.scripts('jp'), api.settings('jp')])
-      theme.value = saved.theme === 'pixel' ? 'pixel' : 'washi'
-      applyTheme()
-      applyBackdrop(saved.backdrop)
-      applyScenery(saved.scenery)
-      applyCompanion(saved.companion)
-      tab.value = 'home'
-      scripts.value = scriptData.scripts || {}
-      running.value = !!scriptData.running
-      current.value = scriptData.current || null
-      params.value = Object.fromEntries(Object.entries(scripts.value).map(([key, info]) => [
-        key,
-        { ...defaults(info), ...(saved.params?.[key] || {}) },
-      ]))
-      if (!scripts.value[selected.value]) selected.value = jpScriptKeys.value[0] || ''
-      return
-    }
-    const mode = await api.appMode()
-    ledgerMode.value = mode.mode === 'ledger'
+    ledgerMode.value = !jpMode && (await api.appMode()).mode === 'ledger'
     if (ledgerMode.value) {
       const saved = await api.settings()
       theme.value = saved.theme === 'pixel' ? 'pixel' : 'washi'
@@ -422,7 +410,7 @@ async function load() {
       params.value = {}
       return
     }
-    const [scriptData, saved] = await Promise.all([api.scripts(), api.settings()])
+    const [scriptData, saved] = await Promise.all([api.scripts(appServer), api.settings(appServer)])
     scripts.value = scriptData.scripts
     running.value = scriptData.running
     current.value = scriptData.current
@@ -435,18 +423,20 @@ async function load() {
     applyCompanion(saved.companion)
     params.value = Object.fromEntries(Object.entries(scriptData.scripts).map(([key, info]) => [
       key,
-      { ...defaults(info), ...migrateParams(key, saved.params?.[key] || {}) },
+      { ...defaults(info), ...(jpMode ? saved.params?.[key] : migrateParams(key, saved.params?.[key] || {})) },
     ]))
     if (!scripts.value[selected.value] && !selected.value.startsWith('wf:')) selected.value = Object.keys(scripts.value)[0] || ''
     // 常用功能布局与工作流预设：布局接口不可用时回落默认清单，不影响其余加载。
     try {
-      const [layout, workflowData] = await Promise.all([api.homeLayout(), api.workflows()])
+      const [layout, workflowData] = await Promise.all([api.homeLayout(appServer), api.workflows(appServer)])
       homeLayoutEntries.value = layout.entries || []
       homeHiddenList.value = layout.hidden || []
       homeLayoutLoaded.value = true
       homeWorkflows.value = workflowData.presets || []
+      if (homeScriptIndex.value < 0) selected.value = homeEntries.value[0]?.key || ''
     } catch (_) { /* 兜底走 fallbackHomeOrder */ }
     // 开发工具只在开发版放开；账房模式在上面早已 return，双层保险。
+    if (jpMode) return
     try { devToolsEnabled.value = (await api.templateLabStatus()).enabled } catch { devToolsEnabled.value = false }
   } catch (error) {
     message.value = error instanceof Error ? error.message : '面板加载失败'
@@ -504,7 +494,7 @@ async function pollStatus() {
     if (stopping.value && !state.running) stopping.value = false
     running.value = state.running
     current.value = state.running ? state.current : null
-    if (!state.running || state.current !== 'workflow') runningWorkflow.value = null
+    if (!state.running || state.current !== workflowKey) runningWorkflow.value = null
     else if ('workflow' in state) runningWorkflow.value = state.workflow || null
     if (state.event_hidden) eventHidden.value = state.event_hidden
     if (wasRunning && !state.running) message.value = '任务已结束'
@@ -562,15 +552,6 @@ async function save() {
 
 async function runScript(scriptKey: string) {
   if (running.value || stopping.value || startingScript.value) return
-  if (scriptKey === 'jp-workflow') {
-    const steps = workflowSteps(params.value[scriptKey]?.nodes)
-    const problem = steps.map(step => stepProblem(step, scripts.value)).find(Boolean)
-    if (!steps.length || problem) {
-      tab.value = 'tasks'
-      message.value = problem || '请先添加步骤'
-      return
-    }
-  }
   const info = scripts.value[scriptKey]
   if (!info) {
     message.value = '这个任务目前不能启动'
@@ -631,6 +612,9 @@ onMounted(async () => {
   }
 })
 onBeforeUnmount(() => { window.clearInterval(pollTimer); window.clearTimeout(toastTimer); window.removeEventListener('scroll', onWindowScroll); window.removeEventListener('maamaru:scheduler-warning', onSchedulerWarning); window.removeEventListener('pywebviewready', detectLauncherBridge) })
+watch([homeFunctionsNav, editingHome, selected], () => {
+  if (tab.value === 'office' && !editingHome.value) revealSelection()
+}, { flush: 'post' })
 watch(selected, async () => {
   await nextTick()
   contentEl.value?.scrollTo({ top: 0 })
@@ -639,6 +623,7 @@ watch(selected, async () => {
   contentEl.value?.closest<HTMLElement>('.tasks-frame')?.scrollTo({ top: 0 })
 })
 watch(tab, value => {
+  if (value === 'tasks' && selected.value.startsWith('wf:')) selected.value = jpMode ? 'jp-daily' : 'sortie'
   stageCollapsed.value = value === 'planning' && !!raidRecoveryRunId.value
   if (stageCollapsed.value) stageCollapseLockedUntil = Date.now() + 260
   if (value === 'office' || value === 'tasks' || value === 'workflow' || value === 'devtools') lastWorkshopTab.value = value
@@ -680,7 +665,7 @@ watch(tab, value => {
         </template>
       </nav>
       <div class="top-status">
-        <i :class="{ running: stageActive }"></i><span>{{ jpMode ? '日服模式' : ledgerMode ? '纯净模式' : stageActive ? '执务中' : '待命中' }}</span>
+        <i :class="{ running: stageActive }"></i><span>{{ ledgerMode ? '纯净模式' : stageActive ? '执务中' : '待命中' }}</span>
         <NotificationCenter v-if="!ledgerMode && !jpMode" @open-entry="openIncidentEntry" />
         <button v-if="launcherAvailable" class="launcher-return" type="button" title="返回启动器，不会停止正在运行的任务" :disabled="returningToLauncher" @click="returnToLauncher">{{ returningToLauncher ? '正在返回…' : '返回启动器' }}</button>
         <button class="theme-button" :title="theme === 'washi' ? '切换像素主题' : '切换和纸主题'" :aria-label="theme === 'washi' ? '切换像素主题' : '切换和纸主题'" @click="toggleTheme"></button>
@@ -688,10 +673,10 @@ watch(tab, value => {
       </div>
     </header>
     <nav v-if="!ledgerMode && workshopActive" class="workshop-nav" aria-label="功能">
-      <div class="workshop-title"><strong>功能</strong><small>{{ jpMode ? '日服任务清单，需要时再调玩法' : '看实况、搭流程，需要时再调玩法' }}</small></div>
+      <div class="workshop-title"><strong>功能</strong><small>看实况、搭流程，需要时再调玩法</small></div>
       <div class="workshop-tabs">
         <button type="button" :class="{ active: tab === 'office' }" @click="openWorkshopTab('office')">执务台</button>
-        <button v-if="!jpMode" type="button" :class="{ active: tab === 'workflow' }" @click="openWorkshopTab('workflow')">流程搭建</button>
+        <button type="button" :class="{ active: tab === 'workflow' }" @click="openWorkshopTab('workflow')">流程搭建</button>
         <button type="button" :class="{ active: tab === 'tasks' }" @click="selected === 'daily' && (selected = 'sortie'); openWorkshopTab('tasks')">玩法设置</button>
         <button v-if="!jpMode && devToolsEnabled" type="button" :class="{ active: tab === 'devtools' }" @click="openWorkshopTab('devtools')">开发工具</button>
       </div>
@@ -779,7 +764,7 @@ watch(tab, value => {
       </section>
     </MaamaruFrame>
     <MaamaruFrame v-else-if="!loading && tab === 'home'" variant="single" page-class="single-layout personal-home-page"><HonmaruHome :server="appServer" :activity="jpMode ? null : dashboardRun" :busy="jpMode ? false : running" @office="tab = 'office'" @report="tab = 'report'" @records="reportEntry = 'records'; tab = 'report'" @planning="tab = 'planning'" @resume-raid="openRaidRecovery" /></MaamaruFrame>
-    <MaamaruFrame v-else-if="!loading && tab === 'office' && !jpMode" variant="overview" page-class="overview-layout" @scroll="onStageScroll">
+    <MaamaruFrame v-else-if="!loading && tab === 'office'" variant="overview" page-class="overview-layout" @scroll="onStageScroll">
       <aside class="home-functions" :class="{ editing: editingHome }">
         <div class="home-functions-head">
           <h2>常用功能</h2>
@@ -810,10 +795,10 @@ watch(tab, value => {
               v-for="entry in homeEntries"
               :key="entry.key"
               :data-script="entry.key"
-              :class="{ active: selected === entry.key, running: running && current === entry.key }"
+              :class="{ active: selected === entry.key, running: entryRunning(entry.key) }"
               @click="selected = entry.key"
             >
-              <span><img class="task-menu-icon" :src="taskIcon(entry.kind === 'workflow' ? 'workflow' : entry.key)" alt="">{{ entry.label }}</span><small v-if="running && current === entry.key">运行中</small>
+              <span><img class="task-menu-icon" :src="taskIcon(entry.kind === 'workflow' ? 'workflow' : entry.key)" alt="">{{ entry.label }}</span><small v-if="entryRunning(entry.key)">运行中</small>
             </button>
           </template>
         </nav>
@@ -836,12 +821,17 @@ watch(tab, value => {
         <p v-if="eventHiddenLabels.length" class="home-functions-hidden-note">{{ eventHiddenLabels.join('、') }} 未开放，先收起来了</p>
       </aside>
       <section class="home-center">
-        <div v-if="running && current === 'workflow'" class="workflow-live-bar"><strong>{{ stopping ? "正在停止…" : workflowRunningLabel }}</strong><button type="button" class="secondary" @click="viewRunningWorkflow">查看流程</button><button type="button" class="danger" :disabled="stopping" @click="stop">{{ stopping ? '正在停止…' : '停止工作流' }}</button></div>
-        <div v-if="selectedWorkflow && !(running && current === 'workflow')" class="workflow-live-bar"><strong>「{{ selectedWorkflow.name }}」 · {{ selectedWorkflow.nodes.length }} 块积木</strong><button type="button" class="secondary" @click="selectedWorkflow && openWorkflowPreset(selectedWorkflow.id)">调整</button><button type="button" class="primary" :disabled="running || stopping || startingWorkflow" @click="runSelectedWorkflow">跑这条</button></div>
-        <div v-else-if="selected.startsWith('wf:') && !(running && current === 'workflow')" class="workflow-live-bar"><strong>这条工作流已经被删啦，去「自定义」里收拾一下常用功能吧</strong></div>
-        <div v-if="selected === 'daily' && !(running && current === 'workflow')" class="workflow-live-bar"><strong>今日安排 · 一键日课</strong><button type="button" class="secondary" @click="openDailyWorkflow">调整日课安排</button><button type="button" class="primary" :disabled="running || stopping || startingWorkflow" @click="run">执行今日安排</button></div>
+        <div v-if="running && current === workflowKey" class="workflow-live-bar"><strong>{{ stopping ? "正在停止…" : workflowRunningLabel }}</strong><button type="button" class="secondary" @click="viewRunningWorkflow">查看流程</button><button type="button" class="danger" :disabled="stopping" @click="stop">{{ stopping ? '正在停止…' : '停止工作流' }}</button></div>
+        <div v-if="selectedWorkflow && !(running && current === workflowKey)" class="workflow-live-bar"><strong>「{{ selectedWorkflow.name }}」 · {{ selectedWorkflow.nodes.length }} 块积木</strong><button type="button" class="secondary" @click="selectedWorkflow && openWorkflowPreset(selectedWorkflow.id)">调整</button><button type="button" class="primary" :disabled="running || stopping || startingWorkflow" @click="runSelectedWorkflow">跑这条</button></div>
+        <div v-else-if="selected.startsWith('wf:') && !(running && current === workflowKey)" class="workflow-live-bar"><strong>这条工作流已经被删啦，去「自定义」里收拾一下常用功能吧</strong></div>
+        <div v-if="selected === dailyKey && !(running && current === workflowKey)" class="workflow-live-bar">
+          <strong>今日安排 · 一键日课</strong>
+          <button type="button" class="secondary" @click="openDailyWorkflow">调整日课安排</button>
+          <button v-if="running && current === dailyKey" type="button" class="danger" :disabled="stopping" @click="stop">{{ stopping ? '正在停止…' : '停止日课' }}</button>
+          <button v-else type="button" class="primary" :disabled="running || stopping || startingWorkflow || !!startingScript" @click="run">执行今日安排</button>
+        </div>
         <OverviewTaskCard
-          v-if="selectedInfo && selected !== 'daily' && !(running && current === 'workflow')"
+          v-if="selectedInfo && selected !== dailyKey && !(running && current === workflowKey)"
           :info="selectedInfo"
           :icon-src="taskIcon(selected)"
           :params="params[selected] || {}"
@@ -853,13 +843,13 @@ watch(tab, value => {
           @stop="stop"
           @configure="selected === 'inbox_scan' ? openInboxSettings() : (tab = 'tasks')"
         />
-        <LogPanel :running="logRunning" :stopping="stopping" :task-label="logTaskLabel" />
+        <LogPanel :running="logRunning" :stopping="stopping" :task-label="logTaskLabel" :only-script="jpMode ? current || (selectedWorkflow ? workflowKey : selected) : ''" />
         <p v-if="message" class="toast" role="status" @click="message = ''">{{ message }}</p>
       </section>
     </MaamaruFrame>
-    <MaamaruFrame v-else-if="!loading && jpMode && (tab === 'office' || tab === 'tasks')" :variant="tab === 'office' ? 'overview' : 'tasks'" :page-class="tab === 'office' ? 'overview-layout' : 'layout'" @scroll="onStageScroll">
-      <aside :class="tab === 'office' ? 'home-functions' : 'sidebar'">
-        <div class="home-functions-head"><h2>{{ tab === 'office' ? '常用功能' : '玩法设置' }}</h2></div>
+    <MaamaruFrame v-else-if="!loading && jpMode && tab === 'tasks'" variant="tasks" page-class="layout" @scroll="onStageScroll">
+      <aside class="sidebar">
+        <div class="home-functions-head"><h2>玩法设置</h2></div>
         <nav>
           <SideNavItem v-for="key in jpScriptKeys" :key="key" :active="selected === key" :running="running && current === key" @click="selected = key">
             <span><img class="task-menu-icon" :src="taskIcon(key)" alt="">{{ scripts[key]?.label || key }}</span><small v-if="running && current === key">运行中</small>
@@ -867,36 +857,9 @@ watch(tab, value => {
         </nav>
         <p v-if="!jpScriptKeys.length" class="home-functions-hidden-note">日服任务还没备好，稍后再来看看</p>
       </aside>
-      <section v-if="tab === 'office'" class="home-center">
-        <OverviewTaskCard
-          v-if="selectedInfo"
-          :info="selectedInfo"
-          :icon-src="taskIcon(selected)"
-          :params="params[selected] || {}"
-          :running="running && current === selected"
-          :busy="running"
-          @run="runScript(selected)"
-          @stop="stop"
-          @configure="tab = 'tasks'"
-        />
-        <!-- 日志面板跟着当前任务走：运行中只报正在跑的那支，空闲时报选中任务的动静。 -->
-        <LogPanel :running="logRunning" :stopping="stopping" :task-label="logTaskLabel" :only-script="current || selected" />
-        <p v-if="message" class="toast" role="status" @click="message = ''">{{ message }}</p>
-      </section>
-      <section v-else ref="contentEl" class="content">
-        <JpWorkflow
-          v-if="selected === 'jp-workflow' && selectedInfo"
-          :scripts="scripts"
-          :model-value="params[selected] || {}"
-          :running="running && current === selected"
-          :busy="running || !!startingScript || stopping"
-          @update:model-value="params[selected] = $event"
-          @save="save"
-          @run="runScript(selected)"
-          @stop="stop"
-        />
+      <section ref="contentEl" class="content">
         <TaskForm
-          v-else-if="selectedInfo"
+          v-if="selectedInfo"
           :script-key="selected"
           :info="selectedInfo"
           :model-value="params[selected] || {}"
@@ -928,7 +891,7 @@ watch(tab, value => {
     <!-- 开发工具（模板/流程工坊）：框选、命名都是未保存草稿，切走后保留组件，回来继续。 -->
     <MaamaruFrame v-if="!loading && devToolsEnabled && (tab === 'devtools' || devtoolsMounted)" v-show="tab === 'devtools'" variant="single" page-class="single-layout devtools-page" @scroll="onStageScroll"><DevToolsPanel /></MaamaruFrame>
     <!-- Keep the editor mounted after first use, including in-flight saves and scroll position. -->
-    <MaamaruFrame v-if="!loading && (tab === 'workflow' || workflowDraft)" v-show="tab === 'workflow'" variant="single" page-class="single-layout workflow-page" @scroll="onStageScroll"><WorkflowPanel ref="workflowPanel" v-model:draft="workflowDraft" :daily-entry="dailyEntry" :preset-jump="presetJump" :active="tab === 'workflow'" :running="running" :current="current" :stopping="stopping" :busy="startingWorkflow" :running-workflow="runningWorkflow" @started="workflowStarted" @saved="workflowSaved" @stop="stop" @office="tab = 'office'" /><p v-if="message" class="toast" @click="message = ''">{{ message }}</p></MaamaruFrame>
+    <MaamaruFrame v-if="!loading && (tab === 'workflow' || workflowDraft)" v-show="tab === 'workflow'" variant="single" page-class="single-layout workflow-page" @scroll="onStageScroll"><WorkflowPanel ref="workflowPanel" v-model:draft="workflowDraft" :daily-entry="dailyEntry" :preset-jump="presetJump" :active="tab === 'workflow'" :running="running" :current="current" :stopping="stopping" :busy="startingWorkflow" :running-workflow="runningWorkflow" @started="workflowStarted" @saved="workflowSaved" @deleted="workflowDeleted" @stop="stop" @office="tab = 'office'" /><p v-if="message" class="toast" @click="message = ''">{{ message }}</p></MaamaruFrame>
     <div v-if="!ledgerMode && !jpMode && schedulerWarning" class="scheduler-warning"><strong>远征即将接管游戏</strong><span>{{ schedulerWarning }}</span><button @click="pauseScheduler">先别动游戏</button></div>
     <SwordListDrawer
       :open="advancedDrawer === 'pumpkin'"

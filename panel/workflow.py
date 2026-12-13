@@ -410,9 +410,9 @@ def list_presets():
     return ([daily] if daily else []) + [p for p in presets if p.get("id") != DAILY_PRESET_ID]
 
 
-def load_presets() -> list[dict]:
+def load_presets(*, path: Path | None = None) -> list[dict]:
     """读预设；坏文件备份后重置为空，绝不让面板崩。"""
-    path = _presets_path()
+    path = path or _presets_path()
     if not path.exists():
         return []
     try:
@@ -430,8 +430,8 @@ def load_presets() -> list[dict]:
     return [present_preset(p) for p in data["presets"] if isinstance(p, dict)]
 
 
-def save_presets(presets: list[dict]):
-    path = _presets_path()
+def save_presets(presets: list[dict], *, path: Path | None = None):
+    path = path or _presets_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     # 保存前保留旧结构，替换失败时原文件仍在；旧版迁移不会丢失原始顺序。
     if path.exists():
