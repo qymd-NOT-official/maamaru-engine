@@ -1796,7 +1796,13 @@ _JP_FORGE_ACTION = {
     "key": "action", "type": "select", "label": "锻刀操作", "default": "preview",
     "options": [["preview", "只预览，不收刀、不点火"], ["collect", "只收已完成的单锻"],
                 ["start", "收已完成的单锻并点火（消耗资源）"]],
-    "help": "不动计时中的炉位，不用御札。刀位不足就停，不自动刀解或习合。"
+    "help": "不动计时中的炉位，不用御札。收刀和开炉都按下方刀位设置处理。"
+}
+_JP_FORGE_CAPACITY = {
+    "key": "capacity_action", "type": "select", "label": "刀位不足时", "default": "stop",
+    "options": [["stop", "停下等我"], ["dismantle", "按白名单刀解"], ["sugar", "习合现有重刀"]],
+    "help": "收刀或开炉前只腾所缺刀位，操作不可撤销。习合不限刀解白名单，也可能使用稀有重刀。"
+            "不动目标名单和本次新刀，不收邮箱。只预览时会核对首个候选，不消耗刀剑。",
 }
 _JP_FORGE_TARGETS = [
     {"key": "watch_names", "type": "text", "label": "目标刀剑", "swords": True,
@@ -1819,6 +1825,7 @@ def _jp_forge_field(field, mode=None):
 register_script("jp-forge", "日服锻刀", "普通配方。先收已完成的单锻，再按空炉和刀位开炉，不等待。",
                 _build_jp_forge, hidden=True, server="jp", params=[
                     _JP_FORGE_ACTION,
+                    _JP_FORGE_CAPACITY,
                     *_JP_FORGE_TARGETS,
                     _jp_forge_field({"key": "mode", "type": "select", "label": "锻刀方式",
                                      "default": "single", "options": [["single", "单锻"], ["ten", "十连锻刀"]]}),
@@ -1946,6 +1953,8 @@ register_script("jp-daily", "日服一键日课",
                                "help": "按本地自然日扣除已同步的开炉数量。没有空炉就收工。"},
                               {"key": "forge_speedup", "type": "toggle", "label": "锻刀使用加速符",
                                "default": False}, *_JP_RECIPE]],
+                        {**_JP_FORGE_CAPACITY, "key": "forge_capacity_action",
+                         "visibleWhen": {"key": "steps", "includes": "锻刀"}},
                         *[{**field, "key": "forge_" + field["key"],
                            "visibleWhen": {"key": "steps", "includes": "锻刀"},
                            "help": field["help"] + (" 日课当天已经锻出目标就不再开炉。"

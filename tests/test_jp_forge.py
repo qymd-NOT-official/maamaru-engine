@@ -299,3 +299,147 @@ def test_target_collection_bad_receipt_aborts(monkeypatch, store):
     monkeypatch.setattr(f, 'receipt', lambda *_: {'payload': {'slot_no': 1, 'count': 1, 'swords': []}})
     with pytest.raises(f.SallyStop, match='结果不完整'):
         f.collect(Mock(), store, room(), 1)
+
+
+def test_cleanup_defaults_and_daily(monkeypatch):
+    assert f.order({}).capacity_action == 'stop'
+    with pytest.raises(f.FlowAborted):
+        f.order(dict(capacity_action=True))
+    monkeypatch.setattr(jp_daily, '_home', Mock())
+    monkeypatch.setattr(jp_daily, '_record', Mock())
+    dispatch = Mock(return_value=[])
+    list(jp_daily.run(None, dict(steps=['锻刀'], forge_capacity_action='sugar'), dispatch))
+    assert f.order(dispatch.call_args.args[2], daily=True).capacity_action == 'sugar'
+
+
+def test_shortage_counts_ready_once_and_reserves_running(monkeypatch):
+    job = f.order(dict(mode='ten', action='start', capacity_action='dismantle'))
+    busy = room(**{'1': {'multiple': []}})
+    monkeypatch.setattr(f, 'capacity', lambda im, _: im)
+    assert f.shortage(0, busy, job, [1], [], 0) == 1
+    assert f.shortage(1, busy, job, [1], [], 0) == 0
+    assert f.shortage(9, busy, job, [], [2], 1) == 2
+    assert f.shortage(9, busy, job, [], [], 1) == 0
+    assert f.shortage(9, busy, job, [], [2], 0) == 0
+    busy['resource']['bill'] = 8
+    assert f.shortage(9, busy, job, [], [2], 1) == 0
+    job = f.order(dict(action='collect', capacity_action='sugar'))
+    assert f.shortage(0, room(), job, [], [2], 1) == 0
+
+
+@pytest.fixture
+def cleanup(monkeypatch, watched):
+    from unittest.mock import MagicMock
+    monkeypatch.setattr(f.jp_party, 'PartyWatch', MagicMock())
+    monkeypatch.setattr(f.jp_formation_preset, '_refresh', lambda *_: {})
+    monkeypatch.setattr(f, 'original_members', lambda *_: {'11'})
+    monkeypatch.setattr(f, 'capacity', lambda im, state: 150 - state['held'])
+    monkeypatch.setattr(f, 'space', lambda im, state: max(0, 150-state['held']-f.reserved(state)))
+    monkeypatch.setattr(f, '_clear_one', watched.clear)
+    watched.clear.return_value = '已核对'
+    return watched
+
+
+@pytest.mark.parametrize('method', ['dismantle', 'sugar'])
+def test_full_collect_one_only(store, cleanup, method):
+    full = dict(room(**{'1': {'multiple': []}}), held=150)
+    cleanup.enter.side_effect = [full, dict(full, held=149), dict(room(), held=150)]
+    cleanup.ready.side_effect = lambda im, state: [1] if state['slots'] else []
+    cleanup.collect.return_value = f._targets('加州清光')[0]
+    job = f.order(dict(action='collect', capacity_action=method))
+    assert '收刀 1 振' in list(f.execute(Mock(), store, job))[-1]
+    cleanup.clear.assert_called_once()
+    cleanup.collect.assert_called_once()
+    cleanup.start.assert_not_called()
+
+
+def test_no_retry_when_capacity_did_not_change(store, cleanup):
+    cleanup.enter.return_value = dict(room(), held=150)
+    job = f.order(dict(action='start', capacity_action='dismantle'))
+    with pytest.raises(f.SallyStop, match='未确认单独腾出'):
+        list(f.execute(Mock(), store, job))
+    cleanup.clear.assert_called_once()
+    cleanup.start.assert_not_called()
+
+
+def test_ten_frees_only_shortfall(store, cleanup):
+    cleanup.enter.side_effect = [dict(room(), held=n) for n in (142, 141, 140)] + [
+        dict(room(**{'1': {'multiple': [1]}}), held=140)]
+    job = f.order(dict(action='start', mode='ten', capacity_action='sugar'))
+    list(f.execute(Mock(), store, job))
+    assert [call.args[-1] for call in cleanup.clear.call_args_list] == [2, 1]
+    cleanup.start.assert_called_once()
+
+
+def test_cleanup_protects_targets_and_later_arrivals(monkeypatch, store, tmp_path):
+    from copy import deepcopy
+    row = dict(serial_id=11, sword_id=31, protect=0, status=0, role_id=0, evol_num=0,
+               level=1, ranbu_level=1, exp=0, ranbu_exp=0, hp=30, hp_max=30,
+               horse_serial_id=None, item_id=None, artifact_serial_id1=None,
+               artifact_serial_id2=None, **{f'equip_serial_id{i}': None for i in range(1, 5)})
+    data = {'party': {'1': {'slot': {'1': {'serial_id': 12}}}},
+            'sword': {'11': row, '12': dict(row, serial_id=12, protect=1, level=22)}}
+    cfg = tmp_path / 'cfg.json'
+    cfg.write_text(json.dumps({'dismantle': {'whitelist': ['平野藤四郎']}}))
+    monkeypatch.setattr(f.jp_dismantle, 'STATE', tmp_path / 'state')
+    monkeypatch.setattr(f.jp_formation_preset, '_refresh', lambda *_: deepcopy(data))
+    nav = Mock()
+    for action in ('dismantle', 'sugar'):
+        job = f.order(dict(action='start', capacity_action=action))
+        for allowed in (f.original_members(data, f._targets('平野藤四郎')), {'12'}):
+            with pytest.raises(f.SallyStop, match='还需'):
+                f._clear_one(nav, None, store, job, cfg, allowed, 2, 1)
+    nav.device.click.assert_not_called()
+
+
+def test_cleanup_distinguishes_previous_completion_from_uncertain(store, monkeypatch, tmp_path):
+    monkeypatch.setattr(f.jp_dismantle, 'STATE', tmp_path / 'state')
+    store.record_event('dismantle.completed', {})
+    assert f._progress(store, 'dismantle')[0]
+    f.jp_dismantle.remember('pending', 'test')
+    with pytest.raises(f.SallyStop):
+        f._progress(store, 'dismantle')
+    store.record_event('union.pending', {})
+    with pytest.raises(f.SallyStop):
+        f._progress(store, 'union')
+    store.record_event('union.verified', {})
+    assert f._progress(store, 'union')[1]
+
+
+def test_impossible_capacity_is_not_a_cleanup_trigger(monkeypatch):
+    monkeypatch.setattr(f, 'matches', lambda *_: True)
+    monkeypatch.setattr(f.jp_ocr, 'read', lambda *_: [('150/100', .999)])
+    with pytest.raises(f.SallyStop, match='刀位上限'):
+        f.capacity(Mock(), {'held': 150})
+
+
+def test_forge_cleanup_preview_no_collect_or_start(store, cleanup):
+    cleanup.enter.return_value = dict(room(), held=150)
+    job = f.order(dict(capacity_action='dismantle'))
+    list(f.execute(Mock(), store, job))
+    assert cleanup.clear.call_args.args[3].action == 'preview'
+    cleanup.clear.assert_called_once()
+    cleanup.collect.assert_not_called()
+    cleanup.start.assert_not_called()
+
+
+def test_forge_dismantle_confirm_requires_fresh_progress(store, monkeypatch, tmp_path):
+    from PIL import Image
+    d = f.jp_dismantle
+    monkeypatch.setattr(d, 'STATE', tmp_path / 'state')
+    monkeypatch.setattr(d, 'label', lambda *_: True)
+    monkeypatch.setattr(d.time, 'sleep', lambda _: None)
+    nav = Mock()
+    nav.device.screenshot.return_value = Image.new('RGB', (1508, 1003))
+    def stale():
+        raise f.SallyStop('记录变化')
+    with pytest.raises(f.SallyStop, match='记录变化'):
+        d.confirm_one(nav, '前田藤四郎', forge_check=stale)
+    nav.device.click.assert_not_called()
+    assert not d.STATE.exists()
+
+
+def test_whitelist_does_not_expand_partial_names(tmp_path):
+    cfg = tmp_path / 'test.json'
+    cfg.write_text(json.dumps({'dismantle': {'whitelist': ['藤四郎', '平野藤四郎']}}))
+    assert f.jp_dismantle.whitelist(cfg) == {f._targets('平野藤四郎')[0]}

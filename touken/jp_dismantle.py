@@ -26,9 +26,11 @@ def whitelist(config_path):
         raise SallyStop('刀解白名单为空，未选刀')
     result = set()
     for name in names:
-        found = sword_db.find_by_name(name, fuzzy=False) if isinstance(name, str) else None
-        if found:
-            result.add(found[0])
+        if isinstance(name, str) and name.strip():
+            matches = [key for key, info in sword_db.all_swords().items()
+                       if name.strip() in (info['name'], info.get('name_zh'))]
+            if len(matches) == 1:
+                result.add(matches[0])
     return result
 
 
@@ -177,7 +179,7 @@ def open_confirmation(nav, name, y):
     nav.device.click(Point(1355, 762))
 
 
-def confirm_one(nav, name):
+def confirm_one(nav, name, *, forge_check=None):
     # 2026-12-13 日服运行帧 1508×1003。复核弹窗内唯一一张卡，不沿用列表坐标。
     for _ in range(2):
         time.sleep(.5)
@@ -190,7 +192,9 @@ def confirm_one(nav, name):
                 and label(image, (443, 345, 529, 369), 'Lv.1', .89)
                 and label(image, (790, 729, 1012, 798), 'はい', .97)):
             raise SallyStop('刀解弹窗未确认唯一目标，未点确认')
-    if done_today():
+    if forge_check is not None:
+        forge_check()
+    elif done_today():
         raise SallyStop('今天已经刀解过，未点确认')
     remember('pending', name)
     nav.device.click(Point(904, 763))
@@ -202,6 +206,12 @@ def remember(status, name):
     temp.write_text(json.dumps(dict(date=time.strftime('%Y-%m-%d'), status=status, name=name),
                                ensure_ascii=False), encoding='utf-8')
     temp.replace(STATE)
+
+
+def check_forge_progress():
+    # 锻刀按缺口逐振清理，不受日课一振的数量限制。上一振不确定时仍然禁止重试。
+    if STATE.exists() and json.loads(STATE.read_text('utf-8')).get('status') != 'done':
+        raise SallyStop('上一振刀解结果未确认，停止腾刀位')
 
 
 def done_today():
@@ -237,13 +247,17 @@ def execute(nav, watch, config_path, preview):
         if not preview:
             raise SallyStop('没有符合条件的白名单重刀，未刀解')
         return '没有符合条件的白名单重刀'
+    return dismantle_one(nav, watch, config_path, preview, data, choices)
+
+
+def dismantle_one(nav, watch, config_path, preview, data, choices, *, forge_check=None):
     enter(nav)
     try:
         name, y = scan(nav, choices)
         serial, zh, hp, maximum = choices[name]
         if preview:
             return f'{zh} 等级 1，乱舞 1，生存 {hp}/{maximum}，另有锁定留存。未勾选、未刀解'
-        if name not in candidates(data, whitelist(config_path)) or done_today():
+        if name not in candidates(data, whitelist(config_path)) or (forge_check is None and done_today()):
             raise SallyStop('白名单或今日刀解状态变化，未继续')
     finally:
         if preview:
@@ -254,7 +268,15 @@ def execute(nav, watch, config_path, preview):
     time.sleep(1.5)
     open_confirmation(nav, name, y)
     time.sleep(1.5)
-    confirm_one(nav, name)
+    if forge_check is None:
+        confirm_one(nav, name)
+    else:
+        def check():
+            check_forge_progress()
+            if candidates(data, whitelist(config_path)).get(name) != choices[name]:
+                raise SallyStop('刀解白名单变化，未点确认')
+            forge_check()
+        confirm_one(nav, name, forge_check=check)
     time.sleep(2)
     wait_label(nav, TITLE, '刀解選択')
     leave(nav)

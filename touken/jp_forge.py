@@ -6,6 +6,7 @@ import sqlite3
 import time
 import unicodedata
 
+from . import jp_composition, jp_dismantle, jp_formation_preset, jp_party
 from . import jp_browser, jp_game_device, jp_listener, jp_ocr, jp_vision, sword_db
 from .device_adapter import Point
 from .flow_control import FlowAborted
@@ -32,6 +33,7 @@ class Order:
     daily: bool
     targets: tuple[str, ...] = ()
     stop_on_hit: bool = True
+    capacity_action: str = 'stop'
 
     @property
     def watching(self):
@@ -94,7 +96,10 @@ def order(params, daily=False):
         raise FlowAborted('请检查锻出目标就收手的设置')
     if targets and ten and action == 'start':
         raise FlowAborted('日服十连尚不能核对全部结果，请改用单锻或清空目标名单，未点火')
-    return Order(action, times, recipe, speed, ten, daily, targets, stop)
+    cleanup = params.get('capacity_action', 'stop')
+    if cleanup not in ('stop', 'dismantle', 'sugar'):
+        raise FlowAborted('刀位不足时的处理方式无效，未操作')
+    return Order(action, times, recipe, speed, ten, daily, targets, stop, cleanup)
 
 
 def _daily_hit(store, job):
@@ -221,18 +226,23 @@ def capacity(im, room):
         if not match or int(match[1]) != room.get('held'):
             continue
         held, limit = map(int, match.groups())
+        if limit < held:
+            raise SallyStop('所持数量超过读到的刀位上限，未清理、未点火')
         if score >= .94:
-            return max(0, limit - held)
+            return limit - held
         # 150 / 150 的空白和斜杠会拖低整行置信度。单独读两侧，要求和整行一致。
         if (im.size == (1508, 1003) and number(im, (1155, 139, 1215, 188), .94) == held
                 and number(im, (1241, 139, 1312, 188), .94) == limit):
-            return max(0, limit - held)
+            return limit - held
     raise SallyStop('刀位与本次刀帐未对上，未点火')
 
 
+def reserved(room):
+    return sum(10 if slot['multiple'] else 1 for slot in room['slots'].values())
+
+
 def space(im, room):
-    reserved = sum(10 if slot['multiple'] else 1 for slot in room['slots'].values())
-    return max(0, capacity(im, room) - reserved)
+    return max(0, capacity(im, room) - reserved(room))
 
 
 def available(im, room, job):
@@ -382,7 +392,99 @@ def affordable(job, room, free):
     return ''
 
 
-def execute(nav, store, job):
+def original_members(data, targets):
+    # 本次收取或锻出的刀、目标名单内的刀都不能用来腾位置。
+    return frozenset(serial for group in jp_dismantle.checked_groups(data).values()
+                     for serial, _, key, _, _ in group if key not in targets)
+
+
+def shortage(im, room, job, done, empty, left):
+    # 已完成的一振本身就在预留数量里，收刀只看实际空位。
+    if done:
+        return int(capacity(im, room) == 0)
+    if (job.action == 'collect' or not left or not empty or affordable(job, room, job.count)
+            or (job.watching and not job.speed and any(not s['multiple'] for s in room['slots'].values()))):
+        return 0
+    free = capacity(im, room) - reserved(room)
+    if free < 0:
+        raise SallyStop('现有炉位已超过空刀位，先等成品收取，未额外清刀')
+    return max(0, job.count - free)
+
+
+def _progress(store, kind):
+    def cursor(event):
+        events = store.recent_events(event_type=event, limit=1)
+        return events[0]['id'] if events else 0
+
+    completed = cursor(kind + '.completed')
+    verified = cursor(kind + '.verified')
+    if (cursor(kind + '.unconfirmed') > max(completed, verified)
+            or (kind == 'union' and cursor('union.pending') > verified)):
+        raise SallyStop('上次操作结果未确认，停止腾刀位')
+    if kind == 'dismantle':
+        jp_dismantle.check_forge_progress()
+    return completed, verified, cursor('forge.started'), cursor('forge.collected')
+
+
+def _clear_one(nav, watch, store, job, config_path, allowed, held, needed):
+    preview = job.action == 'preview'
+    kind = 'dismantle' if job.capacity_action == 'dismantle' else 'union'
+    cursor = _progress(store, kind)
+    data = jp_formation_preset._refresh(nav, watch)
+    if len(jp_party._sword_map(data)) != held:
+        raise SallyStop('锻刀页与刀帐数量不符，未清理')
+
+    def check():
+        if _progress(store, kind) != cursor or _daily_hit(store, job):
+            raise SallyStop('锻刀或清理记录已变化，未点确认')
+
+    if kind == 'dismantle':
+        choices = jp_dismantle.candidates(data, jp_dismantle.whitelist(config_path))
+        choices = {name: row for name, row in choices.items() if row[0] in allowed}
+        if len(choices) < needed:
+            raise SallyStop(f'还需 {needed} 个刀位，符合白名单保护条件的重刀只有 {len(choices)} 振，停止刀解')
+        return jp_dismantle.dismantle_one(nav, watch, config_path, preview, data, choices,
+                                          forge_check=check)
+    plans = jp_composition.plans(data, 'union', config_path)
+    pool = {sid for plan in plans if plan.pool <= allowed and plan.base.serial in allowed
+            for sid in plan.pool}
+    if len(pool) < needed:
+        raise SallyStop(f'还需 {needed} 个刀位，可习合的现有重刀只有 {len(pool)} 振，停止习合')
+    result = jp_composition.strengthen(nav, watch, data, 'union', config_path, preview,
+                                       allowed=allowed, before_confirm=check)
+    if not result:
+        raise SallyStop('没有可安全习合的已有重刀，停止锻刀')
+    return result[1]
+
+
+def make_space(nav, store, room, job, config_path, allowed, need, collecting):
+    method = '白名单刀解' if job.capacity_action == 'dismantle' else '习合现有重刀'
+    preview = job.action == 'preview'
+    yield f'[日服锻刀] {"只预览，" if preview else ""}{"收刀" if collecting else "开炉"}还需 {need} 个刀位，{method}'
+    for remaining_need in range(need, 0, -1):
+        image = screen(nav)
+        free = capacity(image, room)
+        done = ready(image, room)
+        if (bool(done) != collecting or _daily_hit(store, job)
+                or shortage(image, room, job, done, available(image, room, job), remaining(store, job))
+                != remaining_need):
+            raise SallyStop('清理前刀位或炉位发生变化，未继续')
+        leave(nav)
+        with jp_party.PartyWatch(formation_only=True) as watch:
+            detail = _clear_one(nav, watch, store, job, config_path, allowed,
+                                room['held'], remaining_need)
+        yield f'[日服锻刀] {detail}'
+        if preview:
+            return
+        fresh = enter(nav, store)
+        if (fresh['slots'] != room['slots'] or fresh['held'] != room['held'] - 1
+                or capacity(screen(nav), fresh) != free + 1):
+            raise SallyStop('处理后未确认单独腾出一个刀位，停止且不补点')
+        room = fresh
+    return room
+
+
+def execute(nav, store, job, config_path=None):
     if job.targets:
         mode = '命中即停' if job.stop_on_hit else '命中只报喜'
         yield f'[日服锻刀] 目标：{"、".join(map(_name, job.targets))}，{mode}'
@@ -397,6 +499,11 @@ def execute(nav, store, job):
     opened = collected = 0
     if job.daily and job.action != 'collect':
         yield f'[日服锻刀] 今日目标 {job.times} 振，还需 {todo} 振'
+    allowed = None
+    if job.capacity_action != 'stop':
+        with jp_party.PartyWatch(formation_only=True) as watch:
+            initial = jp_formation_preset._refresh(nav, watch)
+            allowed = original_members(initial, job.targets)
     room = enter(nav, store)
     while True:
         im = screen(nav)
@@ -405,6 +512,13 @@ def execute(nav, store, job):
         done = ready(im, room)
         left = min(todo-opened, remaining(store, job))
         reason = affordable(job, room, free)
+        if allowed is not None:
+            need = shortage(im, room, job, done, empty, left)
+            if need:
+                room = yield from make_space(nav, store, room, job, config_path, allowed, need, bool(done))
+                if job.action == 'preview':
+                    return
+                continue
         if job.action == 'preview':
             yield (f'[日服锻刀] 只预览：空炉 {len(empty)}，已完成单锻 {len(done)}，'
                    f'预留在炉刀剑后可用刀位 {free}，委托符 {room["resource"]["bill"]} 张')
@@ -481,7 +595,7 @@ def run_script(config_path=None, params=None, *, daily=False):
             else:
                 raise SallyStop('未连接日服数据同步')
             yield '[日服锻刀] 核对刀位、炉位和资源'
-            yield from execute(JpSortie(device), store, job)
-    except (jp_vision.TemplateNotFound, SallyStop, TimeoutError, jp_browser.BrowserError,
+            yield from execute(JpSortie(device), store, job, config_path)
+    except (jp_party.PartyWatchError, jp_vision.TemplateNotFound, SallyStop, TimeoutError, jp_browser.BrowserError,
             OSError, sqlite3.Error, ValueError) as exc:
         raise FlowAborted(f'日服锻刀未完成：{exc}') from exc

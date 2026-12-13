@@ -286,7 +286,7 @@ def selected_matches(im, kind, plan, y):
             and row_matches(im, kind, plan.material, y, True, selected=True))
 
 
-def submit(nav, kind, data, plan, y, config_path):
+def submit(nav, kind, data, plan, y, config_path, *, before_confirm=None):
     im = screen(nav)
     check_list(im, kind, plan.base)
     if not row_matches(im, kind, plan.material, y, True):
@@ -303,6 +303,8 @@ def submit(nav, kind, data, plan, y, config_path):
             raise SallyStop('未确认弹窗内唯一素材，未点确认')
     if plan not in plans(data, kind, config_path) or (kind == 'compose' and done_today()):
         raise SallyStop('白名单或今日合成状态已变化，未点确认')
+    if before_confirm is not None:
+        before_confirm()
     event = dict(base=plan.base.serial, material=plan.material.name)
     if not get_jp_telemetry_store().record_event(kind + '.pending', event):
         raise SallyStop('未能记录强化进度，未点确认')
@@ -322,8 +324,10 @@ def submit(nav, kind, data, plan, y, config_path):
     leave(nav)
 
 
-def strengthen(nav, watch, data, kind, config_path, preview):
+def strengthen(nav, watch, data, kind, config_path, preview, *, allowed=None, before_confirm=None):
     options = plans(data, kind, config_path)
+    if allowed is not None:
+        options = [p for p in options if p.pool <= allowed and p.base.serial in allowed]
     if not options:
         nav._go_home()
         return None
@@ -346,7 +350,7 @@ def strengthen(nav, watch, data, kind, config_path, preview):
     if preview:
         leave(nav)
         return data, detail + '，仅预览，未勾选'
-    submit(nav, kind, data, plan, y, config_path)
+    submit(nav, kind, data, plan, y, config_path, before_confirm=before_confirm)
     fresh = jp_formation_preset._refresh(nav, watch)
     verify(data, fresh, plan, kind)
     lost = set(jp_party._sword_map(data)) - set(jp_party._sword_map(fresh))
