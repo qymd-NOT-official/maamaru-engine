@@ -141,16 +141,10 @@ def energy(nav, team, target, row):
     formation._ensure_team_tab(nav, team)
     for _ in range(3):
         im = nav.device.screenshot(force=True)
-        if (im.size == (1508, 1003) and formation._label_hit(nav, im)
-                and any(t == target.name and c >= .95
-                        for t, c in jp_ocr.read(im.crop((125, 274, 378, 318))))):
-            for text, score in jp_ocr.read(im.crop((405, 278, 506, 309))):
-                match = re.fullmatch(r'(\d{1,3})/100', ''.join(text.split()))
-                if score >= .95 and match:
-                    value = int(match[1])
-                    # 画面会补上自然恢复，名单可能仍停在上次结算值。
-                    if value == row['fatigue'] or row['fatigue'] < value <= 49:
-                        return value
+        if formation._label_hit(nav, im):
+            value = formation.row_energy(im, 1, target.name, row['fatigue'])
+            if value is not None:
+                return value
         time.sleep(.6)
     raise SallyStop('未确认队长姓名与最新气力，停止刷花')
 

@@ -158,3 +158,22 @@ def test_real_training_loop_with_simulated_game(data, monkeypatch):
     assert [c.args[1].serial for c in nav.one_round.call_args_list] == ['3', '2', '1']
     assert e.snapshot(data, 2) == original
     assert not e.pending(2)
+
+
+def test_waiting_members_recover_during_training(data, monkeypatch):
+    nav = Mock()
+    simulate(nav, monkeypatch, data)
+    original = e.snapshot(data, 2)
+    calls = []
+    train = e.sakura.train_one
+    def train_with_recovery(nav, watch, body, team, target, threshold, clear):
+        calls.append((target.serial, target.fatigue))
+        result = yield from train(nav, watch, body, team, target, threshold, clear)
+        if target.serial == '3':
+            data['sword']['2']['fatigue'] = 49
+            data['sword']['1']['fatigue'] = 70
+        return result
+    monkeypatch.setattr(e.sakura, 'train_one', train_with_recovery)
+    list(e.prepare(nav, None, 2, True))
+    assert calls == [('3', 37), ('2', 49)]
+    assert e.snapshot(data, 2) == original

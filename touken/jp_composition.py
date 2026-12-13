@@ -367,19 +367,22 @@ def slots(nav, data):
     nav.device.click(Point(900, 398))
     wait(nav, (1028, 140, 1153, 187), '所持刀剣')
     count = len(jp_party._sword_map(data))
+    from .jp_forge import capacity
     previous = None
     for _ in range(8):
         time.sleep(.6)
         im = screen(nav)
         if not matches(im, (1028, 140, 1153, 187), '所持刀剣'):
             raise SallyStop('已离开刀位画面')
-        values = [unicodedata.normalize('NFKC', ''.join(t.split())) for t, c in
-                  jp_ocr.read(im.crop((1155, 139, 1320, 188))) if c >= .94]
-        match = re.fullmatch(r'(\d+)/(\d+)', values[0]) if len(values) == 1 else None
-        if match and int(match[1]) == count and previous == values:
+        try:
+            free = capacity(im, {'held': count})
+        except SallyStop:
+            previous = None
+            continue
+        if previous == free:
             leave(nav)
-            return max(0, int(match[2]) - count)
-        previous = values
+            return free
+        previous = free
     leave(nav)
     raise SallyStop('所持数量与刀帐不符，未领取')
 

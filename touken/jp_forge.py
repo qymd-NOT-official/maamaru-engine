@@ -412,8 +412,11 @@ def shortage(im, room, job, done, empty, left):
 
 
 def _progress(store, kind):
+    # 跨日后按新刀帐重新选刀，不重试昨天的候选。同日结果不明仍拦截。
+    since = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
     def cursor(event):
-        events = store.recent_events(event_type=event, limit=1)
+        events = store.recent_events(event_type=event, limit=1, from_ts=since)
         return events[0]['id'] if events else 0
 
     completed = cursor(kind + '.completed')
@@ -429,10 +432,11 @@ def _progress(store, kind):
 def _clear_one(nav, watch, store, job, config_path, allowed, held, needed):
     preview = job.action == 'preview'
     kind = 'dismantle' if job.capacity_action == 'dismantle' else 'union'
-    cursor = _progress(store, kind)
     data = jp_formation_preset._refresh(nav, watch)
     if len(jp_party._sword_map(data)) != held:
         raise SallyStop('锻刀页与刀帐数量不符，未清理')
+
+    cursor = _progress(store, kind)
 
     def check():
         if _progress(store, kind) != cursor or _daily_hit(store, job):

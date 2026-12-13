@@ -694,3 +694,39 @@ def test_field_after_result_allows_consistent_level_gain(monkeypatch, level, ok)
     if ok:
         _full_field(monkeypatch, texts=('一', '94', '40/40', '三日月宗近'))
         assert not jp_march._field_rows(image, 1, _expected(), payload, battle_levels=levels)
+
+
+@pytest.mark.parametrize('hp,threshold,allowed', [
+    (35, 'light', False), (35, 'medium', True), (35, 'heavy', True),
+    (22, 'medium', False), (22, 'heavy', True), (10, 'heavy', False),
+])
+@pytest.mark.parametrize('fresh', [True, False])
+def test_march_uses_same_injury_limit_for_data_and_screen(monkeypatch, templates_ready,
+                                                          fresh, hp, threshold, allowed):
+    host, _, _ = make_host()
+    _scripted(host, ['result', 'field', 'home'] if fresh else ['result', 'field', 'field', 'home'])
+    image, payload = _full_field(monkeypatch, texts=('一', '93', f'{hp}/40', '三日月宗近'))
+    image.paste('gray', (392+round(79*hp/40), 270, 471, 273))
+    host.device.screenshot = lambda **k: image.copy()
+    hits = _record_hits(host)
+    watch = FakeWatch(_injury_payload(hp)) if fresh else FakeWatch(payload, age=100)
+    def run():
+        jp_march.march_stream(host, watch, 1, expected_team=_expected(),
+                              expected_payload=payload, injury_threshold=threshold)
+    if allowed:
+        run()
+        assert hits == [('hit', 'march/advance')]
+    else:
+        with pytest.raises(jp_sally.SallyStop, match='停止行军'):
+            run()
+        assert not hits
+
+
+def test_permitted_light_injury_still_needs_consistent_bar_and_frames(monkeypatch):
+    seen = {}
+    for hp, ok in [(35, True), (34, False)]:
+        image, payload = _full_field(monkeypatch, texts=('一', '92', f'{hp}/40', '三日月宗近'))
+        assert not jp_march._field_rows(image, 1, _expected(), payload, injury_threshold='heavy')
+        image.paste('gray', (392+round(79*hp/40), 270, 471, 273))
+        assert jp_march._field_rows(image, 1, _expected(), payload,
+                                    injury_threshold='heavy', readings_seen=seen) is ok

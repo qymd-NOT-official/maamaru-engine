@@ -184,6 +184,25 @@ def _name(member) -> str:
     return member.name or f'#{member.serial_id}'
 
 
+def row_energy(image, slot, name, recorded):
+    """结成和出阵选队页共用状态行，气力会自然恢复至 49。"""
+    if image.size != (1508, 1003) or not name:
+        return None
+    y = round((slot - 1) * 102.5)
+    if not any(text == name and score >= .95
+               for text, score in jp_ocr.read(image.crop((125, 274+y, 378, 318+y)))):
+        return None
+    readings = jp_ocr.read(image.crop((405, 278+y, 506, 309+y)))
+    if len(readings) == 1:
+        text, score = readings[0]
+        match = re.fullmatch(r'(\d{1,3})/100', ''.join(text.split()))
+        if score >= .95 and match:
+            value = int(match[1])
+            if value == recorded or recorded < value <= 49:
+                return value
+    return None
+
+
 def _label_hit(nav, image):
     """找编成页結成标签锚点；不在编成页返回 None。"""
     try:

@@ -36,13 +36,14 @@
 - 王点前撤退只在「下一脚就是王点」判定明确成立时才撤；小地图读不出
   照常行军不乱撤（硬安全线）。判据见 _boss_ahead。
 - 推进前核对战后全员伤势，编制不符或重伤时停止。没有新数据时，
-  只在连续两帧均能逐位确认身份、等级、满血数字和满格生存条时推进。
+  连续两帧逐位核对身份、等级、生存和血条，伤势未达所选停止条件才推进。
 """
 from __future__ import annotations
 
+import re
 import time
 
-from . import jp_ocr, jp_party, jp_sally, jp_vision, sword_db
+from . import jp_ocr, jp_party, jp_sally, jp_vision, sword_db, team_state, youzu_log
 from .device_adapter import Point
 
 # 六个阵形按钮模板（formation/xxx 命名空间）。键是面板参数用的中文阵名
@@ -311,8 +312,8 @@ def _team_snapshot(latest, team_no):
         return None
 
 
-def _check_advance(watch, team_no, expected_team, since, *, verify_full=False):
-    """新数据有冲突就停。无本次结算数据时，必须另从画面核对满血。"""
+def _check_advance(watch, team_no, expected_team, since, *, injury_threshold='light'):
+    """新数据有冲突就停。无本次结算数据时，必须另从画面核对生存。"""
     latest = watch.latest() if watch is not None else None
     if latest is None:
         return False
@@ -330,21 +331,21 @@ def _check_advance(watch, team_no, expected_team, since, *, verify_full=False):
     if heavy:
         names = '、'.join(m.name or f'#{m.serial_id}' for m in heavy)
         raise jp_sally.SallyStop(f'{names}现在是重伤，已停止行军，请先手入或换人')
-    if verify_full and any(m.hp != m.hp_max for m in snapshot.members):
-        raise jp_sally.SallyStop('部队数据仍显示有伤，已停止行军')
+    for member in snapshot.members:
+        if member.injury and team_state.injury_reaches_threshold(member.injury, injury_threshold):
+            raise jp_sally.SallyStop(f'{member.name or member.serial_id}已{member.injury}，按伤势条件停止行军')
     if snapshot.observed_at <= expected_team.observed_at:
         return False
     if jp_party.party_status(latest[1], team_no) != 3:
         raise jp_sally.SallyStop('未确认当前部队正在出阵，已停止行军')
     if (since is None or snapshot.observed_at <= since or
             now - snapshot.observed_at > jp_sally.PARTY_DATA_MAX_AGE):
-        if any(m.hp != m.hp_max for m in snapshot.members):
-            raise jp_sally.SallyStop('部队数据仍显示有伤，已停止行军')
         return False
     return True
 
 
-def _field_rows(image, team_no, expected_team, expected_payload, *, battle_levels=None):
+def _field_rows(image, team_no, expected_team, expected_payload, *, battle_levels=None,
+                injury_threshold='light', readings_seen=None):
     """日服 1508 宽行军决策页。逐行比对部队、等级、生存、姓名和整条生存槽。"""
     import numpy as np
 
@@ -355,7 +356,7 @@ def _field_rows(image, team_no, expected_team, expected_payload, *, battle_level
         return False
     records = jp_party._sword_map(expected_payload)
     members = {m.slot: m for m in expected_team.members}
-    areas, expected = [], []
+    areas, expected, bars = [], [], {}
     # 同源运行帧 march-cal/run1、run2 的 0001-field，按实际行距逐行对齐。
     for slot in range(1, 7):
         y = round((slot - 1) * 102.2)
@@ -370,11 +371,10 @@ def _field_rows(image, team_no, expected_team, expected_payload, *, battle_level
         sword_id = record.get('sword_id')
         info = sword_db.find_game_sword(sword_id) if type(sword_id) is int else None
         if (type(level) is not int or level < 1 or not info or not info[1].get('name')
-                or not member.hp_max or member.hp != member.hp_max):
+                or not member.hp_max or not member.hp):
             return False
         bar = np.asarray(image.crop((392, 270+y, 471, 273+y)))
-        if not ((bar[:, :, 0] < 125) & (bar[:, :, 1] >= 165) & (bar[:, :, 2] < 100)).all():
-            return False
+        bars[len(expected)+2] = (bar, member)
         expected.extend(['一二三四五'[team_no-1], str(level),
                          f'{member.hp_max}/{member.hp_max}', info[1]['name']])
         for left, top, right, bottom in ((99, 216, 128, 248), (576, 215, 629, 238),
@@ -394,17 +394,40 @@ def _field_rows(image, team_no, expected_team, expected_payload, *, battle_level
                     or text.startswith('0') or int(text) < int(target)
                     or battle_levels.setdefault(i, text) != text):
                 return False
+        elif i in bars:
+            bar, member = bars[i]
+            match = re.fullmatch(r'([1-9][0-9]*)/([1-9][0-9]*)', text)
+            if not match or int(match[2]) != member.hp_max:
+                return False
+            hp = int(match[1])
+            if hp > member.hp or (readings_seen is not None and readings_seen.setdefault(i, hp) != hp):
+                return False
+            injury = youzu_log.injury_tier(hp, member.hp_max)
+            if injury and team_state.injury_reaches_threshold(injury, injury_threshold):
+                return False
+            # 满血仍要求全绿；掉血时核对剩余长度，边缘留两个像素给取整和抗锯齿。
+            green = (bar[:, :, 0] < 125) & (bar[:, :, 1] >= 165) & (bar[:, :, 2] < 100)
+            if not injury:
+                if not green.all():
+                    return False
+            else:
+                width = round(bar.shape[1] * hp / member.hp_max)
+                fill = green | ((bar[:, :, 0] > 180) & (bar[:, :, 1] > 150) & (bar[:, :, 2] < 100))
+                if not fill[:, :width-2].all() or fill[:, width+2:].any() or fill.all():
+                    return False
         elif text != target:
             return False
     return True
 
 
-def _verify_field(nav, image, watch, team_no, expected_team, expected_payload, since):
-    if _check_advance(watch, team_no, expected_team, since):
+def _verify_field(nav, image, watch, team_no, expected_team, expected_payload, since,
+                  injury_threshold='light'):
+    if _check_advance(watch, team_no, expected_team, since, injury_threshold=injury_threshold):
         return image
-    error = '战后伤势尚未更新，画面未能确认全员满血，已停止行军'
+    error = '战后伤势尚未更新，画面未能确认全员符合伤势条件，已停止行军'
     if not expected_payload:
         raise jp_sally.SallyStop(error)
+    readings_seen = {}
     battle_levels = {} if since is not None else None
     for index in range(2):
         if index:
@@ -414,14 +437,15 @@ def _verify_field(nav, image, watch, team_no, expected_team, expected_payload, s
                 raise jp_sally.SallyStop('行军画面已变化，已停止行军')
         try:
             verified = _field_rows(image, team_no, expected_team, expected_payload,
-                                   battle_levels=battle_levels)
+                                   battle_levels=battle_levels, injury_threshold=injury_threshold,
+                                   readings_seen=readings_seen)
         except (RuntimeError, ValueError, TypeError, ImportError, AttributeError) as exc:
             raise jp_sally.SallyStop(error) from exc
         if not verified:
             raise jp_sally.SallyStop(error)
     # OCR 期间若有更新，再检查一次，不能用画面掩盖伤势或换人。
-    _check_advance(watch, team_no, expected_team, since, verify_full=True)
-    nav.log('连续两次核对出阵成员、等级和生存，全员满血')
+    _check_advance(watch, team_no, expected_team, since, injury_threshold=injury_threshold)
+    nav.log('连续两次核对出阵成员、等级和生存，未达到伤势停止条件')
     return image
 
 
@@ -524,14 +548,15 @@ def _retreat_home(nav) -> None:
 def march_stream(nav, watch, team_no: int, formation_mode: str = 'manual',
                  formation: str = '逆行阵',
                  retreat_before_boss: bool = False, *, expected_team=None,
-                 expected_payload=None) -> str:
+                 expected_payload=None, injury_threshold='light') -> str:
     """手动行军主循环：进入地图后逐格推进，回本丸收工。
 
     Args:
         nav: JpSortie（Sally 子类）实例——提供 device/classify/log/
             _click_hit/_tap_story/_save_debug 等底座设施；本模块只编排
             不碰浏览器。
-        watch: PartyWatch 队伍数据通道，无新数据时须两帧确认全员满血。
+        watch: PartyWatch 队伍数据通道，无新数据时须两帧确认生存。
+        injury_threshold: 与出发前使用相同的伤势停止条件。
         expected_team: 出阵时的成员快照，用于核对全员身份。
         expected_payload: 出阵时的成员详情，提供等级和姓名。
         team_no: 部队编号（1-5），查队伍数据用。
@@ -659,7 +684,7 @@ def march_stream(nav, watch, team_no: int, formation_mode: str = 'manual',
                 if result_since is None and not (initial_field and expected_payload):
                     raise jp_sally.SallyStop('未确认本次战斗结算，已停止行军')
                 image = _verify_field(nav, image, watch, team_no, expected_team,
-                                      expected_payload, result_since)
+                                      expected_payload, result_since, injury_threshold)
             except jp_sally.SallyStop:
                 nav._save_debug(image)
                 raise

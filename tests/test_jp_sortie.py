@@ -908,7 +908,8 @@ def test_manual_round_uses_same_team_and_watch(monkeypatch):
     host._run_one(1, 1, 1, 1, 1, watch, True, 30, 'heavy', auto_march=False,
                   formation_mode='manual', formation='方阵')
     assert calls[-2:] == [('depart',), ('manual', 1, {
-        'formation_mode': 'manual', 'formation': '方阵', 'retreat_before_boss': False})]
+        'formation_mode': 'manual', 'formation': '方阵', 'retreat_before_boss': False,
+        'injury_threshold': 'heavy'})]
 
 
 def test_missing_watch_cannot_navigate_or_depart():
@@ -964,3 +965,42 @@ def test_next_round_requires_new_state(monkeypatch):
     with pytest.raises(jp_sally.SallyStop, match='部队状态'):
         host._run_one(2, 2, 1, 1, 1, watch, True, 30, 'light')
     assert calls.count(('depart',)) == 1
+
+
+@pytest.mark.parametrize('serial,hp,ok', [(101, 40, True), (102, 40, False),
+                                        (101, 35, False), (101, 10, False)])
+def test_departure_rechecks_newer_observation(serial, hp, ok):
+    host, _ = make_host()
+    calls = []
+    _record_run_one_tail(host, calls)
+    watch = FakeWatch(_injury_payload([(1, 101, 3, 40, 40, 80)]))
+    watch._latest = time.time()-1, watch._latest[1]
+    def update(auto):
+        watch._latest = time.time(), _injury_payload([(1, serial, 3, hp, 40, 79)])
+    host._configure_march = update
+    def run():
+        host._run_one(1, 1, 1, 1, 1, watch, True, 30, 'light')
+    if ok:
+        run()
+    else:
+        with pytest.raises(jp_sally.SallyStop):
+            run()
+    assert (('depart',) in calls) == ok
+
+
+@pytest.mark.parametrize('name,value,ok', [('三日月宗近', '49/100', True),
+                                          ('三日月宗近', '40/100', False),
+                                          ('三日月宗近', '99/100', False),
+                                          ('加州清光', '49/100', False)])
+def test_fatigue_recovery_uses_selected_row(monkeypatch, name, value, ok):
+    from PIL import Image
+    host, _ = make_host()
+    host._verify_team_tab = lambda team: Image.new('RGB', (1508, 1003))
+    readings = iter([[(name, .99)], [(value, .99)]])
+    monkeypatch.setattr(jp_sortie.jp_formation.jp_ocr, 'read', lambda *_: next(readings))
+    latest = time.time(), _injury_payload([(1, 101, 3, 40, 40, 40)])
+    if ok:
+        host._check_fatigue(latest, 1, 40)
+    else:
+        with pytest.raises(jp_sally.SallyStop, match='气力'):
+            host._check_fatigue(latest, 1, 40)

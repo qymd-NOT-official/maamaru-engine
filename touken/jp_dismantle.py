@@ -210,8 +210,13 @@ def remember(status, name):
 
 def check_forge_progress():
     # 锻刀按缺口逐振清理，不受日课一振的数量限制。上一振不确定时仍然禁止重试。
-    if STATE.exists() and json.loads(STATE.read_text('utf-8')).get('status') != 'done':
-        raise SallyStop('上一振刀解结果未确认，停止腾刀位')
+    if not STATE.exists():
+        return
+    state = json.loads(STATE.read_text('utf-8'))
+    if state.get('status') != 'done':
+        day = datetime.strptime(state['date'], '%Y-%m-%d').date() if state.get('date') else None
+        if not day or day >= datetime.now().date():
+            raise SallyStop('上一振刀解结果未确认，停止腾刀位')
 
 
 def done_today():

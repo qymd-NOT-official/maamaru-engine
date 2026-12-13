@@ -1,4 +1,5 @@
 """日服派遣前单骑补花。按原队实例逐位还原，不占游戏的部队记录。"""
+from dataclasses import replace
 import json
 import time
 
@@ -150,8 +151,13 @@ def prepare(nav, watch, team, enabled):
     try:
         for target in targets:
             row = jp_party._sword_map(data).get(target.serial, {})
-            if sakura.target_for(target.serial, row, 'light') != target:
+            current = sakura.target_for(target.serial, row, 'light')
+            if not current or replace(current, fatigue=target.fatigue) != target:
                 raise SallyStop('待补花成员状态变化，停止派遣')
+            if current.fatigue > 49:
+                yield f'[远征补花] {target.zh}气力已到 {current.fatigue}，跳过'
+                continue
+            target = current
             yield f'[远征补花] 第{team}部队，{target.zh}单骑补花'
             data = yield from sakura.train_one(nav, watch, data, team, target, 'light', True)
     except (SallyStop, jp_party.PartyWatchError, jp_vision.TemplateNotFound, OSError, ValueError):

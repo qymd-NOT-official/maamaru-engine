@@ -53,7 +53,7 @@ from . import jp_browser, jp_expedition, jp_formation, jp_game_device, jp_party,
 from . import jp_march, jp_sally, jp_vision
 import numpy as np
 
-from . import team_state
+from . import sword_db, team_state
 from .flows.battle import BattleMixin
 
 SCRIPT_NAME = 'jp-sortie'
@@ -125,7 +125,8 @@ MAP_NOS = tuple(range(1, 5))    # 小图一～四
 class _Departure(BattleMixin):
     """合战场直接入图。共享选队、验伤和重伤拦截顺序，日服不点击确认窗。"""
 
-    def __init__(self, nav, watch, team, fatigue, auto_march):
+    def __init__(self, nav, watch, team, fatigue, auto_march, injury_threshold):
+        self.injury_threshold = injury_threshold
         self.nav, self.device, self.watch = nav, nav.device, watch
         self.team, self.fatigue, self.auto_march = team, fatigue, auto_march
 
@@ -153,8 +154,19 @@ class _Departure(BattleMixin):
         self.nav._verify_team_tab(self.team, auto_march=self.auto_march)
         latest = self.watch.latest()
         if (not latest or not 0 <= time.time() - latest[0] <= jp_sally.PARTY_DATA_MAX_AGE
-                or latest[0] != self.expected_team.observed_at):
-            raise jp_sally.SallyStop('选队后部队状态已变化或过期，停止出阵')
+                or latest[0] < self.expected_team.observed_at):
+            raise jp_sally.SallyStop('选队后部队状态已过期，停止出阵')
+        if latest[0] > self.expected_team.observed_at:
+            self.nav._check_party(self.watch, self.team, latest)
+            fresh = jp_party.build_team_snapshot(latest[1], self.team, now=latest[0])
+            before = [(m.slot, m.serial_id, m.equipment) for m in self.expected_team.members]
+            if before != [(m.slot, m.serial_id, m.equipment) for m in fresh.members]:
+                raise jp_sally.SallyStop('选队后成员或刀装已变化，停止出阵')
+            self.nav._check_injury(latest, self.team, self.injury_threshold)
+            if self.fatigue is not None:
+                self.nav._check_fatigue(latest, self.team, self.fatigue)
+            self.expected_team, self.expected_payload = fresh, latest[1]
+            self.nav.log('选队后收到更新，已重新核对成员和伤势')
         # 断线重试或下圈不能沿用本次出发前的验伤数据。
         self.nav._last_departure_at = time.time()
         self.nav._depart()
@@ -347,6 +359,7 @@ class JpSortie(jp_sally.Sally):
             raise jp_sally.SallyStop(f'没有确认选中第{team_no}部队，已停止出阵')
         if auto_march is not None and self._automarch_active(image) != auto_march:
             raise jp_sally.SallyStop('行军方式与设置不符，已停止出阵')
+        return image
 
     def _check_march_interrupt_on_frame(self):
         image = self.device.screenshot(force=True)
@@ -453,7 +466,7 @@ class JpSortie(jp_sally.Sally):
                    frozenset({'expedition', 'loading', 'unknown'}), '远征画面回本丸')
         return latest
 
-    def _check_fatigue(self, latest, team_no: int, threshold: int) -> None:
+    def _check_fatigue(self, latest, team_no: int, threshold: int, *, select=False) -> None:
         """疲劳停止：任一成员气力 ≤ 阈值就收工（不硬刷）。
 
         气力字段缺失的成员不拦（_check_party 已保证伤势数据齐全；
@@ -465,6 +478,26 @@ class JpSortie(jp_sally.Sally):
             return  # 编制认不出：_check_party 已经停过了，到不了这里
         tired = [m for m in snapshot.members
                  if m.fatigue is not None and m.fatigue <= threshold]
+        if tired and threshold < 49:
+            roster = jp_party._sword_map(payload)
+            frame = None
+            unresolved = []
+            for member in tired:
+                sid = roster[member.serial_id].get('sword_id')
+                found = sword_db.find_game_sword(sid) if type(sid) is int else None
+                if not found:
+                    unresolved.append(member)
+                    continue
+                if frame is None:
+                    if select:
+                        self._select_team(team_no)
+                    frame = self._verify_team_tab(team_no)
+                value = jp_formation.row_energy(frame, member.slot, found[1]['name'], member.fatigue)
+                if value is None or value <= threshold:
+                    unresolved.append(member)
+                else:
+                    self.log(f'{member.name}气力已从 {member.fatigue} 恢复至 {value}，按画面继续')
+            tired = unresolved
         if tired:
             names = '、'.join(m.name or f'#{m.serial_id}' for m in tired)
             raise jp_sally.SallyStop(
@@ -694,7 +727,7 @@ class JpSortie(jp_sally.Sally):
                                    map_no, injury_threshold,
                                    repair_on_injury)
         if stop_on_fatigue:
-            self._check_fatigue(latest, team_no, fatigue_threshold)
+            self._check_fatigue(latest, team_no, fatigue_threshold, select=True)
         if rotate_captain:
             for line in jp_formation.rotate_captain_stream(
                     self, party_watch, team_no, rotate_captain_margin):
@@ -709,7 +742,7 @@ class JpSortie(jp_sally.Sally):
             # 模块头的集成建议）
             self._pick_map(chapter, map_no)
         departure = _Departure(self, party_watch, team_no,
-                               fatigue_threshold if stop_on_fatigue else None, auto_march)
+                               fatigue_threshold if stop_on_fatigue else None, auto_march, injury_threshold)
         stream = departure._safe_depart_stream({}, team_no, '[日服出阵]',
                                               repair_threshold=injury_threshold)
         while True:
@@ -726,6 +759,7 @@ class JpSortie(jp_sally.Sally):
         else:
             outcome = jp_march.march_stream(self, party_watch, team_no,
                                             expected_team=departure.expected_team,
+                                            injury_threshold=injury_threshold,
                                             expected_payload=departure.expected_payload,
                                             formation_mode=formation_mode,
                                             formation=formation,

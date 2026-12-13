@@ -443,3 +443,36 @@ def test_whitelist_does_not_expand_partial_names(tmp_path):
     cfg = tmp_path / 'test.json'
     cfg.write_text(json.dumps({'dismantle': {'whitelist': ['藤四郎', '平野藤四郎']}}))
     assert f.jp_dismantle.whitelist(cfg) == {f._targets('平野藤四郎')[0]}
+
+
+def test_yesterdays_failed_cleanup_does_not_block_fresh_roster(store, tmp_path, monkeypatch):
+    state = tmp_path / 'state.json'
+    monkeypatch.setattr(f.jp_dismantle, 'STATE', state)
+    yesterday = datetime.now()-timedelta(days=1)
+    state.write_text(json.dumps(dict(date=yesterday.date().isoformat(), status='pending')))
+    for event in ('union.pending', 'union.unconfirmed', 'dismantle.unconfirmed'):
+        store.record_event(event, {})
+    store._conn().execute('UPDATE events SET ts=?', (yesterday.timestamp(),))
+    store._conn().commit()
+    for kind in ('union', 'dismantle'):
+        assert f._progress(store, kind) == (0, 0, 0, 0)
+        store.record_event(kind+'.unconfirmed', {})
+        with pytest.raises(f.SallyStop, match='未确认'):
+            f._progress(store, kind)
+
+
+def test_sugar_uses_split_capacity_on_two_full_frames(monkeypatch):
+    from PIL import Image
+    c = f.jp_composition
+    im = Image.new('RGB', (1508, 1003))
+    for name in ('directory', 'wait', 'leave'):
+        monkeypatch.setattr(c, name, Mock())
+    monkeypatch.setattr(c.time, 'sleep', lambda *_: None)
+    monkeypatch.setattr(c, 'screen', Mock(return_value=im))
+    monkeypatch.setattr(c, 'matches', lambda *_: True)
+    monkeypatch.setattr(f, 'matches', lambda *_: True)
+    monkeypatch.setattr(c.jp_party, '_sword_map', lambda *_: range(150))
+    monkeypatch.setattr(c.jp_ocr, 'read', lambda crop: [('150/ 150', .904)] if crop.width == 165
+                        else [('150', .99)])
+    assert c.slots(Mock(), {}) == 0
+    assert c.screen.call_count == 2
