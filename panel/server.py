@@ -1760,6 +1760,21 @@ register_script("jp-task-rewards", "日服任务奖励",
                 _build_jp_task_rewards, hidden=True, server="jp")
 
 
+def _build_jp_dismantle(config_path, params):
+    from touken import jp_dismantle
+    return jp_dismantle.run_script(config_path, params)
+
+
+_JP_DISMANTLE_ACTION = {
+    "key": "action", "type": "select", "label": "刀解方式",
+    "options": [["preview", "只预览，不刀解"], ["one", "刀解一振（不可撤销）"]],
+    "default": "preview",
+    "help": "沿用国服刀解白名单。仅选等级和乱舞均为 1、未锁、未编队、无装备的普通重刀，另留锁定的一振。日服脚本每天最多刀解一振。"
+}
+register_script("jp-dismantle", "日服刀解", "先核对白名单和刀帐，再检查刀解列表。默认只预览。",
+                _build_jp_dismantle, params=[_JP_DISMANTLE_ACTION], hidden=True, server="jp")
+
+
 def _build_jp_duty(config_path, params):
     from touken import jp_duty
     return jp_duty.run_script(config_path, params)
@@ -1822,6 +1837,8 @@ register_script("jp-daily", "日服一键日课",
                 _build_jp_daily,
                 params=[{"key": "steps", "type": "checks", "label": "日课项目",
                          "options": JP_DAILY_STEPS, "default": JP_DAILY_DEFAULTS},
+                        {**_JP_DISMANTLE_ACTION, "key": "dismantle_action",
+                         "visibleWhen": {"key": "steps", "includes": "刀解"}},
                         {"key": "duty_restart", "type": "toggle", "label": "内番收完后续派",
                          "default": True},
                         {"key": "expedition_redispatch", "type": "toggle", "label": "收完远征再派",

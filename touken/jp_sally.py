@@ -178,6 +178,7 @@ class JpNavigator:
               passable: frozenset[str], what: str) -> str:
         """轮询画面直到命中 targets；弹窗立即中止，卡死超时熔断。"""
         deadline = time.monotonic() + timeout
+        reloaded = False
         last = (None, None)          # (screen, digest)
         last_change = time.monotonic()
         while time.monotonic() < deadline:

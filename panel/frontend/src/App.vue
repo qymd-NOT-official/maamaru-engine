@@ -143,7 +143,7 @@ const taskIcons: Record<string, string> = {
   sugar: 'sugar.png', snapshot: 'snapshot.png', repair: 'repair-tools.png', workflow: 'workflow.svg',
   'jp-formation-preset': 'practice.png', 'jp-sortie': 'sortie.png', 'jp-expedition': 'expedition.png', 'jp-practice': 'practice.png',
   'jp-expedition-collect': 'expedition.png', 'jp-pumpkin': 'pumpkin.png', 'jp-edocastle': 'edocastle.png',
-  'jp-task-rewards': 'daily.png', 'jp-duty': 'digging.png', 'jp-inbox-scan': 'request-token.png',
+  'jp-dismantle': 'forge.png', 'jp-task-rewards': 'daily.png', 'jp-duty': 'digging.png', 'jp-inbox-scan': 'request-token.png',
   'jp-repair': 'repair-tools.png', 'jp-daily': 'daily.png', 'jp-inbox-supplies': 'request-token.png',
 }
 
