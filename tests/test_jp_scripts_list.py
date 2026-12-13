@@ -9,6 +9,7 @@ def test_jp_scripts_list_only_jp_scripts():
     assert set(data["scripts"]) == {"jp-expedition", "jp-pumpkin",
                                     "jp-edocastle", "jp-sortie",
                                     "jp-expedition-collect", "jp-practice", "jp-task-rewards",
+                                    "jp-compose", "jp-union", "jp-sugar",
                                     "jp-duty", "jp-dismantle", "jp-inbox-scan", "jp-inbox-supplies", "jp-repair",
                                     "jp-formation-preset", "jp-daily", "jp-workflow"}
     expedition = data["scripts"]["jp-expedition"]
@@ -52,7 +53,9 @@ def test_jp_scripts_list_only_jp_scripts():
     steps = data["scripts"]["jp-daily"]["params"][0]
     assert steps["default"] == ["收远征", "内番", "演练", "手入", "任务奖励", "收杂物箱"]
     assert "锻刀" not in steps["options"]
-    assert "刀解" in steps["options"]
+    assert {"刀解", "合成", "炼糖"} <= set(steps["options"])
+    for script in ("jp-compose", "jp-union", "jp-sugar"):
+        assert data["scripts"][script]["params"][0]["default"] == "preview"
     assert data["scripts"]["jp-dismantle"]["params"][0]["default"] == "preview"
 
 

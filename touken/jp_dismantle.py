@@ -32,7 +32,7 @@ def whitelist(config_path):
     return result
 
 
-def candidates(data, allowed):
+def checked_groups(data):
     assigned = set(jp_formation_preset._teams(data).values())
     roster = jp_party._sword_map(data)
     raw = data.get('sword') or {}
@@ -47,10 +47,23 @@ def candidates(data, allowed):
             raise SallyStop('有成员身份不明，无法排除重名')
         catalog, info, form = found
         grouped[info['name']].append((serial, row, catalog, info, form))
-    choices = {}
+    return grouped
+
+
+def safe_material(row):
     equipment = ('horse_serial_id', 'item_id', 'artifact_serial_id1', 'artifact_serial_id2',
                  'equip_serial_id1', 'equip_serial_id2', 'equip_serial_id3', 'equip_serial_id4')
-    for name, group in grouped.items():
+    required = dict(protect=0, status=0, level=1, ranbu_level=1, exp=0, ranbu_exp=0,
+                    role_id=0, evol_num=0)
+    return (all(type(row.get(k)) is int and row[k] == v for k, v in required.items())
+            and all(row.get(k, 'unknown') is None for k in equipment)
+            and type(row.get('hp')) is int and row['hp'] > 0 and row['hp'] == row.get('hp_max'))
+
+
+def candidates(data, allowed):
+    assigned = set(jp_formation_preset._teams(data).values())
+    choices = {}
+    for name, group in checked_groups(data).items():
         unlocked = [entry for entry in group if entry[1].get('protect') != 1]
         if len(unlocked) != 1:
             continue
@@ -59,13 +72,7 @@ def candidates(data, allowed):
             continue
         if not any(other[2] == catalog and other[1].get('protect') == 1 for other in group):
             continue
-        required = dict(protect=0, status=0, level=1, ranbu_level=1, exp=0, ranbu_exp=0,
-                        role_id=0, evol_num=0)
-        if any(type(row.get(k)) is not int or row[k] != v for k, v in required.items()):
-            continue
-        if any(row.get(k, 'unknown') is not None for k in equipment):
-            continue
-        if not row.get('hp') or row['hp'] != row.get('hp_max'):
+        if not safe_material(row):
             continue
         choices[name] = (serial, info.get('name_zh') or name, row['hp'], row['hp_max'])
     return choices
@@ -219,7 +226,7 @@ def verify(before, after, serial):
     if (serial not in old or set(old) - {serial} != set(fresh)
             or jp_formation_preset._teams(before) != jp_formation_preset._teams(after)
             or any(old[k]['sword_id'] != fresh[k]['sword_id'] for k in fresh)):
-        raise SallyStop('刀解后名单变化与预期不符，停止且不补点')
+        raise SallyStop('操作后名单变化与预期不符，停止且不补点')
 
 
 def execute(nav, watch, config_path, preview):

@@ -16,12 +16,14 @@ STEPS = (
     ('出阵', 'jp-sortie'),
     ('手入', 'jp-repair'),
     ('刀解', 'jp-dismantle'),
+    ('合成', 'jp-compose'),
     ('任务奖励', 'jp-task-rewards'),
     ('收杂物箱', 'jp-inbox-supplies'),
     ('收件箱体检', 'jp-inbox-scan'),
+    ('炼糖', 'jp-sugar'),
 )
 STEP_LABELS = [label for label, _ in STEPS]
-DEFAULT_STEPS = [label for label in STEP_LABELS if label not in ('出阵', '收件箱体检', '刀解')]
+DEFAULT_STEPS = [label for label in STEP_LABELS if label not in ('出阵', '收件箱体检', '刀解', '合成', '炼糖')]
 
 _CATALOG_PAGES = frozenset({
     'duty_table', 'practice_list', 'practice_opponent', 'practice_team',
@@ -108,6 +110,8 @@ def run(config_path, params, dispatch):
     overrides = {
         'jp-expedition-collect': {'redispatch': params.get('expedition_redispatch') is True},
         'jp-dismantle': {'action': params.get('dismantle_action', 'preview')},
+        'jp-compose': {'action': params.get('compose_action', 'preview')},
+        'jp-sugar': {'action': params.get('sugar_action', 'preview')},
         'jp-duty': {'restart': params.get('duty_restart', True)},
         'jp-practice': {'team_no': params.get('practice_team', 2),
                         'max_wins': params.get('practice_wins', 3),

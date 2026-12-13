@@ -1775,6 +1775,30 @@ register_script("jp-dismantle", "日服刀解", "先核对白名单和刀帐，�
                 _build_jp_dismantle, params=[_JP_DISMANTLE_ACTION], hidden=True, server="jp")
 
 
+def _jp_strengthen(kind):
+    def build(config_path, params):
+        from touken import jp_composition
+        return jp_composition.run_script(kind, config_path, params)
+    return build
+
+
+_JP_STRENGTHEN = {}
+for _kind, _title, _description, _action_label in (
+    ("compose", "合成", "每天最多一次，给已锁本体使用一振刀解白名单内的重刀，另留已锁的一振。", "合成一振"),
+    ("union", "习合", "只用同名重刀。优先已锁本体，未锁本体须练过且乱舞未满七级。", "习合一振"),
+    ("sugar", "炼糖", "按剩余刀位领刀剑邮件，循环习合可用重刀，直到没有可处理的刀剑或满仓。", "循环领刀和习合"),
+):
+    _field = {
+        "key": "action", "type": "select", "label": _title + "方式", "default": "preview",
+        "options": [["preview", "只预览，不领取、不消耗"],
+                    ["loop" if _kind == "sugar" else "one", _action_label + "（不可撤销）"]],
+        "help": _description + "素材限未锁、未编队、无装备、等级和乱舞均为 1 的普通重刀。"
+    }
+    _JP_STRENGTHEN[_kind] = _field
+    register_script("jp-" + _kind, "日服" + _title, _description, _jp_strengthen(_kind),
+                    params=[_field], hidden=True, server="jp")
+
+
 def _build_jp_duty(config_path, params):
     from touken import jp_duty
     return jp_duty.run_script(config_path, params)
@@ -1839,6 +1863,10 @@ register_script("jp-daily", "日服一键日课",
                          "options": JP_DAILY_STEPS, "default": JP_DAILY_DEFAULTS},
                         {**_JP_DISMANTLE_ACTION, "key": "dismantle_action",
                          "visibleWhen": {"key": "steps", "includes": "刀解"}},
+                        {**_JP_STRENGTHEN["compose"], "key": "compose_action",
+                         "visibleWhen": {"key": "steps", "includes": "合成"}},
+                        {**_JP_STRENGTHEN["sugar"], "key": "sugar_action",
+                         "visibleWhen": {"key": "steps", "includes": "炼糖"}},
                         {"key": "duty_restart", "type": "toggle", "label": "内番收完后续派",
                          "default": True},
                         {"key": "expedition_redispatch", "type": "toggle", "label": "收完远征再派",

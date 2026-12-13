@@ -27,6 +27,7 @@ JST = timezone(timedelta(hours=9))
 # 账房展示口径沿用上海时区（UTC+8，无夏令时），与国服事件一致
 DISPLAY_TZ = timezone(timedelta(hours=8))
 
+CONSUME_PATHS = frozenset(("/forge/dismantle", "/composition/compose", "/composition/union"))
 FORGE_RECIPE_KEYS = ("charcoal", "steel", "coolant", "file")
 
 
@@ -79,6 +80,8 @@ class JpLedgerSession:
         self.card = jp_import.load_card()
         self.stats = {"inventory.captured": 0, "training.captured": 0,
                       "forge.started": 0, "forge.collected": 0,
+                      "compose.completed": 0, "compose.unconfirmed": 0,
+                      "union.completed": 0, "union.unconfirmed": 0,
                       "dismantle.completed": 0, "dismantle.unconfirmed": 0,
                       "resource.change": 0,
                       "pumpkin.sheet_observed": 0, "training.newcomers": 0,
@@ -96,7 +99,7 @@ class JpLedgerSession:
             self.feed(tx)
         return self.stats
 
-    def _dismantle(self, tx: Transaction, payload) -> bool:
+    def _consume(self, tx: Transaction, payload, path: str) -> bool:
         """只记录一次操作，不根据资源变化推算振数或刀名。"""
         if tx.method != "POST":
             return False
@@ -107,21 +110,33 @@ class JpLedgerSession:
         if not observed:
             return False
         resource = data.get("resource")
-        confirmed = bool(
+        action = path.rsplit("/", 1)[1]
+        sword = data.get("sword")
+        success = data.get("success")
+        valid = bool(
             ts and not data.get("error") and not data.get("error_code")
-            and data.get("status") in (None, "ok", "success", 200)
-            and data.get("code") in (None, 0, 200)
-            and (data.get("success") is True or (
+            and data.get("status") in (None, 0, "ok", "success", 200)
+            and data.get("code") in (None, 0, 200))
+        details = {"endpoint": path}
+        if action == "dismantle":
+            confirmed = valid and (success == 1 or (
                 "success" not in data and isinstance(resource, dict)
                 and all(jp_import._count(resource.get(k)) is not None
-                        for k in FORGE_RECIPE_KEYS))))
-        kind = "dismantle.completed" if confirmed else "dismantle.unconfirmed"
+                        for k in FORGE_RECIPE_KEYS)))
+        else:
+            confirmed = bool(valid and type(data.get("status")) is int and data["status"] == 0
+                             and type(success) is int and success == 1 and isinstance(sword, dict)
+                             and all(type(sword.get(k)) is int and sword[k] > 0
+                                     for k in ("serial_id", "sword_id")))
+            if confirmed:
+                details.update(serial_id=sword["serial_id"], sword_id=sword["sword_id"])
+        kind = action + (".completed" if confirmed else ".unconfirmed")
         conn = self.store._conn()
         cursor = conn.execute(
             "INSERT INTO events(ts, run_id, script, event_type, payload) "
             "SELECT ?, NULL, ?, ?, ? WHERE NOT EXISTS "
             "(SELECT 1 FROM events WHERE event_type = ? AND ts = ?)",
-            (observed, self.script, kind, '{"endpoint":"/forge/dismantle"}', kind, observed))
+            (observed, self.script, kind, json.dumps(details), kind, observed))
         conn.commit()
         self.stats[kind] += cursor.rowcount
         return confirmed
@@ -135,8 +150,12 @@ class JpLedgerSession:
                 stats["skipped_encrypted"] += 1
             return
         payload = tx.response_json()
-        if info["kind"] == "dismantle" and not self._dismantle(tx, payload):
-            return
+        path = jp_import.endpoint_path(tx.path or tx.url)
+        if path in CONSUME_PATHS:
+            if not self._consume(tx, payload, path):
+                return
+            if path.startswith("/composition/"):
+                payload = dict(payload, sword={str(payload["sword"]["serial_id"]): payload["sword"]})
         if not isinstance(payload, dict):
             return
         ts = _parse_now(payload.get("now"))

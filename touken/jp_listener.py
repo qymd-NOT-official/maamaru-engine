@@ -377,10 +377,10 @@ class JpListener:
                 if not entry or not session_id:
                     continue
                 url, http_method, path, req_body, status = entry
-                dismantle = path == "/forge/dismantle"
-                if method == "Network.loadingFailed" and not dismantle:
+                consumes = path in jp_ledger.CONSUME_PATHS
+                if method == "Network.loadingFailed" and not consumes:
                     continue
-                if dismantle and (method == "Network.loadingFailed" or status != 200):
+                if consumes and (method == "Network.loadingFailed" or status != 200):
                     self._ingest(Transaction(url, http_method, path, None, b"", time.time()))
                     continue
                 try:
@@ -388,9 +388,9 @@ class JpListener:
                                        {"requestId": params["requestId"]},
                                        session_id=session_id)
                 except (RuntimeError, TimeoutError):
-                    if not dismantle:
+                    if not consumes:
                         continue
-                    result = {}  # 刀解结果缺失时阻止当天重复执行
+                    result = {}  # 结果缺失时保留未确认记录
                 raw = result.get("body", "")
                 body = (base64.b64decode(raw)
                         if result.get("base64Encoded")
@@ -403,6 +403,8 @@ class JpListener:
     # 只数真正落账的事件；去重/跳过计数不算入账
     _WRITTEN_KEYS = ("inventory.captured", "training.captured",
                      "forge.started", "forge.collected", "resource.change",
+                     "compose.completed", "compose.unconfirmed",
+                     "union.completed", "union.unconfirmed",
                      "dismantle.completed", "dismantle.unconfirmed")
 
     def _ingest(self, tx: Transaction) -> None:
