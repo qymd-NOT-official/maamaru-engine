@@ -407,7 +407,7 @@ def _field_rows(image, team_no, expected_team, expected_payload, *, battle_level
                 return False
             # 满血仍要求全绿；掉血时核对剩余长度，边缘留两个像素给取整和抗锯齿。
             green = (bar[:, :, 0] < 125) & (bar[:, :, 1] >= 165) & (bar[:, :, 2] < 100)
-            if not injury:
+            if hp == member.hp_max:
                 if not green.all():
                     return False
             else:

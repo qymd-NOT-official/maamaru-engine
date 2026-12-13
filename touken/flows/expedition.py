@@ -37,6 +37,7 @@ import time
 from pathlib import Path
 
 from ..runtime_paths import STATUS_DIR
+from ..team_state import injury_detail
 
 from ..device_adapter import roi_4to4
 from ..flow_engine import FlowError, find_flow, normalize_flow, run_flow
@@ -495,11 +496,7 @@ class ExpeditionMixin(CnExpeditionCollectViewMixin, ExpeditionCollectMixin):
             return None, None
         if not report:
             return None, None
-        hurt = [m for m in report["members"] if m["injury"]]
-        detail = ("、".join(f"{m['label'] or m['name']}{m['injury']}"
-                            f"(hp{m['hp']}/{m['hp_max']})" for m in hurt)
-                  if hurt else "全员满血")
-        return report["max_injury"], detail
+        return report["max_injury"], injury_detail(report)
 
     def _record_dispatch(self, team_no, era, slot, map_name):
         """Countdown is a display record; failure to save does not undo departure."""

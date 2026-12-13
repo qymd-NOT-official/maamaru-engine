@@ -38,10 +38,10 @@ class PartyWatchError(RuntimeError):
 def _sword_name(sword_id) -> str | None:
     if type(sword_id) is not int:
         return None
-    found = sword_db.find_by_id(sword_id)
+    found = sword_db.find_game_sword(sword_id)
     if not found:
         return None
-    _key, entry = found
+    _key, entry, _form = found
     return entry.get('name_zh') or entry.get('name')
 
 

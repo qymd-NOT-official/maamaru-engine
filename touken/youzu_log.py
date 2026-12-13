@@ -367,11 +367,11 @@ def build_snapshot(events: list[dict], with_swords: bool = True) -> dict:
 # 2026-10-17 实跑：莺丸 25/77（32.47%，画面中伤）曾被旧的 1/3
 # 估值判成重伤，导致保护名单跳过手入后又重复拦截。
 # 边界参考：https://wikiwiki.jp/toulove/戦闘について （損傷の影響）。
-# 其余分档保持既有口径；本次不改变轻伤手入和擦伤省符策略。
+# 轻伤章在生存低于 90% 时出现，满血和擦伤都没有伤势章。
 def injury_tier(hp, hp_max) -> str | None:
-    """hp 比例 → 轻伤/中伤/重伤；满血或数据非法返回 None。"""
+    """按生存比例判断伤势章，满血、擦伤或无效数据返回 None。"""
     hp, hp_max = _int(hp, -1), _int(hp_max, 0)
-    if hp_max <= 0 or hp < 0 or hp >= hp_max:
+    if hp_max <= 0 or hp < 0 or hp * 10 >= hp_max * 9:
         return None
     if hp * 100 < hp_max * 31:
         return "重伤"

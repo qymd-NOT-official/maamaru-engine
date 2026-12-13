@@ -60,7 +60,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections import Counter
+import unicodedata
 from typing import NamedTuple
 
 from . import jp_ocr, jp_party, jp_sally, jp_vision, sword_db
@@ -271,10 +271,7 @@ def repair_team_stream(nav, watch, team_no: int,
     hurt = allowed
     if not hurt:
         return RepairReport(team_no=team_no, repaired=(), slow_running=(), unconfirmed=())
-    with_known_names = Counter(jp_party._sword_name(row.get('sword_id'))
-                               for row in jp_party._sword_map(payload).values())
-    if any(not member.name or with_known_names[member.name] != 1 for member in hurt):
-        raise jp_sally.SallyStop('伤员存在同名刀剑或无法识别的名字，已停止；请在游戏里核对身份')
+    _verify_identities(hurt, payload)
     nav.log('待修：' + '、'.join(
         f'{_label(m)}（{m.injury}）' for m in hurt))
 
@@ -285,7 +282,6 @@ def repair_team_stream(nav, watch, team_no: int,
     since = time.time()                    # 验证只认这个时刻之后到的数据包
     started: dict[str, str] = {}           # serial_id → 显示名（已送进手入）
     missed: dict[str, str] = {}
-    occurrence: dict[str, int] = {}        # 同名第几行（同名重复刀依次点）
     record = getattr(nav, 'record_event', None)
     try:
         for index, member in enumerate(hurt):
@@ -300,7 +296,7 @@ def repair_team_stream(nav, watch, team_no: int,
                         '又不能秒修腾位，已停止；请先手动安排（只修指定成员，'
                         '绝不挑人修一半）')
             begun = _repair_one_member(nav, member, use_speedup,
-                                       len(hurt) - index, occurrence)
+                                       len(hurt) - index)
             if not begun:
                 # 选人列表里没找到这振：可能已被手动修好。跳过，最后以
                 # 数据验证为准（验伤复核交给调用方，不在这里下结论）。
@@ -355,8 +351,7 @@ def _free_slots(nav, image) -> list[Point]:
     return free
 
 
-def _repair_one_member(nav, member, use_speedup: bool, tickets_needed: int,
-                       occurrence: dict) -> bool:
+def _repair_one_member(nav, member, use_speedup: bool, tickets_needed: int) -> bool:
     """把一振伤刀送进手入；返回 True=已开工，False=列表里没找到（跳过）。
 
     任何认不出的画面/弹窗 → SallyStop。只点名单内这一振，绝不顺手点别人。
@@ -371,7 +366,7 @@ def _repair_one_member(nav, member, use_speedup: bool, tickets_needed: int,
     nav._wait(frozenset({'repair_select'}), NAV_TIMEOUT,
               frozenset({'repair', 'loading', 'unknown'}), '打开手入选人页')
     image = nav.device.screenshot(force=True)
-    row_btn = _locate_member_row(nav, member, image, occurrence)
+    row_btn = _locate_member_row(nav, member, image)
     if row_btn is None:
         nav.log(f'选人列表里没找到 {label}，可能已被手动修好；跳过这振，'
                 '最后以数据验证为准')
@@ -420,15 +415,38 @@ def _repair_one_member(nav, member, use_speedup: bool, tickets_needed: int,
 
 def _member_names(member):
     label = _label(member)
-    found = sword_db.find_by_name(label, fuzzy=False)
-    return {label, found[1]['name']} if found else {label}
+    return {label} | {info['name'] for info in sword_db.all_swords().values()
+                      if info.get('name_zh') == label}
+
+
+def _verify_identities(hurt, payload):
+    # 手入可见的是名字和生存。用完整刀帐排除同名同血量，不按列表顺序或经验猜。
+    roster = jp_party._sword_map(payload)
+    raw = payload.get('sword') or {}
+    if not isinstance(raw, dict) or len(roster) != len(raw.get('sword', raw)):
+        raise jp_sally.SallyStop('手入名单不完整，无法核对同名刀剑')
+    for member in hurt:
+        if not member.name:
+            raise jp_sally.SallyStop('无法确认伤员名字，已停止手入')
+        for serial, row in roster.items():
+            if serial == member.serial_id or jp_party._sword_name(row.get('sword_id')) != member.name:
+                continue
+            hp, maximum = row.get('hp'), row.get('hp_max')
+            if (type(hp) is not int or type(maximum) is not int or maximum <= 0 or not 0 <= hp <= maximum
+                    or (hp, maximum) == (member.hp, member.hp_max)):
+                raise jp_sally.SallyStop(f'{member.name}有同名刀剑无法按生存区分，已停止手入')
+
+
+def _health_matches(words, member):
+    values = [pair for word in words for pair in re.findall(
+        r'([0-9]+)/([0-9]+)', ''.join(unicodedata.normalize('NFKC', word).split()))]
+    return values == [(str(member.hp), str(member.hp_max))]
 
 
 def _verify_selected_sword(nav, image, member):
     label = _label(member)
     words = [text.strip() for text, _ in jp_ocr.read(image.crop((197, 263, 494, 416)), min_score=.8)]
-    expected_hp = f'{member.hp}/{member.hp_max}'
-    if not _member_names(member).intersection(words) or not any(expected_hp in word.replace(' ', '') for word in words):
+    if not _member_names(member).intersection(words) or not _health_matches(words, member):
         nav._save_debug(image)
         raise jp_sally.SallyStop(f'未能在左侧确认选中的是{label}，已停止')
 
@@ -451,7 +469,7 @@ def _back_from_room(nav, screen):
                                frozenset({source, 'unknown', 'loading'}), '离开手入')
 
 
-def _locate_member_row(nav, member, image, occurrence: dict) -> Point | None:
+def _locate_member_row(nav, member, image) -> Point | None:
     """选人列表里定位成员行的「選択」按钮；找不到该行返回 None。
 
     名称、生存与该行「選択」都匹配才落点。
@@ -465,25 +483,25 @@ def _locate_member_row(nav, member, image, occurrence: dict) -> Point | None:
             '选人列表还没标定（见 jp_repair【待标定清单】），已停止')
     normalized = jp_vision.normalize_frame(image)
     fw, fh = normalized.size
-    nth = occurrence.get(member.name, 0)
+    buttons = []
     for x, y, w, h in SELECT_NAME_ROIS:
         crop = normalized.crop((x, y, min(fw, x + w), min(fh, y + h)))
         tokens = jp_ocr.read_tokens(crop)
         names = _member_names(member)
         hits = [(cx + x, cy + y) for text, score, cx, cy in tokens
                 if score >= .8 and text.strip() in names]
-        if len(hits) > nth:
+        for _, name_y in hits:
             button_x = SELECT_BTN_OFFSET[0]
-            button_y = round(hits[nth][1]) + SELECT_BTN_OFFSET[1]
+            button_y = round(name_y) + SELECT_BTN_OFFSET[1]
             button = jp_ocr.read(normalized.crop((button_x - 32, button_y - 38,
                                                  button_x + 32, button_y + 36)), min_score=.8)
             health = jp_ocr.read(normalized.crop((981, button_y - 3, 1115, button_y + 24)), min_score=.8)
-            expected_hp = f'{member.hp}/{member.hp_max}'
             if (''.join(text for text, _ in button) == '選択'
-                    and any(expected_hp in text.replace(' ', '') for text, _ in health)):
-                occurrence[member.name] = nth + 1
-                return Point(button_x, button_y)
-    return None
+                    and _health_matches([text for text, _ in health], member)):
+                buttons.append(Point(button_x, button_y))
+    if len(buttons) > 1:
+        raise jp_sally.SallyStop('画面上有多个同名同生存候选，停止手入')
+    return buttons[0] if buttons else None
 
 
 def _await_select_detail(nav, label: str) -> None:
@@ -752,8 +770,7 @@ def run_script(config_path=None, params=None):
 #
 # 【待复核·首批伤员时一局定音】（今日 0 伤刀只能空态标定）：
 #   1. 选人列表：真实卡片布局/行高/点选偏移 → 复核 SELECT_NAME_ROIS、
-#      SELECT_BTN_OFFSET（现值为空板面推定）；同名重复刀「按出现次序
-#      点第 N 行」在真列表上验证。
+#      SELECT_BTN_OFFSET；同名刀剑按姓名和生存核对。
 #   2. repair/start：裁一次激活态替换灰化态模板（灰度匹配跨态 1.0 已验，
 #      但激活态更稳）；顺带看列表排序规则（按伤势？按入手？）。
 #   3. 札确认窗：勾使う → 手入開始 → 弹窗采帧（窗文案、按钮对、归属

@@ -6,6 +6,15 @@ import math
 INJURY_RANK = {None: 0, "轻伤": 1, "中伤": 2, "重伤": 3}
 
 
+def injury_detail(report):
+    members = report["members"]
+    hurt = [m for m in members if m["injury"]]
+    if hurt:
+        return "、".join(f"{m['label'] or m['name']}{m['injury']}"
+                        f"(hp{m['hp']}/{m['hp_max']})" for m in hurt)
+    return "只有擦伤" if any(m["hp"] < m["hp_max"] for m in members) else "全员满血"
+
+
 def injury_reaches_threshold(injury, threshold):
     rank = INJURY_RANK.get(injury, 3) if injury is not None else 3
     return rank >= {"light": 1, "medium": 2, "heavy": 3}.get(str(threshold or "light"), 1)

@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from touken import game_state, youzu_log
+from touken import game_state, team_state, youzu_log
 
 
 def event(body, endpoint="/home", at=1000, status=200):
@@ -241,3 +241,22 @@ def test_identity_reader_uses_shared_cleanup(monkeypatch, tmp_path):
     monkeypatch.setattr(youzu_log, "parse_events", Mock(side_effect=ValueError()))
     assert client_events(Mock(adb_path="adb", adb_address="address")) == []
     assert not path.exists()
+
+
+@pytest.mark.parametrize('hp,maximum,expected', [
+    (31, 33, None), (30, 33, None), (29, 33, '轻伤'),
+    (36, 40, None), (35, 40, '轻伤'), (25, 77, '中伤'), (9, 33, '重伤'),
+])
+def test_injury_icon_boundary(hp, maximum, expected):
+    events = team_events(hp)
+    events[0]['payload']['sword']['111']['hp_max'] = maximum
+    report = game_state.injury_report(events, 1, now=1001)
+    assert report['max_injury'] == expected
+    assert report['members'][0]['hp'] == hp
+    if expected is None:
+        assert team_state.injury_detail(report) == "只有擦伤"
+
+
+def test_full_health_detail():
+    report = game_state.injury_report(team_events(), 1, now=1001)
+    assert team_state.injury_detail(report) == "全员满血"

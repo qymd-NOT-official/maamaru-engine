@@ -440,7 +440,7 @@ class JpExpedition(jp_sally.JpNavigator):
             yield f'{tag} 带伤出发：' + '、'.join(
                 f'{m.name or m.serial_id}（{m.injury}）' for m in hurt)
         else:
-            yield f'{tag} 📋 验伤：全员满血'
+            yield f'{tag} 📋 验伤：全员未达轻伤'
 
         # 3. 点「出撃」（部队可能不满足该图条件，或仍在远征：认不出就停）
         self.device.screenshot(force=True)

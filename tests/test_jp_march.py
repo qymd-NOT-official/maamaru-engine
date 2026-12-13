@@ -677,7 +677,7 @@ def test_field_requires_both_frames_and_rechecks_updates(monkeypatch, templates_
     host.device.screenshot = lambda **k: next(frames)
     hits = _record_hits(host)
     watch = FakeWatch(payload)
-    hp = {'heavy': 2, 'injured': 39, 'unknown': None}.get(problem, 40)
+    hp = {'heavy': 2, 'injured': 35, 'unknown': None}.get(problem, 40)
     updates = iter([None, (time.time(), _injury_payload(hp))])
     watch.latest = lambda: next(updates)
     with pytest.raises(jp_sally.SallyStop, match='停止行军'):
@@ -697,7 +697,7 @@ def test_field_after_result_allows_consistent_level_gain(monkeypatch, level, ok)
 
 
 @pytest.mark.parametrize('hp,threshold,allowed', [
-    (35, 'light', False), (35, 'medium', True), (35, 'heavy', True),
+    (39, 'light', True), (36, 'light', True), (35, 'light', False), (35, 'medium', True), (35, 'heavy', True),
     (22, 'medium', False), (22, 'heavy', True), (10, 'heavy', False),
 ])
 @pytest.mark.parametrize('fresh', [True, False])

@@ -12,7 +12,7 @@ from datetime import datetime
 from ..device_adapter import roi_4to4, Point
 from ..runtime_paths import STATE_DIR
 from ..team_state_reader import read_team_snapshot
-from ..team_state import injury_from_ocr_tokens, injury_reaches_threshold
+from ..team_state import injury_detail, injury_from_ocr_tokens, injury_reaches_threshold
 
 
 def find_deploy_button(device, cfg: dict):
@@ -646,11 +646,7 @@ class BattleMixin:
             return None, None
         if not report:
             return None, None
-        hurt = [m for m in report["members"] if m["injury"]]
-        detail = ("、".join(f"{m['label'] or m['name']}{m['injury']}"
-                            f"(hp{m['hp']}/{m['hp_max']})" for m in hurt)
-                  if hurt else "全员满血")
-        return report["max_injury"], detail
+        return report["max_injury"], injury_detail(report)
 
     def _combined_injury_status(self, cfg: dict, team_no: int,
                                 log_cache: dict):

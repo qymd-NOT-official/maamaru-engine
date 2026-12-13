@@ -172,7 +172,7 @@ def test_slow_repair_records_work_confirmed_in_the_room(calibrated, monkeypatch)
     nav = FakeNav()
     monkeypatch.setattr(jp_repair, '_count_free_slots', lambda nav: 2)
     monkeypatch.setattr(jp_repair, '_repair_one_member',
-                        lambda nav, member, speedup, needed, occurrence: not speedup)
+                        lambda nav, member, speedup, needed: not speedup)
     report = jp_repair.repair_team_stream(
         nav, FakeWatch((time.time(), _payload())), 1, use_speedup=False)
     assert report.slow_running == (jp_repair.jp_party._sword_name(5),)
@@ -196,7 +196,7 @@ def test_repairs_only_hurt_members_one_by_one_and_goes_home(calibrated,
     monkeypatch.setattr(jp_repair, '_count_free_slots', lambda nav: 4)
     repaired_serials = []
 
-    def _fake_one(nav, member, use_speedup, tickets_needed, occurrence):
+    def _fake_one(nav, member, use_speedup, tickets_needed):
         repaired_serials.append(member.serial_id)
         return True
 
@@ -238,7 +238,7 @@ def test_verify_failure_reported_honestly_no_fake_green(calibrated,
     nav = FakeNav()
     monkeypatch.setattr(jp_repair, '_count_free_slots', lambda nav: 4)
     monkeypatch.setattr(jp_repair, '_repair_one_member',
-                        lambda nav, m, spd, need, occ: True)
+                        lambda nav, m, spd, need: True)
     t0 = time.time()
     monkeypatch.setattr(jp_repair, '_await_data_since',
                         lambda nav, watch, since, timeout:
@@ -286,7 +286,7 @@ def test_speedup_ticket_shortage_stops_before_starting(calibrated,
     monkeypatch.setattr(jp_repair, '_count_free_slots', lambda nav: 2)
     monkeypatch.setattr(jp_repair, '_free_slots', lambda nav, image: [Point(10, 10)])
     monkeypatch.setattr(jp_repair, '_locate_member_row',
-                        lambda nav, m, image, occ: Point(10, 20))
+                        lambda nav, m, image: Point(10, 20))
     monkeypatch.setattr(jp_repair, '_await_select_detail',
                         lambda nav, label: None)
     monkeypatch.setattr(jp_repair, '_verify_selected_sword', lambda *args: None)
@@ -314,7 +314,7 @@ def test_unknown_screen_during_select_stops(calibrated, monkeypatch):
     monkeypatch.setattr(jp_repair, '_count_free_slots', lambda nav: 4)
     monkeypatch.setattr(jp_repair, '_free_slots', lambda nav, image: [Point(10, 10)])
     monkeypatch.setattr(jp_repair, '_locate_member_row',
-                        lambda nav, m, image, occ: Point(1, 2))
+                        lambda nav, m, image: Point(1, 2))
     with pytest.raises(jp_sally.SallyStop, match='不认识的画面'):
         jp_repair.repair_team_stream(
             nav, FakeWatch((time.time(), pre)), 1, use_speedup=True)
@@ -342,3 +342,47 @@ def test_speedup_confirm_rejects_unverified_dialog(calibrated, monkeypatch):
         jp_repair._await_speedup_confirm(nav, '测试刀')
     assert nav.debug_saved
     assert nav.clicks_hit == []
+
+
+def test_scratch_does_not_open_repair_or_spend_ticket(calibrated):
+    nav = FakeNav()
+    payload = _payload({1: [(1, 101, 31, 33, 3)]})
+    result = jp_repair.repair_team_stream(nav, FakeWatch((time.time(), payload)), 1)
+    assert not result.repaired and not nav.navigate_calls and not nav.device.clicks
+
+
+@pytest.mark.parametrize('other_hp,other_max', [(33, 33), (31, 33), (20, 33), (27, 40)])
+def test_same_name_different_health_identifies_only_intended_instance(calibrated, monkeypatch,
+                                                                     other_hp, other_max):
+    payload = _payload({1: [(1, 101, 27, 33, 3)], 2: [(1, 102, other_hp, other_max, 3)]})
+    nav, sent = FakeNav(), []
+    monkeypatch.setattr(jp_repair, '_count_free_slots', lambda nav: 1)
+    def repair(nav, member, speedup, needed):
+        sent.append(member.serial_id)
+        return True
+    monkeypatch.setattr(jp_repair, '_repair_one_member', repair)
+    jp_repair.repair_team_stream(nav, FakeWatch((time.time(), payload)), 1, use_speedup=False)
+    assert sent == ['101']
+
+
+def test_same_name_and_health_blocks_even_with_different_experience(calibrated):
+    payload = _payload({1: [(1, 101, 27, 33, 3)], 2: [(1, 102, 27, 33, 3)]})
+    payload['sword']['sword']['102']['exp'] = 9000
+    nav = FakeNav()
+    with pytest.raises(jp_sally.SallyStop, match='同名'):
+        jp_repair.repair_team_stream(nav, FakeWatch((time.time(), payload)), 1)
+    assert not nav.navigate_calls and not nav.device.clicks
+
+
+def test_repair_row_matches_exact_health_not_first_name(monkeypatch):
+    from PIL import Image
+    payload = _payload({1: [(1, 101, 7, 33, 3)]})
+    member = jp_repair.jp_party.build_team_snapshot(payload, 1).members[0]
+    image = Image.new('RGB', (1508, 1003))
+    reads = iter(['選択', '27/33', '選択', '7 / 33'])
+    monkeypatch.setattr(jp_repair.jp_ocr, 'read', lambda *a, **k: [(next(reads), .99)])
+    monkeypatch.setattr(jp_repair.jp_ocr, 'read_tokens',
+                        lambda crop: [(member.name, .99, 120, y) for y in (80, 200)])
+    button = jp_repair._locate_member_row(FakeNav(), member, image)
+    assert button.y == jp_repair.SELECT_NAME_ROIS[0][1] + 200 + jp_repair.SELECT_BTN_OFFSET[1]
+    assert not jp_repair._health_matches(['27/33'], member)

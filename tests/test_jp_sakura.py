@@ -24,7 +24,7 @@ def test_order_and_exclusions():
 
 
 @pytest.mark.parametrize('change', [dict(fatigue=50), dict(fatigue=None), dict(level=1),
-                                    dict(protect=0), dict(status=2), dict(hp=32),
+                                    dict(protect=0), dict(status=2), dict(hp=29),
                                     dict(hp_max=None), dict(burnout_status=1)])
 def test_skip_ineligible(change):
     data = roster()
@@ -122,7 +122,7 @@ def test_light_injury_stops_in_march(monkeypatch):
     data = roster()
     data['party']['3']['status'] = 3
     data['party']['3']['slot']['1']['serial_id'] = 4
-    data['sword']['4']['hp'] = 32
+    data['sword']['4']['hp'] = 29
     monkeypatch.setattr(s.jp_party.PartyWatch, 'latest', lambda self: (100., data))
     with pytest.raises(s.SallyStop, match='轻伤'):
         s.SakuraWatch(3, 'light').latest()
@@ -134,3 +134,13 @@ def test_missing_roster_is_not_empty_success():
     data.pop('sword')
     with pytest.raises(s.SallyStop):
         s.candidates(data, 3, 'light', set())
+
+
+def test_scratches_do_not_stop_sakura(monkeypatch):
+    data = roster()
+    data['sword']['4']['hp'] = 31
+    assert s.candidates(data, 3, 'light', set())[0].serial == '4'
+    data['party']['3']['status'] = 3
+    data['party']['3']['slot']['1']['serial_id'] = 4
+    monkeypatch.setattr(s.jp_party.PartyWatch, 'latest', lambda self: (100., data))
+    assert s.SakuraWatch(3, 'light').latest() == (100., data)

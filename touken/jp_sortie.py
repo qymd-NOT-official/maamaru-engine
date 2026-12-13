@@ -509,7 +509,7 @@ class JpSortie(jp_sally.Sally):
 
         light=带伤即停、medium=中伤以上、heavy=不加新拦截（重伤成员在
         _check_party 已被硬拦，到不了这里）。分级复用国服
-        team_state.injury_reaches_threshold；满血成员 injury 是 None，
+        team_state.injury_reaches_threshold；满血或擦伤时 injury 是 None，
         先滤掉再比——该函数把 None 当「伤势未知」按最保守档拦，不适用。"""
         captured_at, payload = latest
         snapshot = jp_party.build_team_snapshot(payload, team_no,
