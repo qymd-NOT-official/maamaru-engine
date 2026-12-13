@@ -1798,6 +1798,13 @@ _JP_FORGE_ACTION = {
                 ["start", "收已完成的单锻并点火（消耗资源）"]],
     "help": "不动计时中的炉位，不用御札。刀位不足就停，不自动刀解或习合。"
 }
+_JP_FORGE_TARGETS = [
+    {"key": "watch_names", "type": "text", "label": "目标刀剑", "swords": True,
+     "default": "", "placeholder": "中日文全名，多个用逗号或换行分隔",
+     "help": "只支持单锻。留空不盯目标，填写后收刀命中会报喜。"},
+    {"key": "stop_on_hit", "type": "toggle", "label": "锻出目标就收手", "default": True,
+     "help": "只要命中名单中的一振就停止本次任务。不加速时一次只开一炉，下次收刀后决定是否继续。"},
+]
 _JP_RECIPE = [{**field, "default": 50, "min": 50,
                "help": "每振用量 50～999。点火前核对四项消耗。"} for field in recipe_fields()]
 
@@ -1812,6 +1819,7 @@ def _jp_forge_field(field, mode=None):
 register_script("jp-forge", "日服锻刀", "普通配方。先收已完成的单锻，再按空炉和刀位开炉，不等待。",
                 _build_jp_forge, hidden=True, server="jp", params=[
                     _JP_FORGE_ACTION,
+                    *_JP_FORGE_TARGETS,
                     _jp_forge_field({"key": "mode", "type": "select", "label": "锻刀方式",
                                      "default": "single", "options": [["single", "单锻"], ["ten", "十连锻刀"]]}),
                     _jp_forge_field({"key": "times", "type": "number", "label": "单锻炉数",
@@ -1938,6 +1946,11 @@ register_script("jp-daily", "日服一键日课",
                                "help": "按本地自然日扣除已同步的开炉数量。没有空炉就收工。"},
                               {"key": "forge_speedup", "type": "toggle", "label": "锻刀使用加速符",
                                "default": False}, *_JP_RECIPE]],
+                        *[{**field, "key": "forge_" + field["key"],
+                           "visibleWhen": {"key": "steps", "includes": "锻刀"},
+                           "help": field["help"] + (" 日课当天已经锻出目标就不再开炉。"
+                                                   if field["key"] == "stop_on_hit" else "")}
+                          for field in _JP_FORGE_TARGETS],
                         {**_JP_DISMANTLE_ACTION, "key": "dismantle_action",
                          "visibleWhen": {"key": "steps", "includes": "刀解"}},
                         {**_JP_STRENGTHEN["compose"], "key": "compose_action",

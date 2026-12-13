@@ -193,3 +193,109 @@ def test_ready_capacity_full_never_clicks(monkeypatch, store):
     with pytest.raises(f.SallyStop):
         f.collect(nav, store, room(), 1)
     nav.device.click.assert_not_called()
+
+
+def test_targets_match_exact_catalog_names_only():
+    job = f.order({'watch_names': '平野藤四郎、薬研藤四郎\n药研藤四郎，平野藤四郎'})
+    assert list(map(f._name, job.targets)) == ['平野藤四郎', '药研藤四郎']
+    assert job.watching and not f.order({}).watching
+    for params in [dict(watch_names='藤四郎'), dict(watch_names=['平野藤四郎', 1]),
+                   dict(watch_names='平野藤四郎', action='start', mode='ten'),
+                   dict(stop_on_hit='false')]:
+        with pytest.raises(f.FlowAborted):
+            f.order(params)
+
+
+@pytest.fixture
+def watched(monkeypatch):
+    from touken import notify
+    calls = Mock()
+    for key in ('enter', 'leave', 'screen', 'space', 'available', 'ready', 'collect', 'start'):
+        monkeypatch.setattr(f, key, getattr(calls, key))
+    monkeypatch.setattr(notify, 'notify', calls.notify)
+    calls.space.return_value = 10
+    calls.available.return_value = [1, 2]
+    calls.ready.return_value = []
+    return calls
+
+
+@pytest.mark.parametrize('stop', [True, False])
+def test_hit_after_miss_stops_or_notifies_only(store, watched, stop):
+    calls = watched
+    target = f._targets('平野藤四郎')[0]
+    miss = f._targets('加州清光')[0]
+    calls.start.side_effect = [miss, target, miss]
+    calls.enter.side_effect = [dict(room(), held=i) for i in range(145, 149)]
+    job = f.order(dict(action='start', single_speedup=True, watch_names='平野藤四郎',
+                       times=3, stop_on_hit=stop))
+    lines = list(f.execute(Mock(), store, job))
+    assert calls.start.call_count == (2 if stop else 3)
+    assert any('按设定收手' in line for line in lines) == stop
+    calls.notify.assert_called_once()
+    assert '平野藤四郎' in calls.notify.call_args.args[0]
+
+
+def test_collect_hit_stops_before_spending_even_if_notification_fails(store, watched):
+    watched.enter.side_effect = [room(**{'1': {'multiple': []}}), dict(room(), held=146)]
+    watched.ready.return_value = [1]
+    watched.collect.return_value = f._targets('加州清光')[0]
+    watched.notify.side_effect = OSError()
+    job = f.order(dict(action='start', watch_names='加州清光'))
+    assert '开炉 0 次，收刀 1 振' in list(f.execute(Mock(), store, job))[-1]
+    watched.start.assert_not_called()
+
+
+def test_pending_target_avoids_parallel_forges(store, watched):
+    watched.enter.side_effect = [room(), room(**{'1': {'multiple': []}})]
+    watched.start.return_value = '已开炉'
+    job = f.order(dict(action='start', watch_names='加州清光'))
+    lines = list(f.execute(Mock(), store, job))
+    assert any('下次确认' in line for line in lines)
+    watched.start.assert_called_once()
+    watched.collect.assert_not_called()
+
+
+def test_daily_detects_manual_target_today_only(store, watched, monkeypatch):
+    monkeypatch.setattr(jp_daily, '_home', Mock())
+    monkeypatch.setattr(jp_daily, '_record', Mock())
+    dispatch = Mock(return_value=[])
+    list(jp_daily.run(None, dict(steps=['锻刀'], forge_watch_names='平野藤四郎',
+                                 forge_action='start'), dispatch))
+    job = f.order(dispatch.call_args.args[2], daily=True)
+    session = jp_ledger.JpLedgerSession(store, 'jp_listener')
+    for age in (1, 0):
+        session.feed(tx('/forge/complete', datetime.now()-timedelta(days=age),
+                        slot_no=1, serial_id=11+age, sword_id=31))
+        assert bool(f._daily_hit(store, job)) == (age == 0)
+    assert '今天已锻出目标' in list(f.execute(Mock(), store, job))[-1]
+    watched.enter.assert_not_called()
+    watched.notify.assert_not_called()
+
+
+@pytest.mark.parametrize('held,limit,score,expected', [
+    (150, 150, .999, 0), (149, 150, .999, None), (150, 160, .999, None),
+    (150, 150, .9, None),
+])
+def test_capacity_fallback_requires_two_independent_matches(monkeypatch, held, limit, score, expected):
+    from PIL import Image
+    frame = Image.new('RGB', (1508, 1003))
+    monkeypatch.setattr(f, 'matches', lambda *_: True)
+    def read(crop):
+        if crop.width == 165:
+            return [('150/ 150', .904)]
+        return [(str(held if crop.width in (60, 180) else limit), score)]
+    monkeypatch.setattr(f.jp_ocr, 'read', read)
+    if expected is None:
+        with pytest.raises(f.SallyStop):
+            f.capacity(frame, {'held': 150})
+    else:
+        assert f.capacity(frame, {'held': 150}) == expected
+
+
+def test_target_collection_bad_receipt_aborts(monkeypatch, store):
+    monkeypatch.setattr(f, 'screen', Mock())
+    monkeypatch.setattr(f, 'capacity', lambda *_: 1)
+    monkeypatch.setattr(f, 'ready', lambda *_: [1])
+    monkeypatch.setattr(f, 'receipt', lambda *_: {'payload': {'slot_no': 1, 'count': 1, 'swords': []}})
+    with pytest.raises(f.SallyStop, match='结果不完整'):
+        f.collect(Mock(), store, room(), 1)

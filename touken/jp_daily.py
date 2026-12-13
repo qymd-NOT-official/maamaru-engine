@@ -115,6 +115,8 @@ def run(config_path, params, dispatch):
         },
         'jp-forge': {'action': params.get('forge_action', 'preview'), '_daily': True,
                      'times': params.get('forge_times', 3),
+                     'watch_names': params.get('forge_watch_names', ''),
+                     'stop_on_hit': params.get('forge_stop_on_hit', True),
                      'single_speedup': params.get('forge_speedup', False),
                      **{k: params.get(k, 50) for k in ('recipe_charcoal', 'recipe_steel',
                                                        'recipe_coolant', 'recipe_whetstone')}},

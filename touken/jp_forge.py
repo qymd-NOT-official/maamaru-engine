@@ -30,6 +30,12 @@ class Order:
     speed: bool
     ten: bool
     daily: bool
+    targets: tuple[str, ...] = ()
+    stop_on_hit: bool = True
+
+    @property
+    def watching(self):
+        return bool(self.targets) and self.stop_on_hit
 
     @property
     def count(self):
@@ -42,6 +48,31 @@ class Order:
     @property
     def title(self):
         return '十連鍛刀資源投入' if self.ten else '鍛刀資源投入'
+
+
+def _targets(raw):
+    if isinstance(raw, str):
+        raw = re.split(r'[,，、;；\r\n]+', raw)
+    if not isinstance(raw, list) or any(not isinstance(name, str) for name in raw):
+        raise FlowAborted('请填写目标刀剑的中日文全名')
+    targets = []
+    for value in raw:
+        name = unicodedata.normalize('NFKC', value.strip())
+        if not name:
+            continue
+        # 计划会影响实际资源消耗，不能按简称或相近字猜刀。
+        matches = [key for key, info in sword_db.all_swords().items()
+                   if name in (info['name'], info.get('name_zh'))]
+        if len(matches) != 1:
+            raise FlowAborted(f'未能唯一确认目标「{name}」，请填中日文全名，未点火')
+        if matches[0] not in targets:
+            targets.append(matches[0])
+    return tuple(targets)
+
+
+def _name(key):
+    info = sword_db.all_swords()[key]
+    return info.get('name_zh') or info['name']
 
 
 def order(params, daily=False):
@@ -57,7 +88,29 @@ def order(params, daily=False):
             or type(speed) is not bool or (daily and ten)
             or any(type(v) is not int or not 50 <= v <= 999 for v in recipe)):
         raise FlowAborted('请检查炉数、加速符和配方，日服普通配方每项 50～999')
-    return Order(action, times, recipe, speed, ten, daily)
+    targets = _targets(params.get('watch_names', ''))
+    stop = params.get('stop_on_hit', True)
+    if type(stop) is not bool:
+        raise FlowAborted('请检查锻出目标就收手的设置')
+    if targets and ten and action == 'start':
+        raise FlowAborted('日服十连尚不能核对全部结果，请改用单锻或清空目标名单，未点火')
+    return Order(action, times, recipe, speed, ten, daily, targets, stop)
+
+
+def _daily_hit(store, job):
+    if not job.daily or not job.watching or job.action == 'collect':
+        return None
+    start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    rows = store.recent_events(event_type='forge.collected', script='jp_listener',
+                               from_ts=start.timestamp(), to_ts=(start+timedelta(days=1)).timestamp(),
+                               limit=1000)
+    for row in rows:
+        for sword in row['payload'].get('swords', []):
+            sid = sword.get('sword_id')
+            found = sword_db.find_game_sword(sid) if type(sid) is int else None
+            if found and found[0] in job.targets:
+                return found[0]
+    return None
 
 
 def remaining(store, job):
@@ -165,8 +218,15 @@ def capacity(im, room):
         raise SallyStop('未确认锻刀页')
     for raw, score in jp_ocr.read(im.crop((1155, 139, 1320, 188))):
         match = re.fullmatch(r'(\d+)/(\d+)', unicodedata.normalize('NFKC', ''.join(raw.split())))
-        if match and score >= .94 and int(match[1]) == room.get('held'):
-            return max(0, int(match[2]) - int(match[1]))
+        if not match or int(match[1]) != room.get('held'):
+            continue
+        held, limit = map(int, match.groups())
+        if score >= .94:
+            return max(0, limit - held)
+        # 150 / 150 的空白和斜杠会拖低整行置信度。单独读两侧，要求和整行一致。
+        if (im.size == (1508, 1003) and number(im, (1155, 139, 1215, 188), .94) == held
+                and number(im, (1241, 139, 1312, 188), .94) == limit):
+            return max(0, limit - held)
     raise SallyStop('刀位与本次刀帐未对上，未点火')
 
 
@@ -242,7 +302,7 @@ def finish(nav, sword_id):
                 and matches(im, (940, 608, 1079, 659), 'スキップ')):
             nav.device.click(Point(740, 733))
             wait(nav, HELD, '所持刀剣')
-            return info.get('name_zh') or info['name']
+            return found[0]
     raise SallyStop('未认出收刀画面，请确认结果，未继续开炉')
 
 
@@ -257,7 +317,11 @@ def collect(nav, store, room, slot):
     result = receipt(store, 'forge.collected', cursor)['payload']
     if result.get('slot_no') not in (None, slot) or result.get('count') != 1:
         raise SallyStop('收刀回执与炉位不符')
-    return finish(nav, result['swords'][0]['sword_id'])
+    swords = result.get('swords')
+    if (not isinstance(swords, list) or len(swords) != 1 or not isinstance(swords[0], dict)
+            or type(swords[0].get('sword_id')) is not int):
+        raise SallyStop('收刀结果不完整，未继续开炉')
+    return finish(nav, swords[0]['sword_id'])
 
 
 def verify_start(job, room, slot, speed, result):
@@ -290,6 +354,8 @@ def start(nav, store, room, job, slot):
     recipe_page(current, job)
     if amounts(current) != job.recipe or check_box(current, 657) != job.speed:
         raise SallyStop('配方或加速符状态已变化，未点火')
+    if _daily_hit(store, job):
+        raise SallyStop('今日目标已入手，未继续点火')
     if latest(store, 'forge.started')['id'] != cursor or not remaining(store, job):
         raise SallyStop('锻刀记录发生变化，未点火')
     if not store.record_event('forge.requested', {'slot_no': slot, 'count': job.count,
@@ -300,7 +366,7 @@ def start(nav, store, room, job, slot):
     result = event['payload']
     verify_start(job, room, slot, speed, result)
     if job.speed:
-        return '已收取' + finish(nav, result['sword_id'])
+        return finish(nav, result['sword_id'])
     wait(nav, HELD, '所持刀剣', seconds=45)
     return f"已开炉，预计日本时间 {result['finished_at']} 完成"
 
@@ -317,6 +383,16 @@ def affordable(job, room, free):
 
 
 def execute(nav, store, job):
+    if job.targets:
+        mode = '命中即停' if job.stop_on_hit else '命中只报喜'
+        yield f'[日服锻刀] 目标：{"、".join(map(_name, job.targets))}，{mode}'
+        if job.ten and job.action == 'preview':
+            yield '[日服锻刀] 十连尚不能核对全部结果，带目标名单时不会点火'
+            return
+        hit = _daily_hit(store, job)
+        if hit:
+            yield f'[日服锻刀] 今天已锻出目标【{_name(hit)}】，不再开炉'
+            return
     todo = remaining(store, job)
     opened = collected = 0
     if job.daily and job.action != 'collect':
@@ -342,13 +418,17 @@ def execute(nav, store, job):
                        f'委托符 {job.bills} 张，加速符 {job.count if job.speed else 0} 张，未收刀、未点火')
             break
         previous = room
+        acquired = None
         if done:
             slot = done[0]
-            name = collect(nav, store, room, slot)
+            acquired = collect(nav, store, room, slot)
             collected += 1
-            yield f'[日服锻刀] 从第 {slot} 炉收取{name}'
+            yield f'[日服锻刀] 从第 {slot} 炉收取{_name(acquired)}'
             gained = 1
         elif job.action == 'collect' or left <= 0:
+            break
+        elif job.watching and not job.speed and any(not s['multiple'] for s in room['slots'].values()):
+            yield '[日服锻刀] 还有单锻未收，待下次确认结果再开炉'
             break
         elif reason or not empty:
             detail = reason or '暂无空炉，不等待、不加速已有炉位'
@@ -363,12 +443,26 @@ def execute(nav, store, job):
             opened += 1
             gained = job.count if job.speed else 0
             collected += gained
+            if job.speed:
+                acquired = result
+                result = '已收取' + _name(acquired)
             yield f'[日服锻刀] 第 {slot} 炉{result}'
         leave(nav)
         room = enter(nav, store)
         if (room['held'] != previous['held'] + gained
                 or (str(slot) in room['slots']) != (gained == 0)):
             raise SallyStop('刀帐数量或炉位变化与预计不符，停止且不补点')
+        if acquired in job.targets:
+            name = _name(acquired)
+            yield f'[日服锻刀] 🎉 第 {slot} 炉出了目标【{name}】！'
+            try:
+                from .notify import notify
+                notify(f'日服锻刀出了【{name}】！', title='JP Forge Hit!', tags='tada,sword')
+            except Exception:
+                yield '[日服锻刀] 报喜通知未发出'
+            if job.stop_on_hit:
+                yield '[日服锻刀] 目标到手，按设定收手'
+                break
     leave(nav)
     if job.action != 'preview':
         yield f'[日服锻刀] 本次开炉 {opened} 次，收刀 {collected} 振'
