@@ -1297,19 +1297,34 @@ register_script("kyouka", "强化训练", "对大规模作战强化计划：评�
                         {"key": "stop_on_fatigue", "type": "toggle",
                          "label": "疲劳到线收工", "default": True,
                          "help": "出阵前读全队疲劳，最低值到线（默认 20）就安全收工；虚拟伤害不碎刀，但疲劳照攒。"}])
-register_script("hyakki", "百鬼夜行", "第一部队出阵。可开启自动换队长，或在令牌耗尽后自动补充。",
+
+
+def _hyakki_route_fields():
+    fields = [
+        {"key": "enemy", "type": "select", "label": "敌人档位",
+         "options": [["甲", "甲"], ["乙", "乙"], ["丙", "丙"]],
+         "default": "丙",
+         "help": "对应游戏里的部队名称后缀。强力敌人出现时仍按该档位选择。"},
+        {**_run_count_field(), "label": "出阵局数"},
+        {**_ticket_refill_field(), "label": "是否补充手形",
+         "help": "开启后，已有通行令牌用完才补，每次花 300 小判补 1 张，直到完成设定的出阵局数。关闭后，令牌用完就收工。"},
+        *_captain_rotation_fields(),
+    ]
+    ordinary = {"key": "route", "not": "巨大之眼"}
+    for field in fields:
+        previous = field.get("visibleWhen")
+        field["visibleWhen"] = {"all": [ordinary, previous]} if previous else ordinary
+    return fields
+
+
+register_script("hyakki", "百鬼夜行", "第一部队出阵。常规路线可换队长、补票。巨大之眼只打一局，会推进剧情和最终决战。",
                 _wrap_inventory("百鬼夜行", _build_hyakki),
                 params=[{"key": "route", "type": "select", "label": "迎击路线",
-                         "options": [["高", "高难度"], ["中", "中难度"], ["低", "低难度"]],
-                         "default": "低"},
-                        {"key": "enemy", "type": "select", "label": "敌人档位",
-                         "options": [["甲", "甲"], ["乙", "乙"], ["丙", "丙"]],
-                         "default": "丙",
-                         "help": "对应游戏里的部队名称后缀。强力敌人出现时仍按该档位选择。"},
-                        {**_run_count_field(), "label": "出阵局数"},
-                        {**_ticket_refill_field(), "label": "是否补充手形",
-                         "help": "开启后，已有通行令牌用完才补，每次花 300 小判补 1 张，直到完成设定的出阵局数。关闭后，令牌用完就收工。"},
-                        *_captain_rotation_fields(),
+                         "options": [["高", "高难度"], ["中", "中难度"], ["低", "低难度"],
+                                     ["巨大之眼", "巨大之眼（含最终决战）"]],
+                         "default": "低",
+                         "help": "巨大之眼会推进剧情，含最后一击。只打一局，不选档位、不补票、不换队长。最终决战需第一部队满六振。"},
+                        *_hyakki_route_fields(),
                         {"key": "stop_on_fatigue", "type": "toggle",
                          "label": "队员疲劳过低时收工", "default": True,
                          "help": "任一队员疲劳低于停止线就收工，默认停止线为 20。换队长只会调整站位。"}])

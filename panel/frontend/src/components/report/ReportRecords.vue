@@ -89,7 +89,7 @@ function eventDetail(item: any) {
   }
   if (item.event_type === 'raid.round_completed') return `难度 ${p.difficulty ?? '未指定'} · ${Number.isFinite(Number(p.shells)) && Number(p.shells) > 0 ? `带回 ${Number(p.shells).toLocaleString()} 夜光贝` : '完成一圈'}`
   if (item.event_type === 'hyakki.round_completed') {
-    const parts = [`${p.route ? `${p.route}难度` : '难度未记录'}${p.enemy ? ` · ${p.enemy}` : ''}`]
+    const parts = [`${p.route === '巨大之眼' ? p.route : p.route ? `${p.route}难度` : '难度未记录'}${p.enemy ? ` · ${p.enemy}` : ''}`]
     if (p.sequence != null) parts.push(`第 ${p.sequence} 局`)
     if (p.evaluation) parts.push(`评价${p.evaluation}`)
     if (Number.isFinite(p.kills)) parts.push(`击破 ${p.kills.toLocaleString()}`)
@@ -209,7 +209,7 @@ function activityDetail(item: any) {
     return `难度·${hanafudaDifficulty(p.difficulty)} · 部队${p.team_no ?? '未指定'} · ${known.length === items.length ? `共带回 ${tama.toLocaleString()} 个玉` : `${known.length}/${items.length} 圈读到玉数，共 ${tama.toLocaleString()} 个`}`
   }
   if (item.event_type === 'hyakki.round_completed' && items.length > 1) {
-    const parts = [p.route ? `${p.route}难度` : '难度未记录']
+    const parts = [p.route === '巨大之眼' ? p.route : p.route ? `${p.route}难度` : '难度未记录']
     if (p.enemy) parts.push(p.enemy)
     for (const [key, label] of [['kills', '合计击破 '], ['exp', '合计经验 +']]) {
       const values = items.map((entry: any) => entry.payload?.[key])
