@@ -1612,6 +1612,20 @@ def hanafuda_plan(store, card: dict, *, now_dt: datetime) -> dict:
     return currency_plan(store, card, now_dt=now_dt, mechanics="hanafuda")
 
 
+def ticket_refills(card: dict, start: datetime, end: datetime, *, zone) -> int:
+    """严格在起止之间的自然回票数，假设能及时用掉，不含现存票和开场赠票。"""
+    day = start.astimezone(zone).date()
+    last = end.astimezone(zone).date()
+    count = 0
+    while day <= last:
+        for hour in card.get("refill_hours") or [5, 17]:
+            refill = datetime.combine(day, datetime.min.time(), tzinfo=zone) + timedelta(hours=hour)
+            if start < refill < end:
+                count += 1
+        day += timedelta(days=1)
+    return count * int(card["refill_amount"])
+
+
 def _remaining_free_tickets(card: dict, start_dt: datetime | None,
                             end_dt: datetime, now_dt: datetime) -> int | None:
     """从现在到收摊还能免费领多少张通行手形（回票点 × 每次回票数）。
@@ -1624,20 +1638,7 @@ def _remaining_free_tickets(card: dict, start_dt: datetime | None,
     if refill_amount is None:
         return None
     refill_amount = int(refill_amount)
-    hours = card.get("refill_hours") or [5, 17]
-    count = 0
-    day = (start_dt or now_dt).date() - timedelta(days=1)
-    while day <= end_dt.date():
-        for hour in hours:
-            refill = (datetime.combine(day, datetime.min.time(), tzinfo=_TZ)
-                      + timedelta(hours=hour))
-            if start_dt is not None and refill <= start_dt:
-                continue
-            if refill <= now_dt or refill >= end_dt:
-                continue
-            count += 1
-        day += timedelta(days=1)
-    free = count * refill_amount
+    free = ticket_refills(card, max(start_dt or now_dt, now_dt), end_dt, zone=_TZ)
     if start_dt is not None and now_dt < start_dt:
         free += refill_amount  # 开场所持的一手
     return free
@@ -1660,17 +1661,7 @@ def _count_free_tickets(card: dict, start_dt: datetime, end_dt: datetime) -> int
     refill_amount = card.get("refill_amount")
     if refill_amount is not None:
         # 新模型：cap + 严格在窗口内的回票点 × refill_amount
-        refill_amount = int(refill_amount)
-        count = 0
-        day = start_dt.date() - timedelta(days=1)
-        while day <= end_dt.date():
-            for hour in hours:
-                refill = (datetime.combine(day, datetime.min.time(), tzinfo=_TZ)
-                          + timedelta(hours=hour))
-                if start_dt < refill < end_dt:
-                    count += 1
-            day += timedelta(days=1)
-        return cap + count * refill_amount
+        return cap + ticket_refills(card, start_dt, end_dt, zone=_TZ)
 
     # 老模型（无 refill_amount）：维持原 12 小时回满窗口交集逻辑
     count = 0

@@ -47,7 +47,14 @@ def refresh_jp(state_dir, fetch=_fetch, now=None):
     if cache:
         old = {row["url"]: row for row in cache["data"]["announcements"]
                if isinstance(row, dict) and isinstance(row.get("url"), str)}
-        if 0 <= now - cache["fetched_at"] < TTL and not cache.get("partial"):
+        # 旧版备战记录没有经验倍率，只重读缺字段的公告。
+        upgrade = False
+        for row in old.values():
+            if not row.get("stale") and row.get("benefit") == "经验加倍" and "exp_multipliers" not in row:
+                row["stale"] = True
+                upgrade = True
+        if (not upgrade
+                and 0 <= now - cache["fetched_at"] < TTL and not cache.get("partial")):
             return True
     today = datetime.fromtimestamp(now, JST).date()
     cutoff = (today - timedelta(days=40)).isoformat()

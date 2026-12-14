@@ -120,11 +120,13 @@ def jp_timeline(rows, now, fresh):
         end = datetime.fromisoformat(row["end_at"]) if row.get("end_at") else None
         if (end and local >= end) or today > row["end_date"]:
             continue
-        if row["kind"] != "event":
-            timeline["signals"].append(row)
-            continue
         # 维护结束时刻未知，不能在当天零点宣称已开场。
         uncertain = (not start and today == row["start_date"]) or (not end and today == row["end_date"])
+        if row["kind"] != "event":
+            started = local >= start if start else today > row["start_date"]
+            active = bool(fresh and not row.get("stale") and not uncertain and started)
+            timeline["signals"].append({**row, "active": active})
+            continue
         if uncertain or not fresh or row.get("stale"):
             group = "unverified"
         elif (start and start <= local) or today > row["start_date"]:

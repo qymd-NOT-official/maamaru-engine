@@ -3,22 +3,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from math import ceil
 
-from . import event_briefing, expedition_planner, sword_db
-from .youzu_log import injury_tier
-
-
-def _matches(name, rules):
-    # 巧克力也叫战术强化训练，不能仅凭系列名认作南瓜。
-    return any(alias in (name or "") for alias in rules["match"])
-
-
-def _period(snapshot, rules):
-    timeline = (snapshot["calendar"] or {}).get("timeline", {})
-    for phase in ("ongoing", "upcoming", "later", "unverified"):
-        for item in timeline.get(phase, []):
-            if _matches(item.get("name"), rules):
-                return {"phase": phase, "event": item}
-    return {"phase": "preview", "event": None}
+from . import event_briefing, event_planning, sword_db
 
 
 def _resets(period, now, rule):
@@ -40,43 +25,13 @@ def _resets(period, now, rule):
     return max(0, ceil((end - first) / timedelta(days=1)))
 
 
-def _forecast(period, now, stock, reserved, cost):
-    """只外推开场前的整天，不把计划中的远征和历史进账重复相加。"""
-    if period["phase"] not in ("upcoming", "later"):
-        return None
-    if not stock["fresh"] or stock["count"] is None or stock.get("daily_net") is None:
-        return None
-    event = period["event"]
-    if not event.get("start_at") or not stock.get("days_observed"):
-        return None
-    start = datetime.fromisoformat(event["start_at"])
-    if not start.tzinfo:
-        return None
-    days = int((start.timestamp() - now) // 86400)
-    if days < 1:
-        return None
-    expected = max(0, int(stock["count"] + days * stock["daily_net"]))
-    return {"days": days, "expected_koban": expected,
-            "shortfall_at_max": max(0, cost - max(0, expected - reserved))}
-
-
-def _routes(server, gap):
-    # 地图表标注的是国服大成功收益，不当作确定收入。
-    maps = [(code, row) for code, row in expedition_planner.load_maps().items()
-            if row["rules"].get("server") == server and row.get("小判") and row.get("duration_min")]
-    maps.sort(key=lambda pair: pair[1]["小判"] / pair[1]["duration_min"], reverse=True)
-    return [{"code": code, "name": row["name"], "minutes": row["duration_min"],
-             "great_success_koban": row["小判"], "great_successes_needed": ceil(gap / row["小判"])}
-            for code, row in maps[:2]]
-
-
 def _budget(snapshot, rules, period, updates, tokens, reserve, spread):
     server = snapshot["server"]
     rule = rules["servers"][server]
     stock = snapshot["resources"]["小判"]
     count = stock["count"]
     other = sum(item["amount"] for item in snapshot["koban_budgets"]
-                if not _matches(item.get("event"), rules) and item.get("amount"))
+                if not event_planning.matches(item.get("event"), rules) and item.get("amount"))
     resets = _resets(period, snapshot["generated_at"], rule)
     # 只在明确按整期分摊时考虑将来的恢复。默认是单次脚本预算。
     replenished = resets * rule["daily"] if spread and resets else 0
@@ -102,7 +57,7 @@ def _budget(snapshot, rules, period, updates, tokens, reserve, spread):
         notes.append(f"若及时用掉免费令牌，剩余{resets}次恢复最多补{replenished}枚。" + limit)
     if other or reserve:
         notes.append(f"另留 {reserve} 小判，其他活动已预留 {other} 小判。")
-    forecast = _forecast(period, snapshot["generated_at"], stock, reserve + other, high)
+    forecast = event_planning.forecast(period, snapshot["generated_at"], stock, reserve + other, high)
     if gap is None:
         notes.append("还没有小判读数，暂时无法判断缺口。")
     elif forecast:
@@ -123,7 +78,7 @@ def _budget(snapshot, rules, period, updates, tokens, reserve, spread):
         notes.append(f"最近有{stock['days_observed']}天有效记录，按日均净变化{stock['daily_net']:+g}估算，"
                      f"距离开场还有{forecast['days']}个整天，预计届时约有{forecast['expected_koban']}小判。")
     projected_gap = forecast["shortfall_at_max"] if forecast else gap
-    routes = _routes(server, projected_gap) if projected_gap else []
+    routes = event_planning.routes(server, projected_gap) if projected_gap else []
     if routes:
         notes.append("地图按大成功时薪排序，未验证可派队伍，实际收入可能更低。")
     return {"updates": updates, "spread": spread, "available_tokens": available, "future_resets": resets,
@@ -132,40 +87,13 @@ def _budget(snapshot, rules, period, updates, tokens, reserve, spread):
             "shortfall_at_min": minimum_gap, "forecast": forecast, "routes_if_all_great_success": routes}
 
 
-def _busy_names(home):
-    # 占用记录只有名字时，避开可能同名的候选，不猜具体是哪一振。
-    names = set()
-    for key in ("repair", "kiwame_return", "parties"):
-        if not home[key]["fresh"]:
-            continue
-        for slot in home[key]["value"] or []:
-            if key == "parties":
-                if not slot.get("finished_at"):
-                    continue
-                members = slot.get("members") or []
-            else:
-                members = [slot]
-            for member in members:
-                if member.get("name"):
-                    names.add(member["name"].split("·")[0])
-    return names
-
-
 def _candidates(snapshot, rule):
-    busy = _busy_names(snapshot["home"])
     catalog = sword_db.all_swords()
     groups = defaultdict(list)
-    for row in snapshot["swords"]["entries"]:
+    for row, injury in event_planning.candidates(snapshot):
         level, form = row["level"], row["form_status"]
         name, key = row["name_zh"], row["sword_catalog_id"]
-        if not name or not key or name in busy or form not in ("normal", "kiwame"):
-            continue
-        if type(level) is not int or not 0 < level < rule["training_target"]:
-            continue
-        if form == "normal" and level < rule["normal_min"]:
-            continue
-        injury = injury_tier(row["survival"], row["survival_max"])
-        if injury == "重伤":
+        if level >= rule["training_target"] or (form == "normal" and level < rule["normal_min"]):
             continue
         kind = row["sword_type"]
         covers = [kind] if kind in rule["types"] else []
@@ -237,7 +165,7 @@ def _team(snapshot, rule):
 def plan(snapshot, *, updates, tokens=None, reserve=0, spread=False):
     guide = next(g for g in event_briefing.load_guide()["entries"] if g["id"] == "pumpkin")
     rules = guide["planning"]
-    period = _period(snapshot, rules)
+    period = event_planning.period(snapshot, rules)
     return {
         "server": snapshot["server"], "generated_at": snapshot["generated_at"],
         "event": guide["name"], "period": period, "advice_only": True,

@@ -4976,10 +4976,21 @@ def api_planning_events(server: str = ""):
     snapshot = api_planning_snapshot(server)
     calendar = snapshot["calendar"]
     guides = related_guides(calendar["timeline"]) if calendar else {}
+    if "raid" in guides:
+        from touken.raid_planning import plan as raid_plan
+        guides["raid"]["advice"] = raid_plan(snapshot)
     if "pumpkin" in guides and guides["pumpkin"]["phase"] in ("ongoing", "upcoming", "later"):
         guides["pumpkin"]["advice"] = _pumpkin_advice(snapshot)
     return {"server": snapshot["server"], "generated_at": snapshot["generated_at"],
             "calendar": calendar, "guides": guides, "advice_only": True}
+
+
+@app.get("/api/planning/raid")
+def api_raid_plan(server: str = "", runs: int | None = Query(None, ge=0),
+                  tickets: int | None = Query(None, ge=0), reserve: int = Query(0, ge=0)):
+    """试算剩余出阵次数，不读取或修改日常挂机次数。"""
+    from touken.raid_planning import plan
+    return plan(api_planning_snapshot(server), runs=runs, tickets=tickets, reserve=reserve)
 
 
 @app.get("/api/planning/pumpkin")
