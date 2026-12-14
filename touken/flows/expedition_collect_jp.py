@@ -8,9 +8,8 @@
 素材标定状态（诚实声明）：
 - 本丸模板 home/catalog：已标定（resource/base/image/jp/，来自运行帧）。
 - ROI 与点击点：两服游戏画面同构，从国服配置（1280×720）按比例迁移。
-- 结算标题词「遠征結果」、归来横幅词「帰」：按国服同款语义与单字策略
-  （书法字 OCR 会拆单字，国服用「归」）迁移，**待日服真机远征归来时
-  标定**。认不出的失败方向是「画面未确认→停在本丸、不再派」，安全。
+- 结算标题「遠征結果」与横幅「遠征」「帰」待日服归来实机标定。
+  认不出的过场只等待，不点击或再派。
 - 日服收据通道（JSON 收据仲裁）未建：_collection_facts 恒返回 []，
   结算一律走视觉流水账（JP_DATA_DIR/collect_journal.jsonl，认不出
   的字段诚实记 unknown，不臆造）。再派另行用游戏前后两次队伍状态核对。
@@ -37,8 +36,7 @@ _TAP_POINT = (0.5, 0.8333)                           # 国服 [640,600]
 
 # 日语 OCR 词（标定状态见模块 docstring）
 _SETTLEMENT_TITLE_WORD = "遠征結果"
-# 书法字横幅整句会被 OCR 拆成单字（国服因此用「归」做包含匹配），
-# 日服同理用「帰」单字，宁宽勿漏——误中横幅的代价只是多点一下。
+# 横幅可能拆字，归来相关字样须同时出现，不能仅凭「帰」自动点击。
 _BANNER_WORD = "帰"
 
 _HOME_TEMPLATE = "home/catalog"
@@ -86,31 +84,72 @@ class JpExpeditionCollectViewMixin:
             return "[收菜] 日服设备通道未连接，请从まあ丸打开游戏后重试"
         return None
 
-    def _collect_trigger_return_animation(self):
-        """远征界面 → 回本丸，强制换场景勾出归来动画；到位返回 True。"""
-        yield "[收菜] 🧺 先绕去远征界面再回本丸，勾一下归来动画..."
-        boundary = time.time()
-        for nav_msg in self.navigate_to_stream("远征"):
-            yield nav_msg
-        if self.current_location != "远征":
-            yield "[收菜] 没能到达远征界面，停"
+    # 日服自动播放归来，过场中只等，不点未识别的弹窗。
+    _collect_skip_transition = False
+
+    def _return_visible(self, scene):
+        if scene not in ('home', 'unknown', 'dialog'):
             return False
+        return self._collect_at_settlement() or (scene != 'dialog' and self._collect_at_banner())
+
+    def _collect_trigger_return_animation(self):
+        if getattr(self, "_return_on_screen", False):
+            self._return_on_screen = False
+            yield "[收菜] 接续自动归来的远征"
+            return True
         frame = self.device.screenshot(force=True)
-        if self.classify(frame) != 'expedition':
-            raise jp_sally.SallyStop('没确认到远征列表，已停止')
-        if getattr(self, "watch", None) is not None:
-            self._before_collection = self._fresh_party(boundary)
-        self._click_hit('common/back', '远征页返回箭头', image=frame)
+        scene = self.classify(frame)
+        watch = getattr(self, "watch", None)
+        self._before_collection = {}
+        self._settlement_count = 0
+        if self._return_visible(scene):
+            yield "[收菜] 远征已自动归来，直接接续结算"
+            if watch is not None:
+                latest = watch.latest()
+                if latest and 0 <= time.time() - latest[0] <= jp_sally.PARTY_DATA_MAX_AGE:
+                    self._before_collection = latest[1]
+            return True
+        verify_route = watch is not None and (JP_DATA_DIR / "state" / "expeditions.json").is_file()
+        if scene == 'home' and not verify_route:
+            yield "[收菜] 已在本丸，检查自动归来的部队"
+            return True
+
+        boundary = time.time()
+        if scene == 'shiki_menu' or (verify_route and scene != 'expedition'):
+            if verify_route:
+                yield "[收菜] 再派前核对远征部队和原图"
+            yield from self.navigate_to_stream("远征")
+            frame = self.device.screenshot(force=True)
+            scene = self.classify(frame)
+            if self._return_visible(scene):
+                return True
+            if scene != 'expedition':
+                raise jp_sally.SallyStop('没确认到远征列表，已停止')
+        if scene == 'expedition':
+            if verify_route:
+                self._before_collection = self._fresh_party(boundary)
+            self._click_hit('common/back', '远征页返回箭头', image=frame)
+        elif scene == 'formation':
+            self._click_near('formation/label', jp_sally.BACK_ARROW_OFFSET, '编成页返回箭头', image=frame)
+        else:
+            if scene in ('era', 'map', 'team'):
+                self._click_hit('home/catalog', '目録', image=frame)
+                self._wait(frozenset({'directory'}), jp_sally.NAV_TIMEOUT,
+                           frozenset({scene, 'unknown', 'loading'}), '打开目录')
+                scene = 'directory'
+            if scene != 'directory':
+                raise jp_sally.SallyStop('未确认回本丸入口或远征归来画面，已停止')
+            self._click_hit('directory/home', '目录本丸瓦')
         deadline = time.monotonic() + jp_sally.NAV_TIMEOUT
         while time.monotonic() < deadline:
             frame = self.device.screenshot(force=True)
-            if (self.classify(frame) == 'home' or self._collect_at_settlement()
-                    or self._collect_at_banner()):
+            scene = self.classify(frame)
+            if scene == 'home' or self._return_visible(scene):
                 self.current_location = "本丸"
                 return True
             time.sleep(self.poll)
         self._save_debug(frame)
-        raise jp_sally.SallyStop('远征列表返回后没确认本丸或归来画面')
+        raise jp_sally.SallyStop('返回后没确认本丸或归来画面')
 
     def _collect_refresh_frame(self):
         self.device.screenshot(force=True)
@@ -120,8 +159,10 @@ class JpExpeditionCollectViewMixin:
                                     roi=self._roi(_SETTLEMENT_TITLE_ROI)))
 
     def _collect_at_banner(self) -> bool:
-        return bool(self.device.ocr(expected=_BANNER_WORD,
-                                    roi=self._roi(_BANNER_ROI)))
+        roi = self._roi(_BANNER_ROI)
+        return bool(self.device.ocr(expected=_BANNER_WORD, roi=roi)
+                    and self.device.ocr(expected="遠征", roi=roi)
+                    and not self.device.ocr(expected="強制", roi=roi))
 
     def _collect_at_home(self) -> bool:
         return bool(self.device.template_match(_HOME_TEMPLATE))
@@ -275,3 +316,24 @@ def run_script(config_path=None, params: dict | None = None):
                 yield from host.redispatch_stream(params.get('sakura_before_dispatch', False))
     except jp_sally.SallyStop as exc:
         raise FlowAborted(str(exc)) from exc
+
+
+def clear_return(nav, scene, *, defer=False):
+    """本丸导航时只接续明确的归来画面，不主动换页或再派。"""
+    if scene not in ('home', 'unknown', 'dialog') or not callable(getattr(type(nav.device), 'ocr', None)):
+        return False
+    host = JpExpeditionCollect(nav.device, log=nav.log)
+    if not host._return_visible(scene):
+        return False
+    if defer:
+        return True
+    host._return_on_screen = True
+    stream = host.collect_expedition_stream()
+    while True:
+        try:
+            line = next(stream)
+        except StopIteration as done:
+            if not done.value:
+                raise jp_sally.SallyStop("远征归来后没能确认回到本丸")
+            return True
+        nav.log(line)

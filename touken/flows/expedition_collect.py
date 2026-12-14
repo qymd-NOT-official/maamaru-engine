@@ -15,16 +15,14 @@ import time
 class ExpeditionCollectMixin:
     """远征收取公共循环；UI 与数据触点全部是钩子。"""
 
+    _collect_skip_transition = True
+
     def collect_expedition_stream(self, redispatch=None):
         """
         流式收菜：领取远征完成的奖励
 
-        原理（用户亲授）：远征完成后，【重新进入本丸场景】会自动播放
-        「远征归来」横幅 → 点一下进「远征结果」结算 → 再点翻页，
-        多支队伍同时回来就多张结算连翻，翻完回到本丸。
-
-        所以流程：远征界面 → 回本丸（强制换场景触发动画）→ 循环
-        识别横幅/结算并点过，直到确认站在本丸且无事发生。
+        国服换场景回本丸触发归来，日服可直接接续已出现的横幅或结算。
+        多支队伍同时回来时连续翻页，直到确认本丸。
         识别与点击走 _collect_* 钩子，由各服画面适配实现。
 
         Args:
@@ -48,7 +46,7 @@ class ExpeditionCollectMixin:
         started_at = int(time.time())
         screen_unresolved = False
 
-        # ========== 1. 换场景回本丸，触发归来动画 ==========
+        # 由各服确认本丸或归来画面。
         reached = yield from self._collect_trigger_return_animation()
         if not reached:
             return False
@@ -107,7 +105,8 @@ class ExpeditionCollectMixin:
             if unknown_streak > 5:
                 screen_unresolved = True
                 break
-            self._collect_tap()
+            if self._collect_skip_transition:
+                self._collect_tap()
             time.sleep(1.0)
         else:
             screen_unresolved = True

@@ -174,6 +174,12 @@ class JpNavigator:
                                 int(base_h * STORY_TAP_AT[1])))
         self.log(f'剧情/新刀获得画面，帮点翻页（第 {count} 下）…')
 
+    defer_expedition_return = False
+
+    def _handle_expedition_return(self, scene):
+        from .flows.expedition_collect_jp import clear_return
+        return clear_return(self, scene, defer=self.defer_expedition_return)
+
     def _wait(self, targets: frozenset[str], timeout: float,
               passable: frozenset[str], what: str) -> str:
         """轮询画面直到命中 targets；弹窗立即中止，卡死超时熔断。"""
@@ -184,6 +190,8 @@ class JpNavigator:
         while time.monotonic() < deadline:
             image = self.device.screenshot(force=True)
             screen = self.classify(image)
+            if 'home' in targets and self._handle_expedition_return(screen):
+                return 'home'
             if screen in targets:
                 return screen
             if screen == 'unknown' and not reloaded and self._reload_updated_data(image):
@@ -320,7 +328,9 @@ class JpNavigator:
                 elif not departed:
                     time.sleep(self.poll)
                     continue
-                else:
+                if self._handle_expedition_return(screen):
+                    return
+                if screen == 'home':
                     self.log('游戏已重新进入本丸')
                     return
                 if self._handle_boot_interruption(image, screen):
@@ -409,6 +419,10 @@ class JpNavigator:
         reloaded = False
         while time.monotonic() < deadline:
             image, screen = self._startup_screen()
+            if self._handle_expedition_return(screen):
+                last_change = time.monotonic()
+                unknown_since = None
+                continue
             if screen in targets:
                 return screen
             if screen == 'unknown' and not reloaded and self._reload_updated_data(image):

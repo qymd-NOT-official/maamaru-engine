@@ -49,12 +49,15 @@ class _DailyNavigator(JpSortie):
         return True
 
 
-def _home(*, startup=False, scheduled=False):
+def _home(*, startup=False, scheduled=False, collecting=False):
     browser = jp_browser.JpBrowser()
     with jp_game_device.JpGameDevice(browser) as device:
         browser.close_dmm_campaign_banner()
         nav = _DailyNavigator(device)
         image, scene = nav._startup_screen()
+        nav.defer_expedition_return = collecting
+        if nav._handle_expedition_return(scene):
+            return
         if scene == 'home':
             return
         if scene in ('repair', 'repair_select'):
@@ -141,13 +144,14 @@ def run(config_path, params, dispatch):
     }
     expected_failures = (FlowAborted, jp_sally.SallyStop, jp_browser.BrowserError,
                          jp_vision.TemplateNotFound, TimeoutError)
+    entry = {'collecting': True} if '收远征' in selected else {}
     try:
         if params.get('_scheduled_start') is True:
             yield '[日服日课] 到点开工，等待日服游戏页面'
             _wait_for_browser()
-            _home(startup=True, scheduled=True)
+            _home(startup=True, scheduled=True, **entry)
         else:
-            _home(startup=True)
+            _home(startup=True, **entry)
     except expected_failures as exc:
         raise FlowAborted(f'日服日课无法进入本丸：{exc}') from exc
 

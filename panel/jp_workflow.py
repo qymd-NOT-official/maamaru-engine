@@ -114,14 +114,15 @@ def run(steps, config_path, registry):
         yield f"[日服工作流] {step}"
         try:
             if number == 1:
-                jp_daily._home(startup=True)
+                jp_daily._home(startup=True, collecting=script == "jp-expedition-collect")
             for line in registry[script]["fn"](config_path, settings):
                 yield line
                 if script == "jp-practice" and isinstance(line, str):
                     status = _practice_report_status(line)
                     if line == "[演练] 到达演练失败" or (status and status.startswith("✗")):
                         raise FlowAborted(status or line)
-            jp_daily._home()
+            collect_next = number < len(steps) and steps[number][0] == "jp-expedition-collect"
+            jp_daily._home(collecting=collect_next)
         except (FlowAborted, jp_daily.jp_sally.SallyStop, jp_daily.jp_browser.BrowserError,
                 jp_daily.jp_vision.TemplateNotFound, TimeoutError, ValueError) as exc:
             raise FlowAborted(f"{step}未完成，工作流已停止。{exc}") from exc

@@ -40,7 +40,8 @@ def test_repeated_steps_get_separate_settings():
 def test_workflow_checks_home_and_stops_on_failure(monkeypatch, failure):
     calls = []
 
-    def home(startup=False):
+    def home(startup=False, collecting=False):
+        assert not collecting
         calls.append("start" if startup else "home")
         if not startup and failure == "return":
             raise jp_workflow.jp_daily.jp_sally.SallyStop("回城失败")
@@ -129,3 +130,12 @@ def test_old_jp_steps_are_available_without_rewriting_settings(tmp_path, monkeyp
     assert client.delete(url + "/jp-legacy?server=jp").status_code == 200
     assert client.get(url + "?server=jp").json()["presets"] == []
     assert saved["params"]["jp-workflow"]["nodes"] == steps
+
+
+def test_explicit_collect_owns_popup_at_start_and_between_steps(monkeypatch):
+    calls = []
+    monkeypatch.setattr(jp_workflow.jp_daily, "_home", lambda **kw: calls.append(kw))
+    script = "jp-expedition-collect"
+    monkeypatch.setitem(server._SCRIPTS[script], "fn", lambda *a: iter(["checked"]))
+    list(server._build_jp_workflow(None, {"nodes": [{"script": script}] * 2}))
+    assert calls == [{"startup": True, "collecting": True}, {"collecting": True}, {"collecting": False}]

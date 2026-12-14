@@ -7,7 +7,7 @@
 空收据回退到视觉记账。
 """
 import json
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 import pytest
@@ -48,7 +48,7 @@ class FakeDevice:
         self.ocr_calls.append((expected, roi))
         if expected == jp_collect._SETTLEMENT_TITLE_WORD and self.current == "settlement":
             return True
-        if expected == jp_collect._BANNER_WORD and self.current == "banner":
+        if expected in (jp_collect._BANNER_WORD, "遠征") and self.current == "banner":
             return True
         return None
 
@@ -78,7 +78,7 @@ class JpHost(jp_collect.JpExpeditionCollectViewMixin, ExpeditionCollectMixin):
         yield f"[导航] ✓ 已到达 {target}"
 
     def classify(self, frame):
-        return self.device.current
+        return "unknown" if self.device.current in ("banner", "settlement") else self.device.current
 
     def _click_hit(self, template, what, image=None):
         assert template == 'common/back'
@@ -135,7 +135,7 @@ def test_ocr_words_and_roi_scaling():
     device2 = FakeDevice(["banner"])
     host2 = JpHost(device2)
     assert host2._collect_at_banner() is True
-    expected2, roi2 = device2.ocr_calls[-1]
+    expected2, roi2 = device2.ocr_calls[0]
     assert expected2 == "帰"
     assert (roi2.x, roi2.y, roi2.w, roi2.h) == (380, 180, 520, 300)
 
@@ -221,7 +221,7 @@ def test_full_collect_loop_visual_fallback(tmp_path, monkeypatch):
     assert "[收菜] 远征归来横幅，点过" in messages
     assert "[收菜] 已翻过第1份远征结算" in messages
     assert "[收菜] ✅ 收了 1 份远征奖励" in messages
-    assert len(device.clicks) == 3
+    assert len(device.clicks) == 2
     # 收据为空 → 视觉流水账顶账
     lines = (tmp_path / "collect_journal.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1
@@ -240,10 +240,92 @@ def test_same_settlement_not_double_counted(tmp_path, monkeypatch):
 
 
 def test_not_reaching_home_stops_early(monkeypatch):
-    device = FakeDevice(["home"])
+    device = FakeDevice(["expedition"])
     host = JpHost(device, reach_home=False)
     ticks = iter([0, jp_collect.jp_sally.NAV_TIMEOUT + 1])
     monkeypatch.setattr(jp_collect.time, 'monotonic', lambda: next(ticks))
     with pytest.raises(jp_collect.jp_sally.SallyStop, match='没确认本丸或归来画面'):
         run(host)
     assert device.clicks == []
+
+
+def test_idle_home_never_visits_expedition():
+    device = FakeDevice(["home"])
+    run(JpHost(device))
+    assert not device.clicks
+
+
+def test_expedition_list_returns_only_once():
+    device = FakeDevice(["expedition", "home"])
+    run(JpHost(device))
+    assert len(device.clicks) == 1
+
+
+@pytest.mark.parametrize("first", ["banner", "settlement"])
+def test_navigation_resumes_automatic_return(tmp_path, monkeypatch, first):
+    monkeypatch.setattr(jp_collect, "JP_DATA_DIR", tmp_path)
+    device = FakeDevice([first, "settlement", "home"] if first == "banner" else [first, "home"])
+    nav = jp_collect.jp_sally.JpNavigator(device)
+    nav.classify = lambda image: "unknown"
+    with patch("time.sleep"):
+        assert nav._wait({"home"}, 5, {"unknown"}, "返回本丸") == "home"
+    assert device.current == "home"
+    journal = (tmp_path / "collect_journal.jsonl").read_text(encoding="utf-8")
+    assert len(journal.splitlines()) == 1
+
+
+def test_defer_to_explicit_collection():
+    device = FakeDevice(["settlement"])
+    nav = jp_collect.jp_sally.JpNavigator(device)
+    nav.defer_expedition_return = True
+    assert nav._handle_expedition_return("dialog")
+    assert not device.clicks
+
+
+@pytest.mark.parametrize("words", [{"帰"}, {"帰", "還"}, {"遠征", "帰", "還", "強制"}])
+def test_unrelated_return_text_is_not_a_banner(words):
+    device = FakeDevice(["unknown"])
+    device.ocr = lambda expected, roi: expected in words
+    assert not jp_collect.jp_sally.JpNavigator(device)._handle_expedition_return("unknown")
+    assert not device.clicks
+
+
+def test_unrecognized_transition_is_not_tapped():
+    device = FakeDevice(["banner", "unknown"])
+    messages = run(JpHost(device))
+    assert len(device.clicks) == 1
+    assert "未确认回到本丸" in "".join(messages)
+
+
+def test_return_already_visible_with_missing_party_skips_redispatch(tmp_path, monkeypatch):
+    monkeypatch.setattr(jp_collect, "JP_DATA_DIR", tmp_path)
+    device = FakeDevice(["settlement", "home"])
+    host = JpHost(device)
+    host.watch = Mock()
+    host.watch.latest.return_value = None
+    run(host)
+    assert len(device.clicks) == 1
+    assert "跳过再派" in "".join(host.redispatch_stream())
+
+
+def test_no_route_record_never_triggers_detour(tmp_path, monkeypatch):
+    monkeypatch.setattr(jp_collect, "JP_DATA_DIR", tmp_path)
+    device = FakeDevice(["home"])
+    host = JpHost(device)
+    host.watch = object()
+    run(host)
+    assert not device.clicks
+
+
+def test_redispatch_verifies_route_but_does_not_leave_visible_settlement(tmp_path, monkeypatch):
+    monkeypatch.setattr(jp_collect, "JP_DATA_DIR", tmp_path)
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "expeditions.json").write_text('{"2": {"era": 1, "slot": 1}}')
+    device = FakeDevice(["settlement", "home"])
+    host = JpHost(device)
+    host.watch = Mock()
+    before = {"party": {"2": {"status": 2}}}
+    host.watch.latest.return_value = (jp_collect.time.time(), before)
+    run(host)
+    assert len(device.clicks) == 1
+    assert host._before_collection == before

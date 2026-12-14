@@ -95,3 +95,19 @@ def test_sortie_is_opt_in_and_keeps_daily_settings_separate(monkeypatch):
     assert calls[0][1] == {'chapter': 1, 'map_no': 1, 'team_no': '3', 'rounds': 2,
                            'repair_threshold': 'light', 'fatigue_threshold': 30,
                            'stop_on_fatigue': True, 'repair_on_injury': 'stop', 'auto_march': True}
+
+
+def test_scheduled_collect_keeps_popup_for_redispatch(monkeypatch):
+    calls = []
+    monkeypatch.setattr(jp_daily, '_home', lambda **kw: calls.append(kw))
+    monkeypatch.setattr(jp_daily, '_record', lambda *a, **kw: None)
+    monkeypatch.setattr(jp_daily, '_wait_for_browser', lambda: None)
+
+    def dispatch(script, path, settings):
+        calls.append((script, settings['redispatch']))
+        yield 'checked'
+
+    list(jp_daily.run(None, {'steps': ['收远征'], '_scheduled_start': True,
+                             'expedition_redispatch': True}, dispatch))
+    assert calls == [{'startup': True, 'scheduled': True, 'collecting': True},
+                     ('jp-expedition-collect', True), {}]

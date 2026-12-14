@@ -40,8 +40,8 @@ const caption = computed(() => {
   if (!schedule.value.available) return '从启动器打开日服本丸即可设置定时安排'
   const parts = []
   if (schedule.value.enabled) parts.push((schedule.value.time || '待设置时间') + ' 一键日课')
-  if (schedule.value.expedition.enabled) parts.push('定时收远征 ' + schedule.value.expedition.times.filter(Boolean).length + ' 次')
-  if (schedule.value.expedition.on_return) parts.push('归来即收')
+  if (schedule.value.expedition.enabled) parts.push('定时开游戏收远征 ' + schedule.value.expedition.times.filter(Boolean).length + ' 次')
+  if (schedule.value.expedition.on_return) parts.push('按归来时间开游戏')
   return (parts.join(' · ') || '未开启定时任务') + (dirty.value ? ' · 尚未保存' : '')
 })
 const schedule = ref<Awaited<ReturnType<typeof api.jpDailySchedule>>>()
@@ -117,9 +117,10 @@ async function save() {
           <label>开工时间 <input v-model="schedule.time" type="time" required></label>
         </div>
         <p v-if="schedule.last_started_day">上次定时日课 {{ schedule.last_started_day }}</p>
-        <div class="row expedition">
-          <label><input v-model="schedule.expedition.enabled" type="checkbox" @change="toggleExpedition">定时收远征</label>
-          <label><input v-model="schedule.expedition.on_return" type="checkbox">远征归来时收取</label>
+        <p class="expedition">日服远征到点会在本丸自动归来。需要まあ丸开游戏收取时，再选下面的时间。</p>
+        <div class="row triggers">
+          <label><input v-model="schedule.expedition.enabled" type="checkbox" @change="toggleExpedition">每天定时开游戏</label>
+          <label><input v-model="schedule.expedition.on_return" type="checkbox">按归来时间开游戏</label>
           <label v-if="schedule.expedition.enabled || schedule.expedition.on_return">
             <input v-model="schedule.expedition.redispatch" type="checkbox">核对归来部队和原图后再派
           </label>
@@ -134,9 +135,9 @@ async function save() {
             <button type="button" class="secondary" @click="schedule.expedition.times.push('')">添加时间</button>
           </div>
         </template>
-        <p v-if="schedule.expedition.on_return">按日服本丸最新同步的归来时间收取。手动收取或改派后，随本丸数据更新自动调整。没有归来时间时不自动触发。</p>
+        <p v-if="schedule.expedition.on_return">归来时间随本丸同步更新。没有同步到时间时，不会按归期启动。</p>
         <p v-if="schedule.expedition.enabled || schedule.expedition.on_return">遇到日课也要收远征时，只收一次，再派按日课设置执行。</p>
-        <p v-if="schedule.expedition.last_slot">上次定时收远征安排 {{ schedule.expedition.last_slot }}</p>
+        <p v-if="schedule.expedition.last_slot">上次定时开游戏收远征 {{ schedule.expedition.last_slot }}</p>
         <p v-if="schedule.expedition.last_return">上次触发收取的归来时间 {{ schedule.expedition.last_return }}（北京时间）</p>
         <div class="row footer">
           <p>请保持启动器运行，按电脑时间打开日服游戏。忙时半小时内补跑，多个待收时段合并一次。</p>
@@ -156,6 +157,7 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; }
 .expedition, .footer { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--paper-line); }
 .footer p { margin: 0; flex: 1 1 300px; }
+.triggers { margin-top: 8px; }
 .slots { margin-top: 12px; gap: 10px; }
 .slot { display: inline-flex; gap: 6px; align-items: center; }
 label { display: inline-flex; align-items: center; gap: 8px; }

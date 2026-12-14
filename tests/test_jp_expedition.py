@@ -654,14 +654,8 @@ def test_run_script_flows_with_defaults_and_same_json(tmp_path, monkeypatch,
     monkeypatch.setattr(jp_expedition.jp_game_device, 'JpGameDevice',
                         lambda browser: FakeGameDevice())
 
-    class FakePartyWatch:
-        def __enter__(self):
-            return watch
-
-        def __exit__(self, *exc):
-            return False
-
-    monkeypatch.setattr(jp_expedition.jp_party, 'PartyWatch', lambda: FakePartyWatch())
+    monkeypatch.setattr(jp_party.PartyWatch, '__enter__', lambda self: watch)
+    monkeypatch.setattr(jp_party.PartyWatch, '__exit__', lambda self, *exc: False)
     monkeypatch.setattr(jp_expedition.JpExpedition, '_navigate_to_expedition',
                         lambda self: setattr(self, 'current_location', '远征'))
     monkeypatch.setattr(jp_expedition.JpExpedition, 'record_event',
