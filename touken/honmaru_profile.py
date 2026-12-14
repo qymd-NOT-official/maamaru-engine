@@ -38,7 +38,7 @@ _ENTRY_NULLABLE_FIELDS = ("level", "tou_level", "survival", "survival_max",
                           "fatigue", "fatigue_max", "kiwame_date", "locked")
 
 
-def build_candidate_pool(store) -> dict:
+def build_candidate_pool(store, *, bind_annotations=True) -> dict:
     """从刀帐快照晋升当前候选池。
 
     晋升规则：最新一份 source=owned_inventory 且 completeness=complete
@@ -51,7 +51,8 @@ def build_candidate_pool(store) -> dict:
     from .game_sword_archive import candidate_pool
     game_pool = candidate_pool(store) if hasattr(store, "db_path") else None
     if game_pool and (not chosen or game_pool["observed_at"] >= (chosen.get("captured_at") or 0)):
-        store.bind_sword_annotation_serials(game_pool["entries"])
+        if bind_annotations:
+            store.bind_sword_annotation_serials(game_pool["entries"])
         _apply_human_confirmations(game_pool["entries"], _human_annotations(store))
         return game_pool
     recent = store.recent_sword_snapshots(limit=200)
@@ -426,9 +427,9 @@ def _album_kiwame_names(store) -> set:
         return set()
 
 
-def build_honmaru_profile(store) -> dict:
-    """生成完整档案（纯函数，不写库）。"""
-    pool = build_candidate_pool(store)
+def build_honmaru_profile(store, *, bind_annotations=True) -> dict:
+    """生成档案。只读调用方可关闭旧标注的编号绑定。"""
+    pool = build_candidate_pool(store, bind_annotations=bind_annotations)
     entries = pool["entries"] if pool.get("done") else []
     roster = build_roster(store, entries)
     _annotate_form_conclusions(entries, roster, store)

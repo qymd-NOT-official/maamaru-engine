@@ -80,6 +80,7 @@ def current_training_roster(events: list[dict]) -> dict | None:
             members[serial] = {
                 **previous, **{key: value for key, value in raw.items() if value is not None},
                 "captured_at": payload.get("captured_at") or "",
+                "observed_at": event["ts"],
             }
     return {**events[-1], "payload": {
         **events[-1]["payload"], "swords": list(members.values()),

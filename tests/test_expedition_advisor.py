@@ -162,6 +162,14 @@ class ShortageOrderTests(unittest.TestCase):
                              goals=[{"resource": "小判", "status": "active"}])
         self.assertEqual(ea.shortage_order(planning, 2)[1], ("小判", "koban"))
 
+    def test_expired_goal_no_longer_prioritizes_koban(self):
+        planning = _planning(limiting=("砥石",))
+        original = ea.shortage_order(planning, 4)
+        planning["goals"] = [{"resource": "小判", "status": "expired"}]
+        self.assertEqual(ea.shortage_order(planning, 4), original)
+        planning["koban_watch"]["available"] = -1
+        self.assertEqual(ea.shortage_order(planning, 4)[1], ("小判", "koban"))
+
     def test_all_four_tied_is_not_a_crisis(self):
         """四资源齐平不算「最缺」，走 fill 口吻按余量兜底。"""
         planning = _planning(limiting=("木炭", "玉钢", "冷却材", "砥石"),

@@ -4897,23 +4897,43 @@ async def api_events_timeline():
     return {**timeline, "calendar_stale": stale}
 
 
-@app.get("/api/planning")
-async def api_planning(server: str = ""):
-    """攒钱目标 + 按近日净收支速率推算的到期预测。契约见 touken/advisor.py。"""
+def _planning_report(server, store, *, read_only=False):
     from touken import advisor
     if server == 'jp':
         from touken.jp_planning import report
-        return report(_telemetry_store_for(server), JP_DATA_DIR / 'state' / advisor.GOALS_FILENAME,
+        return report(store, JP_DATA_DIR / 'state' / advisor.GOALS_FILENAME,
                       _load_panel_settings("jp").get("params", {}).get("jp-daily"))
-    _telemetry_store_for(server)
-    from touken.telemetry import get_telemetry_store
     try:
         config = json.loads(_CONFIG_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         config = {}
-    return advisor.get_planning(get_telemetry_store(),
-                                STATUS_DIR / advisor.GOALS_FILENAME,
+    return advisor.get_planning(store, STATUS_DIR / advisor.GOALS_FILENAME,
+                                read_only=read_only,
                                 forge_recipe=(config.get("forge") or {}).get("recipe"))
+
+
+@app.get("/api/planning")
+async def api_planning(server: str = ""):
+    """攒钱目标 + 按近日净收支速率推算的到期预测。"""
+    if server not in ("", "cn", "jp"):
+        raise HTTPException(400, "本丸来源不正确。")
+    return _planning_report(server, _telemetry_store_for(server))
+
+
+@app.get("/api/planning/snapshot")
+def api_planning_snapshot(server: str = ""):
+    """双服规划共用的只读现状。注册脚本不代表当前活动开放。"""
+    from touken.planning_snapshot import build_snapshot
+    server = server or "cn"
+    if server not in ("cn", "jp"):
+        raise HTTPException(400, "本丸来源不正确。")
+    store = _telemetry_store_for(server)
+    plan = _planning_report(server, store, read_only=True)
+    state_dir = JP_DATA_DIR / "state" if server == "jp" else STATUS_DIR
+    scripts = {name: info["label"] for name, info in _SCRIPTS.items()
+               if script_server(name) == server}
+    return build_snapshot(store, server, state_dir, plan, api_home_situation(server)["situation"],
+                          scripts, EVENTS_CACHE_TTL)
 
 
 @app.post("/api/planning/gameplay")

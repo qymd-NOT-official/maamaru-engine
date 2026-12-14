@@ -3,10 +3,13 @@ from datetime import datetime, timezone, timedelta
 from . import advisor
 
 
-def report(store, path, daily=None):
-    now = datetime.now(timezone(timedelta(hours=8)))
-    rates = advisor.estimate_daily_rates([], today=now.date())
-    stock = store.client_item_inventory()
+def report(store, path, daily=None, *, now=None):
+    now = now or datetime.now(timezone(timedelta(hours=8)))
+    start = (now - timedelta(days=advisor.RATE_WINDOW_DAYS - 1)).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+    ledger = store.resource_ledger(start.timestamp(), now.timestamp())
+    rates = advisor.estimate_daily_rates(ledger['daily_series'], today=now.date())
+    stock = store.client_item_inventory(now.timestamp())
     current = {name: row['count'] for name, row in stock['resources'].items()}
     daily = daily or {}
     costs = []

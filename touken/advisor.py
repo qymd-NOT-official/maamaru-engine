@@ -585,6 +585,10 @@ def evaluate_goal(goal: dict, *, current: float | None, rate_info: dict,
         "message": "",
     }
 
+    if current is None and days_left is not None and days_left < 0:
+        advice["status"] = "expired"
+        advice["message"] = f"{resource}目标已过期，缺少库存记录。"
+        return advice
     if current is None:
         advice["message"] = (f"还没观察到{resource}的库存，跑一趟任务"
                              "让狐之助看一眼家底再算。")
@@ -929,7 +933,7 @@ def add_gameplay_budget_goal(store, goals_path: Path, values: dict, *,
             "sufficient": None if shortfall is None else shortfall == 0}
 
 
-def get_planning(store, goals_path: Path, *,
+def get_planning(store, goals_path: Path, *, read_only: bool = False,
                  forge_recipe: list | None = None,
                  today: date | None = None,
                  now: datetime | None = None) -> dict:
@@ -985,8 +989,8 @@ def get_planning(store, goals_path: Path, *,
     periods = event_history.load_history(status_dir)
     resolutions = {}
     for name, card in cards.items():
-        event_history.archive_if_finished(store, name, card, status_dir,
-                                          now=now_dt)
+        if not read_only:
+            event_history.archive_if_finished(store, name, card, status_dir, now=now_dt)
         resolutions[name] = resolve_keys_per_run(store, name, card, periods)
     # §25：有机理模型的活动按知识卡直接算窗口净影响，喂给目标评估
     window_impacts = {}
@@ -1025,7 +1029,7 @@ def get_planning(store, goals_path: Path, *,
     amount_goals = [goal for goal in goals
                     if goal.get("resource") == "小判"
                     and goal.get("goal_mode") == "amount_target"
-                    and goal.get("status") != "done"]
+                    and goal.get("status") not in ("done", "expired")]
     if koban_rate and koban_rate > 0 and amount_goals and live_budgets:
         import math
         total_spending = sum(int(goal["target"]) for goal in live_budgets)
@@ -1092,7 +1096,8 @@ def get_planning(store, goals_path: Path, *,
     # （方案A：只推荐名单，不碰编队）。推荐话术直接替换算盘默认消息。
     for abacus in abacuses:
         card = cards.get(abacus.get("event")) or {}
-        if card.get("mechanics") != "kyouka":
+        # 现状查询只读活动事实，不再次加载可能绑定旧标注的编队候选池。
+        if read_only or card.get("mechanics") != "kyouka":
             continue
         start_dt, end_dt, _ = _card_window(card)
         if not (start_dt and end_dt and start_dt <= now_dt <= end_dt):

@@ -100,6 +100,7 @@ def test_daily_planning_preserves_other_settings_and_uses_daily_recipe(tmp_path,
     stock = {name: {"count": 1000} for name in ["木炭", "玉钢", "冷却材", "砥石", "委托符"]}
     stock["加速符"] = {"count": 2}
     store.client_item_inventory.return_value = {"resources": stock}
+    store.resource_ledger.return_value = {"daily_series": []}
     monkeypatch.setattr(server, "_telemetry_store_for", lambda server: store)
     server._save_panel_settings({"theme": "pixel", "params": {"jp-forge": {"recipe_steel": 999}}}, "jp")
     client = TestClient(server.app)

@@ -355,7 +355,7 @@ def _koban_short(planning: dict) -> bool:
         pass
     for goal in (planning or {}).get("goals") or []:
         if (isinstance(goal, dict) and goal.get("resource") == KOBAN
-                and goal.get("status") != "done"):
+                and goal.get("status") not in ("done", "expired")):
             return True
     for event in (planning or {}).get("events") or []:
         if isinstance(event, dict) and event.get("shortfall"):

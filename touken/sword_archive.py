@@ -318,7 +318,7 @@ def build_jp_sword_archive(store) -> dict:
             "form_status": form, "machine_form_status": form,
             "form_evidence": ["游戏刀帐番号"] if found else [],
             "unknown_fields": ["level"] if raw.get("level") is None else [],
-            "observed_at": current["ts"],
+            "observed_at": raw.get("observed_at", current["ts"]),
         })
     _apply_human_confirmations(entries, _human_annotations(store))
     result = build_sword_archive(store, {"candidate_pool": {
