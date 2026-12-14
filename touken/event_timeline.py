@@ -223,6 +223,11 @@ def _summary_for(name: str, card: dict, periods: list[dict]) -> dict | None:
     return None
 
 
+def _same_window(card, start, end):
+    left, right, _ = _card_window(card)
+    return bool(left and (not end or left < end) and (not start or not right or start < right))
+
+
 def build_timeline(cards: dict, abacuses: list[dict],
                    announcements: list[dict], *,
                    periods: list[dict] | None = None,
@@ -267,13 +272,25 @@ def build_timeline(cards: dict, abacuses: list[dict],
     seen = set()
     for ann in announcements or []:
         for cand in ann.get("schedule_candidates") or []:
+            if not isinstance(cand, dict):
+                continue
+            if not cand.get("name") and isinstance(cand.get("section_title"), str):
+                section = cand["section_title"]
+                if _PLANNABLE_NAME_RE.search(section) and not _NON_PLANNABLE_RE.search(section):
+                    cand = {**cand, "name": section}
             if not _is_plannable_candidate(cand):
                 continue
-            if cand.get("name") and any(
-                    _event_names_match(cand["name"], card_name)
-                    for card_name in (cards or {})):
-                continue  # 已有正式卡，不重复进待确认
+            start_dt = _parse_dt(cand.get("start_at"))
             end_dt = _parse_dt(cand.get("end_at"))
+            if any(dt and not dt.tzinfo for dt in (start_dt, end_dt)):
+                continue
+            if start_dt and end_dt and start_dt >= end_dt:
+                continue
+            # 往期同名卡不能把新一期公告吃掉。
+            if any(_event_names_match(cand.get("name"), name)
+                   and _same_window(card, start_dt, end_dt)
+                   for name, card in (cards or {}).items()):
+                continue
             if end_dt is not None and end_dt <= now:
                 continue  # 早结束了，确认它也没意义
             key = (cand.get("name"), cand.get("start_at"), cand.get("end_at"))

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import math
 
-from . import advisor, event_timeline, honmaru_profile, sword_archive
+from . import advisor, event_intel, event_timeline, honmaru_profile, sword_archive
 from .game_state import FACT_MAX_AGE
 from .telemetry import LEDGER_RESOURCES
 
@@ -23,7 +23,7 @@ def _stamp(value, now, max_age=FACT_MAX_AGE):
             value = None
     if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
         return {"observed_at": None, "fresh": False}
-    return {"observed_at": value, "fresh": 0 <= now - value <= max_age}
+    return {"observed_at": value, "fresh": 0 <= now - value < max_age}
 
 
 def _swords(store, server, now):
@@ -62,16 +62,27 @@ def _home(situation, server, now):
     return home
 
 
-def _calendar(state_dir, plan, now, ttl):
+def _calendar(server, state_dir, plan, now, ttl):
     # 只使用现有缓存。规划查询本身不联网，也不刷新缓存。
     try:
-        cache = json.loads((state_dir / "events_calendar.json").read_text(encoding="utf-8"))
+        if server == "jp":
+            cache = event_intel.read_jp(state_dir)
+            if cache is None:
+                return None
+        else:
+            cache = json.loads((state_dir / "events_calendar.json").read_text(encoding="utf-8"))
         announcements = cache["data"]["announcements"]
         if not isinstance(announcements, list):
             raise ValueError
         stamp = cache.get("fetched_at")
+        freshness = _stamp(stamp, now.timestamp(), ttl)
+        if server == "jp":
+            timeline = event_intel.jp_timeline(announcements, now, freshness["fresh"])
+            return {"announcements": freshness, "partial": bool(cache.get("partial")), "timeline": timeline}
     except (OSError, ValueError, KeyError, TypeError):
-        announcements, stamp = [], None
+        if server == "jp":
+            return None
+        announcements, freshness = [], _stamp(None, now.timestamp(), ttl)
     valid = []
     for item in announcements:
         if not isinstance(item, dict):
@@ -81,7 +92,7 @@ def _calendar(state_dir, plan, now, ttl):
             valid.append({**item, "schedule_candidates": [c for c in candidates if isinstance(c, dict)]})
     timeline = event_timeline.build_timeline(
         advisor.load_event_cards(state_dir), plan["events"], valid, now=now)
-    return {"announcements": _stamp(stamp, now.timestamp(), ttl), "timeline": timeline}
+    return {"announcements": freshness, "timeline": timeline}
 
 
 def build_snapshot(store, server, state_dir, plan, situation, scripts, calendar_ttl):
@@ -96,8 +107,7 @@ def build_snapshot(store, server, state_dir, plan, situation, scripts, calendar_
         rate = plan["rates"].get(name, {})
         resources[name] = {"count": row.get("count"), **_stamp(row.get("observed_at"), now),
                            "daily_net": rate.get("daily"), "days_observed": rate.get("days_observed", 0)}
-    calendar = (_calendar(state_dir, plan, datetime.fromtimestamp(now, _DISPLAY_TZ), calendar_ttl)
-                if server == "cn" else None)
+    calendar = _calendar(server, state_dir, plan, datetime.fromtimestamp(now, _DISPLAY_TZ), calendar_ttl)
     return {
         "schema_version": 1, "server": server, "generated_at": now,
         "freshness_seconds": FACT_MAX_AGE, "rate_window_days": plan["rate_window_days"],

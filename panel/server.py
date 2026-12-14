@@ -34,6 +34,7 @@ from .honmaru_home import create_home_router
 from .template_lab import create_template_lab_router
 from .flow_lab import create_flow_lab_router
 from .event_briefing_api import create_event_briefing_router
+from .event_news import TTL as EVENTS_CACHE_TTL
 from .script_runner import _SCRIPTS, get_runner, list_scripts, register_script, script_server, ScriptRunner
 from .daily_workflow import install_daily_template, recipe_fields, recipe_from_params
 from touken.diagnostics import (
@@ -81,6 +82,10 @@ async def _lifespan(_app):
         except OSError:
             pass
         raise
+    news = None
+    if not _ledger_mode():
+        from .event_news import run
+        news = asyncio.create_task(run(_refresh_event_news))
     clock = None
     if _jp_mode() and not _ledger_mode():
         from .jp_daily_schedule import run_clock
@@ -92,6 +97,10 @@ async def _lifespan(_app):
     try:
         yield
     finally:
+        if news is not None:
+            news.cancel()
+            with suppress(asyncio.CancelledError):
+                await news
         if clock is not None:
             clock.cancel()
             with suppress(asyncio.CancelledError):
@@ -4843,7 +4852,14 @@ async def api_delete_human_report(report_id: int):
 # 活动日历源：腾讯云服务器上 scripts/bili_events_crawler.py 每天扒一次
 # B 站官方号公告生成 events.json（部署见交接文档 §23）
 EVENTS_CALENDAR_URL = "http://49.235.132.50:8321/events.json"
-EVENTS_CACHE_TTL = 6 * 3600
+
+
+def _refresh_event_news():
+    if _jp_mode():
+        from .event_news import refresh_jp
+        return refresh_jp(JP_DATA_DIR / "state")
+    _, stale = _load_events_calendar()
+    return not stale
 
 
 def _load_events_calendar() -> tuple[dict, bool]:
@@ -4856,13 +4872,19 @@ def _load_events_calendar() -> tuple[dict, bool]:
         cached = json.loads(cache_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pass
-    if cached and time.time() - cached.get("fetched_at", 0) < EVENTS_CACHE_TTL:
+    if (not isinstance(cached, dict) or not isinstance(cached.get("data"), dict)
+            or not isinstance(cached["data"].get("announcements"), list)
+            or not isinstance(cached.get("fetched_at"), (int, float))):
+        cached = None
+    if cached and 0 <= time.time() - cached["fetched_at"] < EVENTS_CACHE_TTL:
         return cached["data"], False
     try:
         with urllib.request.urlopen(EVENTS_CALENDAR_URL, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        cache_path.write_text(json.dumps({"fetched_at": time.time(), "data": data},
-                                         ensure_ascii=False), encoding="utf-8")
+        from .event_news import save_calendar
+        if not isinstance(data, dict) or not isinstance(data.get("announcements"), list):
+            raise ValueError("活动日历格式不正确")
+        save_calendar(cache_path, {"fetched_at": time.time(), "data": data})
         return data, False
     except Exception:
         if cached:
@@ -4871,9 +4893,16 @@ def _load_events_calendar() -> tuple[dict, bool]:
 
 
 @app.get("/api/events")
-async def api_events():
+async def api_events(server: str = ""):
     """活动日历：拉服务器上的 events.json，带 6h 本地缓存；拉不动就用旧缓存。"""
-    data, stale = _load_events_calendar()
+    if _game_server(server) == "jp":
+        from touken.event_intel import read_jp
+        cache = read_jp(JP_DATA_DIR / "state")
+        if not cache:
+            return {"announcements": [], "stale": True, "reason": "还没有同步到日服公告"}
+        return {**cache["data"], "partial": bool(cache.get("partial")),
+                "stale": not 0 <= time.time() - cache["fetched_at"] < EVENTS_CACHE_TTL}
+    data, stale = await asyncio.to_thread(_load_events_calendar)
     if not data.get("announcements") and stale:
         return {"announcements": [], "stale": True,
                 "reason": "活动日历服务器暂时联系不上"}
@@ -4881,10 +4910,16 @@ async def api_events():
 
 
 @app.get("/api/events/timeline")
-async def api_events_timeline():
+async def api_events_timeline(server: str = ""):
     """事件时间轴：已核实活动按 进行中/7天内/更远 分组排序，
     公告时间候选沉底待确认。契约见 touken/event_timeline.py。"""
     from touken import advisor, event_history, event_timeline
+    if _game_server(server) == "jp":
+        from datetime import datetime
+        from touken.event_intel import jp_timeline, JST
+        data = await api_events("jp")
+        timeline = jp_timeline(data["announcements"], datetime.now(JST), not data["stale"])
+        return {**timeline, "calendar_stale": data["stale"], "partial": data.get("partial", False)}
     from touken.telemetry import get_telemetry_store
     planning = advisor.get_planning(get_telemetry_store(),
                                     STATUS_DIR / advisor.GOALS_FILENAME)
@@ -4924,9 +4959,7 @@ async def api_planning(server: str = ""):
 def api_planning_snapshot(server: str = ""):
     """双服规划共用的只读现状。注册脚本不代表当前活动开放。"""
     from touken.planning_snapshot import build_snapshot
-    server = server or "cn"
-    if server not in ("cn", "jp"):
-        raise HTTPException(400, "本丸来源不正确。")
+    server = _game_server(server)
     store = _telemetry_store_for(server)
     plan = _planning_report(server, store, read_only=True)
     state_dir = JP_DATA_DIR / "state" if server == "jp" else STATUS_DIR
@@ -4936,13 +4969,31 @@ def api_planning_snapshot(server: str = ""):
                           scripts, EVENTS_CACHE_TTL)
 
 
+@app.get("/api/planning/events")
+def api_planning_events(server: str = ""):
+    """读本服已同步情报，按档期关联攻略。不会启动游戏或保存任务。"""
+    from touken.event_intel import related_guides
+    snapshot = api_planning_snapshot(server)
+    calendar = snapshot["calendar"]
+    guides = related_guides(calendar["timeline"]) if calendar else {}
+    if "pumpkin" in guides and guides["pumpkin"]["phase"] in ("ongoing", "upcoming", "later"):
+        guides["pumpkin"]["advice"] = _pumpkin_advice(snapshot)
+    return {"server": snapshot["server"], "generated_at": snapshot["generated_at"],
+            "calendar": calendar, "guides": guides, "advice_only": True}
+
+
 @app.get("/api/planning/pumpkin")
 def api_pumpkin_plan(server: str = "", updates: int | None = Query(None, ge=0),
                      tokens: int | None = Query(None, ge=0), reserve: int = Query(0, ge=0),
                      spread: bool = False):
     """南瓜备战预览。默认用一次脚本的换板上限，可另外试算整期换板数。"""
-    from touken.pumpkin_planning import plan
     snapshot = api_planning_snapshot(server)
+    return _pumpkin_advice(snapshot, updates, tokens, reserve, spread)
+
+
+def _pumpkin_advice(snapshot, updates=None, tokens=None, reserve=0, spread=False):
+    from touken.pumpkin_planning import plan
+    server = snapshot["server"]
     source = "scenario"
     if updates is None:
         jp = snapshot["server"] == "jp"
