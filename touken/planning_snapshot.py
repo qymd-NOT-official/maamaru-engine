@@ -103,6 +103,7 @@ def build_snapshot(store, server, state_dir, plan, situation, scripts, calendar_
         "freshness_seconds": FACT_MAX_AGE, "rate_window_days": plan["rate_window_days"],
         "resources": resources, "koban_boxes": inventory["koban_boxes"],
         "boxed_koban": inventory["koban_reserve"],
+        "koban_budgets": plan["koban_watch"]["budgets"],
         "swords": _swords(store, server, now),
         "home": _home(situation or {}, server, now),
         "calendar": calendar,

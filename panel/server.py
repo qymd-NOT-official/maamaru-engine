@@ -4936,6 +4936,30 @@ def api_planning_snapshot(server: str = ""):
                           scripts, EVENTS_CACHE_TTL)
 
 
+@app.get("/api/planning/pumpkin")
+def api_pumpkin_plan(server: str = "", updates: int | None = Query(None, ge=0),
+                     tokens: int | None = Query(None, ge=0), reserve: int = Query(0, ge=0),
+                     spread: bool = False):
+    """南瓜备战预览。默认用一次脚本的换板上限，可另外试算整期换板数。"""
+    from touken.pumpkin_planning import plan
+    snapshot = api_planning_snapshot(server)
+    source = "scenario"
+    if updates is None:
+        jp = snapshot["server"] == "jp"
+        script = "jp-pumpkin" if jp else "pumpkin"
+        settings = _load_panel_settings(server).get("params", {}).get(script, {})
+        try:
+            updates = _i(settings, "max_skips", 4) if jp else _run_count(settings, 4, "max_skips")
+        except (TypeError, ValueError, OverflowError):
+            raise HTTPException(400, "南瓜换板次数无效，请检查脚本设置。")
+        if updates < 0:
+            raise HTTPException(400, "南瓜换板次数不能为负数。")
+        source = "script"
+    result = plan(snapshot, updates=updates, tokens=tokens, reserve=reserve, spread=spread)
+    result["budget"]["source"] = source
+    return result
+
+
 @app.post("/api/planning/gameplay")
 async def api_gameplay_planning(request: Request):
     from touken.gameplay_planning import estimate
