@@ -1503,7 +1503,7 @@ def koban_budget_rows(live_budgets: list, abacuses: list, cards: dict,
         if event in by_event:
             row = by_event[event]
             if cost is not None and cost > row["amount"]:
-                row.update(amount=int(cost), source="estimated")
+                row.update(amount=int(cost), source="estimated", manual_amount=row["amount"])
             continue
         if cost == 0:
             continue

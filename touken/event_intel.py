@@ -83,6 +83,9 @@ def jp_detail(row, page):
         if any(word in title for word in ("予定", "予告", "延期", "中止")):
             info = row
         return {**info, "kind": "event", "name": event[1]}
+    if ("期間限定鍛刀" in title and "開催" in title
+            and not any(word in title for word in ("予定", "予告", "延期", "中止", "応援"))):
+        return {**info, "kind": "forge", "name": row["title"]}
     if prep:
         summary = text.split("。")[0][:110]
         subjects = {"経験値増量": "经验加倍", "ドロップ率2倍": "指定刀剑掉落率加倍",
@@ -108,7 +111,7 @@ def jp_timeline(rows, now, fresh):
     timeline = event_timeline.build_timeline({}, [], [], now=local)
     timeline["signals"] = []
     for row in rows:
-        if not isinstance(row, dict) or row.get("kind") not in ("event", "bonus", "preparation"):
+        if not isinstance(row, dict) or row.get("kind") not in ("event", "bonus", "preparation", "forge"):
             continue
         if not row.get("published") or not row.get("name"):
             continue
@@ -139,6 +142,27 @@ def jp_timeline(rows, now, fresh):
     for group in ("upcoming", "later", "ongoing"):
         timeline[group].sort(key=lambda row: row["end_date" if group == "ongoing" else "start_date"])
     return timeline
+
+
+def cn_forge_signals(announcements, now):
+    """限锻只参与资源建议，不能把应援商店或无明确档期的标题当成限锻。"""
+    signals = {}
+    for post in announcements:
+        for row in post["schedule_candidates"]:
+            title = row.get("section_title") or row.get("name") or ""
+            if not isinstance(title, str) or not re.search(r"期间限定锻刀|限时锻刀|限锻", title):
+                continue
+            if re.search(r"应援|商店|礼包|开售|预告|取消|延期|道具", title):
+                continue
+            try:
+                start, end = (datetime.fromisoformat(row[key]) for key in ("start_at", "end_at"))
+            except (ValueError, TypeError, KeyError):
+                continue
+            if start.tzinfo and end.tzinfo and start <= now < end:
+                signals[title] = {"kind": "forge", "name": title, "active": True,
+                                  "start_at": row["start_at"], "end_at": row["end_at"],
+                                  "url": post.get("url")}
+    return list(signals.values())
 
 
 def related_guides(timeline):

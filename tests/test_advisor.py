@@ -1529,6 +1529,7 @@ class RaidKobanBudgetTests(unittest.TestCase):
     def test_manual_budget_does_not_double_reserve_same_event(self):
         goal = {"id": 1, "event": "联队战", "target": 50000}
         self.assertEqual(self.rows(74100, [goal])[0]["amount"], 74100)
+        self.assertEqual(self.rows(74100, [goal])[0]["manual_amount"], 50000)
         self.assertEqual(self.rows(30000, [goal])[0]["amount"], 50000)
 
     def test_unknown_is_not_zero_and_finished_event_releases_estimate(self):

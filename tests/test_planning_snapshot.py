@@ -39,7 +39,11 @@ def record(store, ts, kind, **data):
 def test_empty_snapshot_and_bad_server(stores):
     client = TestClient(server.app)
     assert client.get("/api/planning/snapshot?server=other").status_code == 400
+    assert client.get("/api/planning/today?server=other").status_code == 400
     for name in ("cn", "jp"):
+        today = client.get("/api/planning/today?server=" + name).json()
+        assert today["server"] == name and today["advice_only"]
+        assert not today["resources"]["shortfalls"]
         data = client.get("/api/planning/snapshot?server=" + name).json()
         assert data["server"] == name
         assert data["resources"]["小判"] == {

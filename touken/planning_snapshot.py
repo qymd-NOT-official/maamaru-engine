@@ -90,8 +90,14 @@ def _calendar(server, state_dir, plan, now, ttl):
         candidates = item.get("schedule_candidates")
         if isinstance(candidates, list):
             valid.append({**item, "schedule_candidates": [c for c in candidates if isinstance(c, dict)]})
-    timeline = event_timeline.build_timeline(
-        advisor.load_event_cards(state_dir), plan["events"], valid, now=now)
+    cards = advisor.load_event_cards(state_dir)
+    timeline = event_timeline.build_timeline(cards, plan["events"], valid, now=now)
+    if freshness["fresh"]:
+        timeline["signals"] = event_intel.cn_forge_signals(valid, now)
+    for item in timeline["ongoing"]:
+        card = cards.get(item["name"], {})
+        if card.get("refill_hours") and card.get("refill_amount"):
+            item["refill"] = {key: card.get(key) for key in ("refill_hours", "refill_amount", "ticket_cap")}
     return {"announcements": freshness, "timeline": timeline}
 
 

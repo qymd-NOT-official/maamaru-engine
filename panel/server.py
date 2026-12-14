@@ -4984,6 +4984,13 @@ def api_planning_snapshot(server: str = ""):
                           scripts, EVENTS_CACHE_TTL)
 
 
+@app.get("/api/planning/today")
+def api_planning_today(server: str = ""):
+    """只读同一份本丸现状，所有建议均由本地规则生成。"""
+    from touken.daily_advice import decide
+    return decide(api_planning_snapshot(server))
+
+
 @app.get("/api/planning/events")
 def api_planning_events(server: str = ""):
     """读本服已同步情报，按档期关联攻略。不会启动游戏或保存任务。"""
