@@ -76,6 +76,7 @@ export interface ScriptInfo {
 }
 
 export interface ScriptsResponse {
+  last_result?: { run_id: string; status: string } | null
   running: boolean
   current: string | null
   run_id?: string | null

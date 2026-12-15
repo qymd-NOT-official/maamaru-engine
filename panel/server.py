@@ -2616,8 +2616,10 @@ async def api_scripts(server: str = ""):
         scripts = _jp_preset_scripts(scripts)
     else:
         scripts = _scripts_with_preset_options(scripts)
+    last_id, last_status = runner.last_run_result
     return {
         "scripts": scripts,
+        "last_result": {"run_id": last_id, "status": last_status} if last_id else None,
         "running": runner.is_running,
         "current": runner.current_script,
         "run_id": runner.current_run_id if runner.is_running else None,

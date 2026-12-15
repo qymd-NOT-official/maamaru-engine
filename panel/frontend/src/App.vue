@@ -351,8 +351,30 @@ const stagePlace = computed(() => {
   return '本丸庭院'
 })
 const stageActive = computed(() => !ledgerMode.value && (running.value || Boolean(dashboardRun.value?.active)))
-const stageFlavor = computed(() => jpMode ? (running.value ? '正在本丸干活🔧' : '本丸待命') : ledgerMode.value ? '今天只算账' : dashboardRun.value?.active ? (dashboardRun.value.flavor || '正在本丸干活🔧') : '本丸待命')
+// 仅对本次打开面板之后的新结果做反应，手动停止和暂停都不算完成。
+const stageResult = ref<'done' | 'error' | 'think' | null>(null)
+const connectionLost = ref(false)
+let lastResultId: string | null | undefined
+let resultTimer: number | undefined
+let failedPolls = 0
+const stageMood = computed(() => {
+  if (connectionLost.value) return 'error'
+  if (loading.value || startingScript.value || startingWorkflow.value || stopping.value) return 'think'
+  if (stageActive.value) return 'run'
+  return stageResult.value ?? 'idle'
+})
+const stageFlavor = computed(() => {
+  if (connectionLost.value) return '暂时连不上面板'
+  if (ledgerMode.value) return '今天只算账'
+  if (stageActive.value) return dashboardRun.value?.flavor || '正在本丸干活🔧'
+  if (stageResult.value === 'error') return '任务出错了'
+  if (stageResult.value === 'done') return '任务完成啦'
+  if (stageResult.value === 'think') return '任务暂时等待'
+  return '本丸待命'
+})
 const stageSub = computed(() => {
+  if (connectionLost.value) return '正在重新连接…'
+  if (!stageActive.value && stageResult.value === 'error') return '可在日志里查看原因'
   if (jpMode) return logTaskLabel.value || '庭院无事'
   if (ledgerMode.value) return '不连接游戏 · 手动记录与规划'
   if (!dashboardRun.value?.active) return '庭院无事'
@@ -403,6 +425,7 @@ async function load() {
       return
     }
     const [scriptData, saved] = await Promise.all([api.scripts(appServer), api.settings(appServer)])
+    lastResultId ??= scriptData.last_result?.run_id ?? null
     scripts.value = scriptData.scripts
     running.value = scriptData.running
     current.value = scriptData.current
@@ -475,6 +498,17 @@ async function pollStatus() {
       jpMode ? Promise.resolve(null) : api.dashboard(),
     ])
     if (revision !== statusRevision || startingWorkflow.value || workflowPanel.value?.locked) return
+    failedPolls = 0
+    connectionLost.value = false
+    const result = state.last_result
+    if (!state.running && result && lastResultId !== undefined && result.run_id !== lastResultId) {
+      window.clearTimeout(resultTimer)
+      stageResult.value = result.status === 'completed' ? 'done'
+        : ['failed', 'watchdog'].includes(result.status) ? 'error'
+        : result.status === 'waiting' ? 'think' : null
+      resultTimer = window.setTimeout(() => { stageResult.value = null }, 2700)
+    } else if (state.running) stageResult.value = null
+    lastResultId = result?.run_id ?? null
     if (jpMode && state.scripts?.['jp-formation-preset']) {
       scripts.value['jp-formation-preset'] = state.scripts['jp-formation-preset']
     }
@@ -490,7 +524,9 @@ async function pollStatus() {
     else if ('workflow' in state) runningWorkflow.value = state.workflow || null
     if (state.event_hidden) eventHidden.value = state.event_hidden
     if (wasRunning && !state.running) message.value = '任务已结束'
-  } catch (_) {}
+  } catch (_) {
+    if (revision === statusRevision && ++failedPolls >= 2) connectionLost.value = true
+  }
 }
 function onSchedulerWarning(event: Event) { schedulerWarning.value = String((event as CustomEvent).detail || '') }
 function updateStageCollapse(scrollTop: number) {
@@ -603,7 +639,7 @@ onMounted(async () => {
     if (!jpMode) window.addEventListener('maamaru:scheduler-warning', onSchedulerWarning)
   }
 })
-onBeforeUnmount(() => { window.clearInterval(pollTimer); window.clearTimeout(toastTimer); window.removeEventListener('scroll', onWindowScroll); window.removeEventListener('maamaru:scheduler-warning', onSchedulerWarning); window.removeEventListener('pywebviewready', detectLauncherBridge) })
+onBeforeUnmount(() => { window.clearInterval(pollTimer); window.clearTimeout(resultTimer); window.clearTimeout(toastTimer); window.removeEventListener('scroll', onWindowScroll); window.removeEventListener('maamaru:scheduler-warning', onSchedulerWarning); window.removeEventListener('pywebviewready', detectLauncherBridge) })
 watch([homeFunctionsNav, editingHome, selected], () => {
   if (tab.value === 'office' && !editingHome.value) revealSelection()
 }, { flush: 'post' })
@@ -627,9 +663,9 @@ watch(tab, value => {
 
 <template>
   <div class="shell" :class="{ 'stage-collapsed': stageCollapsed, 'ledger-mode': ledgerMode, 'workshop-open': workshopActive }">
-    <section class="honmaru-stage" :class="{ working: stageActive }" aria-label="狐之助工作现场">
+    <section class="honmaru-stage" :class="{ working: stageActive }" aria-label="まあ丸工作现场">
       <div class="stage-brand"><strong>まあ丸</strong><small>{{ jpMode ? '日服本丸' : ledgerMode ? '纯净本丸账房' : '本丸管家' }}</small></div>
-      <StageActors :active="stageActive" />
+      <StageActors :mood="stageMood" />
       <div class="stage-status">
         <small>{{ stagePlace }}</small>
         <strong>{{ stageFlavor }}</strong>
