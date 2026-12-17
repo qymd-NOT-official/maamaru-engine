@@ -76,6 +76,16 @@ class EventBriefingApiTests(unittest.TestCase):
         with patch("touken.sword_archive.get_sword_archive", return_value=archive):
             return self.client.post("/api/event-briefing", json=body)
 
+    def test_flattened_map_recovers_terrain_but_respects_changed_level(self):
+        from touken.event_briefing import load_guide
+        entry = next(e for e in load_guide()["entries"] if e["id"] == "map-7-2")
+        body = {k: entry[k] for k in ("damage", "battle", "recommended_level")}
+        body["name"] = "合战场 " + entry["name"]
+        actual = self._post(body).json()["battlefield"]
+        self.assertEqual(actual["ranged_factors"]["铳兵"], 0)
+        self.assertEqual(actual["horse_factor"], 0.5)
+        self.assertIsNone(self._post({**body, "recommended_level": 88}).json()["battlefield"]["difficulty"])
+
     def test_happy_path_contract(self):
         resp = self._post({**_EVENT, "enemy_fast_spear": False})
         self.assertEqual(resp.status_code, 200)

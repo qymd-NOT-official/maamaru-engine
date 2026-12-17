@@ -1,8 +1,7 @@
 """活动开幕参谋：喂活动参数和刀帐，输出编队/刀装/控花简报。
 
 纯函数模块：不碰游戏画面、不碰网络，和 advisor.py 一个模子。
-规则全部在 data/event_briefing_rules.json——改规矩改表，不动代码；
-规则出处（攻略链接、老大口述）都记在表内 sources。
+编队偏好见 data/event_briefing_rules.json，环境修正由 battlefield 统一解释。
 
 活动参数靠人喂（每期三分钟）：加成刀、伤害类型、战场类型、地图点数、
 建议等级。自动读公告不在本模块范围内。
@@ -12,6 +11,8 @@ from __future__ import annotations
 import json
 from collections import Counter
 from pathlib import Path
+
+from .battlefield import Battlefield, RANGED
 
 _RULES_PATH = Path(__file__).resolve().parent / "data" / "event_briefing_rules.json"
 _GUIDE_PATH = Path(__file__).resolve().parent / "data" / "event_guide.json"
@@ -86,7 +87,7 @@ def _validate_event(event: dict) -> dict:
     }
 
 
-def _normalize_roster(roster: list[dict]) -> list[dict]:
+def _normalize_roster(roster: list[dict], *, default_form="normal") -> list[dict]:
     """刀帐条目清洗：缺等级/刀种的条目丢掉（不知道就是不知道），返回干净列表。"""
     clean = []
     for item in roster or []:
@@ -95,19 +96,21 @@ def _normalize_roster(roster: list[dict]) -> list[dict]:
         name = str(item.get("name") or "").strip()
         stype = str(item.get("type") or "").strip()
         level = item.get("level")
-        if not name or not stype or not isinstance(level, int) or level < 1:
+        if not name or not stype or type(level) is not int or level < 1:
             continue
-        form = item.get("form")
+        form = item.get("form", default_form)
         fatigue = item.get("fatigue")
         injury = item.get("injury")
         clean.append({
             "name": name,
             "type": stype,
             "level": level,
-            "form": "kiwame" if form == "kiwame" else "normal",
+            "form": form if form in ("kiwame", "normal") else "unknown",
             "fatigue": fatigue if isinstance(fatigue, (int, float)) else None,
             "injury": injury if injury in INJURY_ORDER else None,
             "slots": item.get("slots") if isinstance(item.get("slots"), int) else None,
+            **({"gear": item["gear"]} if isinstance(item.get("gear"), (list, tuple)) else {}),
+            **({"horse_bonus": item["horse_bonus"]} if type(item.get("horse_bonus")) in (int, float) else {}),
         })
     return clean
 
@@ -115,20 +118,20 @@ def _normalize_roster(roster: list[dict]) -> list[dict]:
 # ── 加成刀评估 ──
 
 
-def _judge_bonus_sword(name: str, owned: dict | None, event: dict) -> dict:
+def _judge_bonus_sword(name: str, owned: dict | None, event: dict, field: Battlefield) -> dict:
     verdict = {"name": name, "owned": owned is not None,
                "level": None, "form": None, "verdict": "missing", "reason": "刀帐里没有这把"}
     if owned is None:
         return verdict
     verdict.update({"level": owned["level"], "form": owned["form"]})
-    recommended = event["recommended_level"]
+    recommended = field.levels.get(owned["form"]) if field.levels else event["recommended_level"]
     if event["damage"] == "virtual":
         verdict["verdict"] = "free"
         verdict["reason"] = "虚拟伤害活动，多少级都能带，白嫖加成不受伤"
         return verdict
     if recommended is None:
         verdict["verdict"] = "unknown"
-        verdict["reason"] = "没填建议等级，自己掂量；真伤活动别硬送"
+        verdict["reason"] = "没有该形态的参考等级，真伤战场请先核实"
         return verdict
     if owned["level"] >= recommended:
         verdict["verdict"] = "carry"
@@ -147,10 +150,13 @@ def _judge_bonus_sword(name: str, owned: dict | None, event: dict) -> dict:
 # ── 编队建议 ──
 
 
-def _suggest_formation(event: dict, roster: list[dict], rules: dict, profile: dict) -> dict:
+def _suggest_formation(event: dict, roster: list[dict], rules: dict, profile: dict,
+                       field: Battlefield) -> dict:
     templates = rules["formation_templates"]
     battle = event["battle"]
-    if battle == "day":
+    if field.place == "屋内" or field.time == "夜":
+        template = templates["night_indoor"]
+    elif field.time in ("昼", "朝", "夕"):
         template = templates["day"]
     elif battle == "mixed":
         template = templates["mixed"]
@@ -175,7 +181,13 @@ def _suggest_formation(event: dict, roster: list[dict], rules: dict, profile: di
             r["name"],
         ))
     else:
-        candidates.sort(key=lambda r: (-r["level"], r["name"]))
+        def priority(row):
+            meets = field.meets_level(row["form"], row["level"])
+            return (meets is not True, row["form"] == "unknown",
+                    "kiwame" in field.levels and row["form"] != "kiwame",
+                    -row["level"], row["name"])
+
+        candidates.sort(key=priority)
     # 同名刀只占一个位置，保留该刀在本次排序中最靠前的一振。
     unique = {}
     for sword in candidates:
@@ -207,7 +219,7 @@ def _suggest_formation(event: dict, roster: list[dict], rules: dict, profile: di
 # ── 刀装建议 ──
 
 
-def _suggest_troops(roster: list[dict], rules: dict, *,
+def _suggest_troops(roster: list[dict], rules: dict, *, field: Battlefield,
                     enemy_fast_spear: bool = False) -> list[dict]:
     table = rules["troops"]
     advice = []
@@ -224,6 +236,9 @@ def _suggest_troops(roster: list[dict], rules: dict, *,
                 or (cond == "enemy_fast_spear" and enemy_fast_spear)
             )
             if hit:
+                troop = {"投石": "投石兵"}.get(rule["troop"], rule["troop"])
+                if troop in RANGED and field.ranged(troop) is False:
+                    continue
                 advice.append({"name": sword["name"], "type": sword["type"],
                                "troop": rule["troop"], "why": rule["why"]})
                 break
@@ -276,8 +291,10 @@ def build_briefing(event: dict, roster: list[dict], *,
                    enemy_fast_spear: bool = False) -> dict:
     """生成开幕简报。event 见 _validate_event；roster 见 _normalize_roster。"""
     rules = rules or load_rules()
-    event = _validate_event(event)
-    roster = _normalize_roster(roster)
+    raw = event
+    event = _validate_event(raw)
+    field = Battlefield.from_event(raw, node=raw.get("battlefield_node"))
+    roster = _normalize_roster(roster, default_form="unknown" if field.levels else "normal")
     profile = next((profile for name, profile in rules.get("event_profiles", {}).items()
                     if name in event["name"]), {})
 
@@ -285,13 +302,16 @@ def build_briefing(event: dict, roster: list[dict], *,
     for sword in roster:
         by_name.setdefault(sword["name"], sword)
 
-    bonus = [_judge_bonus_sword(name, by_name.get(name), event)
+    bonus = [_judge_bonus_sword(name, by_name.get(name), event, field)
              for name in event["bonus_swords"]]
-    formation = _suggest_formation(event, roster, rules, profile)
-    troops = _suggest_troops(formation["candidates"] or roster, rules,
+    formation = _suggest_formation(event, roster, rules, profile, field)
+    troops = _suggest_troops(formation["candidates"] or roster, rules, field=field,
                              enemy_fast_spear=enemy_fast_spear)
     flower = profile.get("flower") or _suggest_flower(event, rules)
     warnings = _warnings(roster)
+    disabled = [kind for kind in RANGED if field.ranged(kind) is False]
+    if disabled:
+        warnings.append("、".join(disabled) + "不能发动远战，刀装仍能提供防护。")
 
     carry = sum(1 for b in bonus if b["verdict"] in ("carry", "free"))
     missing = sum(1 for b in bonus if b["verdict"] == "missing")
@@ -307,8 +327,11 @@ def build_briefing(event: dict, roster: list[dict], *,
     else:
         head = f"「{event['name']}」加成刀 {carry}/{len(bonus)} 把能上场，详细看下面。"
 
+    if field.difficulty:
+        head += " " + field.describe(()) + "。"
     return {
         "event": event,
+        "battlefield": field.assess(formation["candidates"]),
         "summary": head,
         "bonus": bonus,
         "formation": formation,

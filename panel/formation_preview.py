@@ -7,6 +7,7 @@ import sqlite3
 import time
 
 from touken import event_briefing, sword_db, youzu_log
+from touken.battlefield import Battlefield
 from touken.client_equipment import EQUIPMENT_NAMES
 from touken.formation_plan import plan_moves
 from touken.runtime_paths import LOG_DIR
@@ -44,6 +45,7 @@ class Candidate:
     level: int
     fatigue: int
     gear: tuple
+    mounted: bool | None = None
 
     @property
     def label(self):
@@ -72,30 +74,37 @@ def _pool(swords, troops, blacklist):
         count = troop_capacity(info, form)
         gear = tuple(troops.get(_number(row.get(f"equip_serial_id{i}"))) for i in range(1, count + 1))
         if gear and all(gear):
-            candidates[serial] = Candidate(serial, name, form, kind, level, fatigue, gear)
+            horse = row.get("horse_serial_id", "unknown")
+            horse_id = 0 if horse is None else _number(horse, -1)
+            mounted = None if horse_id < 0 else horse_id > 0
+            candidates[serial] = Candidate(serial, name, form, kind, level, fatigue, gear, mounted)
     return candidates, protected, identities
 
 
-def _choose(pool, current, team, identities, minimum, strategy, profile):
+def _choose(pool, current, team, identities, minimum, strategy, profile, field):
     occupants = set(current.values())
     own = {s for (t, _), s in current.items() if t == team}
     choices = []
     for c in pool.values():
         if c.serial not in own and (c.serial in occupants or identities[c.name, c.form, c.level] != 1):
             continue
-        if c.level < minimum:
+        if field.levels:
+            if field.meets_level(c.form, c.level) is not True:
+                continue
+        elif c.level < minimum:
             continue
         if strategy == "极短满远程":
             if c.kind != "短刀" or c.form != "kiwame" or not all(
-                    g.split("·")[0] in {"投石兵", "弓兵", "铳兵"} for g in c.gear):
+                    field.ranged(g) is True for g in c.gear):
                 continue
         elif strategy == "三槽极太刀":
-            if c.kind != "太刀" or c.form != "kiwame" or len(c.gear) != 3:
+            if c.kind != "太刀" or c.form != "kiwame" or len(c.gear) != 3 or field.effects(c.kind):
                 continue
         elif c.kind not in profile["types"]:
             continue
         choices.append(c)
-    choices.sort(key=lambda c: (c.serial not in own, c.kind != profile["preferred_type"],
+    choices.sort(key=lambda c: ("夜战削弱" in field.effects(c.kind), c.serial not in own,
+                                c.kind != profile["preferred_type"],
                                 -c.level, -c.fatigue, c.name, c.serial))
     chosen = {}
     for c in choices:
@@ -176,6 +185,7 @@ def simulate(plan, state, troops, *, hyakki, blacklist=(), managed=()):
             previous = None
             continue
         guide = guides["yosari" if is_map else PROFILES["hyakki"][0]]
+        field = Battlefield.from_event(guide, node="1-4" if is_map else None)
         strategies = ("极短满远程", "三槽极太刀") if is_map else ("低难度丙，满装六振",)
         reserved = _reserved(plan[i+1:], hyakki)
         next_hyakki = (is_map and i + 1 < len(plan) and 1 in ready
@@ -184,8 +194,9 @@ def simulate(plan, state, troops, *, hyakki, blacklist=(), managed=()):
         def followup_cost(lineup):
             if not next_hyakki:
                 return 0
-            minimum = guides[PROFILES["hyakki"][0]]["recommended_level"]
-            followup = _choose(pool, lineup, 1, identities, minimum, "百鬼夜行", profile)
+            next_guide = guides[PROFILES["hyakki"][0]]
+            followup = _choose(pool, lineup, 1, identities, next_guide["recommended_level"],
+                               "百鬼夜行", profile, Battlefield.from_event(next_guide))
             if not followup:
                 return None
             _, swaps = _project(lineup, 1, followup)
@@ -195,7 +206,8 @@ def simulate(plan, state, troops, *, hyakki, blacklist=(), managed=()):
         options = []
         for team in sorted(ready if is_map else ready & {1}):
             for rank, strategy in enumerate(strategies):
-                chosen = _choose(pool, current, team, identities, guide["recommended_level"], strategy, profile)
+                chosen = _choose(pool, current, team, identities, guide["recommended_level"],
+                                 strategy, profile, field)
                 if not chosen:
                     continue
                 projected, moves = _project(current, team, chosen)
@@ -226,6 +238,10 @@ def simulate(plan, state, troops, *, hyakki, blacklist=(), managed=()):
             result.append(prefix + (f"，{changes}" if moves else "，无需换人")
                           + (f"。留队成员有{kept}" if kept else ""))
         previous = team
+        if is_map:
+            result[-1] += "。" + field.describe(g for c in members for g in c.gear)
+            if field.horse_factor and all(c.mounted is not None for c in members):
+                result[-1] += f"，其中{sum(c.mounted for c in members)}振已骑乘"
         if not is_map and params.get("restore_formation", True) is True:
             current = before
             previous = None

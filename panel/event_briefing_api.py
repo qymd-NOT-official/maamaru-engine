@@ -214,8 +214,15 @@ def create_event_briefing_router():
             raise HTTPException(503, _ARCHIVE_EMPTY_GUIDE)
         roster = archive_to_roster(archive)
 
-        from touken.event_briefing import build_briefing
+        from touken.event_briefing import build_briefing, load_guide
         try:
+            # The existing map form sends a flattened guide entry. Respect manual edits.
+            if "battlefield" not in event and str(event.get("name")).startswith("合战场 "):
+                for entry in load_guide()["entries"]:
+                    if (entry["kind"] == "map" and event["name"] == f"合战场 {entry['name']}"
+                            and all(event.get(k) == entry[k] for k in ("damage", "battle", "recommended_level"))):
+                        event = {**entry, **event}
+                        break
             return build_briefing(event, roster, enemy_fast_spear=enemy_fast_spear)
         except ValueError as exc:
             raise HTTPException(400, str(exc))
