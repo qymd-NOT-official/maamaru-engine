@@ -172,6 +172,7 @@ class TelemetryStoreTests(unittest.TestCase):
             (120, "osaka.floor_completed", {"selected_floor": 88}),
             (180, "repair.session_completed", {"repaired": 2, "speedups": 2}),
             (200, "equipment.restored", {"record_no": 1}),
+            (210, "equipment.refilled", {"team_no": 1}),
             (220, "osaka.floor_completed", {"selected_floor": 88}),
             (320, "osaka.floor_completed", {"selected_floor": 88}),
             (330, "inventory.captured", {"phase": "after", "resources": {"小判": 1300, "加速符": 18}}),
@@ -190,7 +191,7 @@ class TelemetryStoreTests(unittest.TestCase):
         self.assertEqual(result["repair_sessions"], 1)
         self.assertEqual(result["repaired_swords"], 2)
         self.assertEqual(result["speedups"], 2)
-        self.assertEqual(result["equipment_restores"], 1)
+        self.assertEqual(result["equipment_restores"], 2)
         self.assertEqual(result["resource_delta"], {"小判": 300, "加速符": -2})
 
     def test_run_summary_counts_edocastle_key_settlements_as_loops(self):

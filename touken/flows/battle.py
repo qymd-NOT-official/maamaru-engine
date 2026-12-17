@@ -301,16 +301,17 @@ class BattleMixin:
     _TEAM_SELECT_EQUIP_X = 960
     _TEAM_SELECT_ROW_CY = (172, 266, 361, 456, 550, 645)
 
+    @staticmethod
+    def _empty_equipment_rows(snapshot):
+        """自动装备会重配整振刀装，只允许操作已确认全空的成员。"""
+        if snapshot is None:
+            return []
+        return sorted(m.slot for m in snapshot.members if m.equipment == (False, False, False))
+
     def _refill_equipment_from_warning_stream(self, cfg: dict, team_no: int,
                                               tag: str, record_no: int | None = 1):
-        """刀装空缺警告 → 整备刀装 → 逐成员「自动装备刀装」补空位 → 重存记录。
-
-        警告上的「整备刀装」只是关掉警告回到部队选择页（2026-10-22 真机实测），
-        这页每行自带「装备」入口。游戏的自动装备只填空位：已配齐的成员身上
-        点它是无操作（无确认弹窗、不替换现有刀装），所以可以安全逐成员刷一遍。
-        比「使用记录一」安全得多：绝不整队替换，也不依赖记录一里存的是哪支队
-        ——记录一可能被进场前就缺装的快照污染（2026-10-22 挖地连续两天翻车：
-        存了缺装快照再拿它补，拿空气补空气）。
+        """从整备提示返回部队选择页。record_no=None 时只补全空成员，不碰记录。
+        2026-12-18 百鬼实测：自动装备会先卸掉已有刀装，再为该成员重新配装。
 
         Yields 日志；返回 (结果, 记录是否已重存)：
           结果 None=没有警告；True=补装链路完成；False=链路失败（调用方停止）。
@@ -333,11 +334,17 @@ class BattleMixin:
         # 「装备」按钮，点了装备页不会打开，逐行验证后跳过，不盲点。
         from ..team_state_reader import read_team_snapshot
         snapshot = read_team_snapshot(self, team_no, default_connection=True)
-        slots = (sorted(m.slot for m in snapshot.members)
-                 if snapshot is not None else [])
-        if not slots:
-            slots = list(range(1, 7))
-        yield f"{tag} 刀装有空缺，改用整备逐成员补装（不动记录一的队伍）"
+        if record_no is None:
+            slots = self._empty_equipment_rows(snapshot)
+            if not slots:
+                yield f"{tag} 未确认有刀装全空的成员，保留现有装备，停止出阵"
+                return False, False
+            yield f"{tag} 只给刀装全空的成员补装，位置：{'、'.join(map(str, slots))}"
+        else:
+            slots = sorted(m.slot for m in snapshot.members) if snapshot else []
+            if not slots:
+                slots = list(range(1, 7))
+            yield f"{tag} 刀装有空缺，改用整备逐成员补装（不动记录一的队伍）"
         for slot in slots:
             if slot not in range(1, 7):
                 return False, False
@@ -832,6 +839,8 @@ class BattleMixin:
             # 又缺票并触发防重复消费。看到标题就结束补票分支，交给调用方
             # 的 _confirm_departure 正常点击确定。
             if self._match_departure_prompt(cfg):
+                if inventory_only and equip_retries and hasattr(self, "record_event"):
+                    self.record_event("equipment.refilled", team_no=team_no, source="equip_warning")
                 break
 
             # 江户城/联队战同款两层令牌恢复 UI：不足弹窗先点“补充”，

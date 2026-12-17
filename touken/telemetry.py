@@ -1917,7 +1917,7 @@ class TelemetryStore:
             "repaired_swords": sum(int(e["payload"].get("repaired") or 0) for e in repairs),
             "speedups": sum(int(e["payload"].get("speedups") or 0) for e in repairs),
             "equipment_restores": sum(1 for e in events
-                                      if e["event_type"] == "equipment.restored"),
+                                      if e["event_type"] in ("equipment.restored", "equipment.refilled")),
             "resource_delta": deltas,
             "attributed_resource_delta": attributed_deltas,
             "resource_change_count": resource_change_count,

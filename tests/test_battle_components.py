@@ -325,6 +325,24 @@ class BattleComponentTests(unittest.TestCase):
                        {"team_no": 3, "record_no": 1,
                         "source": "equip_warning"}), flow.events)
 
+    def test_inventory_only_ignores_full_partial_and_unknown_rows(self):
+        empty = (False, False, False)
+        occupied = (True, True, False)
+        for facts, expected in [
+            ([occupied, empty, empty, occupied, empty, occupied], [266, 361, 550]),
+            ([None, (False, True, False), (True, False, False)], []),
+            ([], []),
+        ]:
+            snapshot = SimpleNamespace(members=[SimpleNamespace(slot=i, equipment=value)
+                                       for i, value in enumerate(facts, 1)]) if facts else None
+            flow = self._refill_flow()
+            with patch("touken.flows.battle.time.sleep"), patch(
+                    "touken.team_state_reader.read_team_snapshot", return_value=snapshot):
+                _, result = self._drain(flow._refill_equipment_from_warning_stream(
+                    self._REFILL_CFG, 1, "[测试]", record_no=None))
+            self.assertEqual(result, (bool(expected), False))
+            self.assertEqual([p.y for p in flow.device.clicked if p.x == 960], expected)
+
     def test_refill_only_walks_roster_rows_from_snapshot(self):
         """队伍数据在册时只刷在编成员的行，不碰空行。"""
         flow = self._refill_flow()
@@ -1365,6 +1383,7 @@ class SafeDepartChainTests(unittest.TestCase):
     def test_inventory_only_refills_once_without_touching_records(self):
         for still_missing in (True, None):
             host = _SafeDepartHost(cancel=still_missing)
+            host._match_departure_prompt = Mock(side_effect=[False, not still_missing])
             attempts = []
 
             def refill(cfg, team_no, tag, record_no=1):
@@ -1376,6 +1395,8 @@ class SafeDepartChainTests(unittest.TestCase):
             _, result = _drain_chain(host, auto_equip=True, inventory_only=True)
             self.assertEqual(result, (not still_missing, False))
             self.assertEqual(attempts, [(3, None)])
+            self.assertEqual([event for event, _ in host.events if event == "equipment.refilled"],
+                             [] if still_missing else ["equipment.refilled"])
             self.assertFalse(host.saved_record or host.restored)
             self.assertGreaterEqual(host.steps.count("injury"), 2)
 
