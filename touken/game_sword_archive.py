@@ -23,9 +23,11 @@ FIELDS = {
 
 def archive_path(store):
     from .runtime_paths import LOG_DIR, STATE_DIR
-    path = Path(store.db_path)
-    return (STATE_DIR / "youzu_sword_archive.json" if path.parent.resolve() == LOG_DIR.resolve()
-            else path.with_suffix(".swords.json"))
+    if store is not None:
+        path = Path(store.db_path)
+        if path.parent.resolve() != LOG_DIR.resolve():
+            return path.with_suffix(".swords.json")
+    return STATE_DIR / "youzu_sword_archive.json"
 
 
 def read_archive(store):

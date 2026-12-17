@@ -303,11 +303,14 @@ class SortieLoopMixin:
             if not ok and not injury:
                 return
             if injury:
+                repair_config = getattr(self, "_repair_config", None)
+                repair = (repair_config() or {}) if cfg_key == "yosari" and repair_config else {}
                 recovery = yield from recover_injury_stream(
                     self, team_no=team_no, injury=injury,
                     threshold=repair_threshold, action=injury_action,
                     progress=BattleProgress(max_loops, loop_no - 1),
-                    tag="[出阵]", repair_heavy_on_stop=True)
+                    tag="[出阵]", repair_heavy_on_stop=True,
+                    repair_blacklist=repair.get("blacklist", ()))
                 if not recovery.resume:
                     recovery.raise_if_failed("[出阵]")
                     return

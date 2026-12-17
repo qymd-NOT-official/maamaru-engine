@@ -738,6 +738,9 @@ def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
 
     yield "【工作流】正在连接游戏（创建 Agent）..."
     agent = make_agent(config_path)
+    if any(n["type"] in {"yosari", "daily_sortie", "auto_activity"} for n in plan[start:]):
+        from .workflow_preflight import preview
+        yield from preview(plan[start:], getattr(agent, "config", {}))
     if expedition_resume or failure_resume:
         ok, _ = yield from _run_node(NODE_REGISTRY["login"], agent, {}, config_path)
         if not ok:

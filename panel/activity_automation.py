@@ -67,20 +67,77 @@ def _number(value, default=0):
     return default
 
 
+def _fit(row, minimum):
+    hp = _number(row.get("hp"))
+    return (hp > 0 and hp == _number(row.get("hp_max"))
+            and _number(row.get("level")) >= minimum and _number(row.get("fatigue")) >= 20)
+
+
 def _eligible(entry, live, occupied, minimum):
     serial = str(entry.get("serial_id"))
     row = live.get(serial, {})
-    hp = _number(row.get("hp"))
-    if (serial in occupied or str(row.get("status")) != "0"
-            or hp <= 0 or hp != _number(row.get("hp_max"))
+    if (serial in occupied or str(row.get("status")) != "0" or not _fit(row, minimum)
             or entry.get("form_status") not in ("normal", "kiwame")):
-        return False
-    if _number(row.get("level")) < minimum or _number(row.get("fatigue")) < 20:
         return False
     identity = sword_db.find_game_sword(_number(row.get("sword_id")))
     return bool(identity and identity[0] == entry.get("sword_catalog_id")
                 and identity[2] == entry.get("form_status")
                 and (identity[1].get("name_zh") or identity[1].get("name")) == entry.get("name_zh"))
+
+
+def _recommend(event, eligible):
+    return event_briefing.build_briefing(
+        event, archive_to_roster({"entries": eligible}))["formation"]["candidates"]
+
+
+def estimate_hyakki(swords, teams, load_calendar):
+    selected = _select_activity(load_calendar)
+    if not selected or selected[0] != "hyakki":
+        return
+    guide, team, _ = PROFILES["hyakki"]
+    event = next(e for e in event_briefing.load_guide()["entries"] if e["id"] == guide)
+    occupied = {str(s) for s in _other_members({k: v["slots"] for k, v in teams.items()}, team)}
+    entries = []
+    # Availability is only known at execution. Never apply a preview as a plan.
+    for serial, row in swords.items():
+        if serial in occupied or not _fit(row, event.get("recommended_level") or 1):
+            continue
+        found = sword_db.find_game_sword(_number(row.get("sword_id")))
+        if found:
+            catalog, info, form = found
+            entries.append({"serial_id": serial, "name_zh": info.get("name_zh") or info["name"],
+                            "sword_type": sword_archive._catalog_type(catalog), "level": int(row["level"]),
+                            "fatigue": int(row["fatigue"]), "form_status": form})
+    candidates = _recommend(event, entries)
+    if len(candidates) != 6:
+        return
+    serials = []
+    for candidate in candidates:
+        entry, reason = _resolve_candidate(candidate, entries)
+        if reason:
+            return
+        serials.append(entry["serial_id"])
+    missing = missing_troops(swords, serials)
+    if missing:
+        return f"百鬼夜行预计编队中{'、'.join(missing)}刀装未满"
+
+
+def missing_troops(swords, serials):
+    """Check only real slots. Missing fields are unknown, not empty."""
+    missing = []
+    for serial in serials:
+        row = swords.get(str(serial), {})
+        found = sword_db.find_game_sword(_number(row.get("sword_id")))
+        if not found:
+            continue
+        _, info, form = found
+        capacity = _number(info.get("slots"))
+        if form == "kiwame" and info.get("type") == "短刀":
+            capacity = 2
+        if any(row.get(f"equip_serial_id{i}", "unknown") in (None, 0, "0")
+               for i in range(1, capacity + 1)):
+            missing.append(info.get("name_zh") or info["name"])
+    return missing
 
 
 def _plan(body, team, event, archive, restore):
@@ -101,8 +158,7 @@ def _plan(body, team, event, archive, restore):
     minimum = event.get("recommended_level") or 1
     eligible = [{**entry, "level": _number(live[serial]["level"]), "fatigue": _number(live[serial]["fatigue"])}
                 for serial, entry in by_serial.items() if _eligible(entry, live, occupied, minimum)]
-    recommendations = event_briefing.build_briefing(
-        event, archive_to_roster({"entries": eligible}))["formation"]["candidates"]
+    recommendations = _recommend(event, eligible)
     if len(recommendations) != 6:
         return None, "凑不齐符合当前活动条件的六振刀"
     chosen = {}
@@ -239,6 +295,11 @@ def run(agent, params, config_path, dispatch, load_calendar):
     if _select_activity(load_calendar) != selected:
         yield _SKIP + "活动开放状态已变化"
         return
+    if script == "hyakki":
+        missing = missing_troops(body.get("sword") or {}, plan["after"].values())
+        if missing:
+            yield _SKIP + f"百鬼夜行推荐队伍中{'、'.join(missing)}刀装未满，未更改编队"
+            return
     yield f"{_PREFIX} {event['name']}使用部队{team}，只打一局"
     changes = plan["changes"]
     pending = {**plan, "status": "pending"} if restore and changes else None

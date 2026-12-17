@@ -307,6 +307,21 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(set(report),
                          {"run_id", "finished_at", "finished", "all_green", "steps"})
 
+    def test_conflicts_do_not_cancel_independent_rewards(self):
+        from touken.flow_control import FlowAborted
+        from panel import activity_automation as activity
+
+        agent = _FakeAgent({"yosari_stream": [FlowAborted("异去部队2的中伤成员均在手入黑名单")]})
+        nodes = [_node("yosari", params={"team_no": "2"}), _node("auto_activity"), _node("task_rewards")]
+        with patch("touken.game_sword_archive.read_archive", return_value=None), patch.object(
+                activity, "run", return_value=iter(["[自动活动] ⏭ 推荐队伍刀装未满，未更改编队"])):
+            messages, _, _ = self._run(nodes, agent)
+        self.assertTrue(any("开工检查" in msg for msg in messages))
+        report = self._latest_report()
+        self.assertFalse(report["all_green"])
+        self.assertEqual([s["status"][0] for s in report["steps"]], ["✗", "⏭", "✓"])
+        self.assertIn("claim_task_rewards_stream", [call[0] for call in agent.calls])
+
     def test_preserved_scene_never_recovers_navigates_or_runs_after_action(self):
         from touken.flow_control import FlowAborted
 

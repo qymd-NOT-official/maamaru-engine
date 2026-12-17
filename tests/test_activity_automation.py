@@ -42,12 +42,13 @@ def test_plan_accepts_live_numeric_strings_and_avoids_other_teams(monkeypatch):
     assert plan["original"]["6"]["observation_id"] == "youzu:6"
 
 
-@pytest.mark.parametrize(("script", "restore", "tickets", "expected_team"), [
-    ("hyakki", True, 3, 1), ("hyakki", False, None, 1),
-    ("edocastle", True, None, 4), ("edocastle", False, None, 4),
+@pytest.mark.parametrize(("script", "restore", "tickets", "expected_team", "missing"), [
+    ("hyakki", True, 3, 1, False), ("hyakki", False, None, 1, False),
+    ("edocastle", True, None, 4, False), ("edocastle", False, None, 4, False),
+    ("hyakki", True, 3, 1, True),
 ])
 def test_run_selects_correct_team_and_only_restores_when_enabled(
-        monkeypatch, tmp_path, script, restore, tickets, expected_team):
+        monkeypatch, tmp_path, script, restore, tickets, expected_team, missing):
     monkeypatch.setattr(activity, "_PENDING", tmp_path / "restore.json")
     selection = (script, "open")
     monkeypatch.setattr(activity, "_select_activity", lambda _: selection)
@@ -70,7 +71,8 @@ def test_run_selects_correct_team_and_only_restores_when_enabled(
 
     def fresh(host, team):
         yield "读编队"
-        return {"party": {str(team): party(list(observed.values()))["party"]["1"]}}
+        return {"party": {str(team): party(list(observed.values()))["party"]["1"]},
+                "sword": {"7": {"sword_id": "3", "equip_serial_id1": None if missing else "21"}}}
 
     def plan(body, team, event, archive, should_restore):
         assert team == expected_team
@@ -96,7 +98,12 @@ def test_run_selects_correct_team_and_only_restores_when_enabled(
     monkeypatch.setattr(activity, "_plan", plan)
     monkeypatch.setattr(activity, "_verify", lambda host, team, expected: observed == expected)
     monkeypatch.setattr(activity.custom_formations, "apply_formation_preset_stream", apply)
-    list(activity.run(agent, {"team_no": "4", "restore_formation": restore}, "", dispatch, None))
+    messages = list(activity.run(agent, {"team_no": "4", "restore_formation": restore}, "", dispatch, None))
+    if missing:
+        assert not calls and not activity._pending()
+        assert activity.report_status(messages[-1], None).startswith("⏭")
+        assert "三日月宗近刀装未满" in messages[-1]
+        return
     if script == "hyakki" and tickets is None:
         assert not calls
         return

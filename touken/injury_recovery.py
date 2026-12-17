@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 
 from .team_state_reader import read_team_snapshot
+from .team_state import injury_reaches_threshold
 from .flow_control import BattleProgress, FlowAborted
 
 
@@ -29,15 +30,30 @@ class RecoveryOutcome:
             raise FlowAborted(f"{tag} {reasons[self.reason]}；剩余 {self.remaining} {unit}未完成，已安全停止")
 
 
-def current_team_injury(agent, team_no):
+def protected_injuries(members, threshold, blacklist):
+    """Only use exact names from the roster, never fuzzy OCR matches."""
+    return [f"{name}（{injury}）" for name, injury in members
+            if name and injury and injury_reaches_threshold(injury, threshold)
+            and name.removesuffix("·极") in blacklist]
+
+
+def current_team_injury(agent, team_no, *, repair_check=None):
     """Unknown is distinct from a freshly confirmed healthy team."""
     snapshot = read_team_snapshot(agent, team_no)
+    if repair_check and snapshot and snapshot.injury_known:
+        threshold, blacklist = repair_check
+        hurt = [(m.name, m.injury) for m in snapshot.members if m.injury]
+        blocked = protected_injuries(hurt, threshold, blacklist)
+        # Mixed teams still need the normal repair pass for the other members.
+        if blocked and len(blocked) == len(hurt):
+            raise FlowAborted(f"异去部队{team_no}的{'、'.join(blocked)}达到停止条件，"
+                              "均在手入黑名单，本次不进手入室，停止异去")
     return ((False, None) if snapshot is None or not snapshot.injury_known
             else (True, snapshot.max_injury))
 
 
 def recover_injury_stream(agent, *, team_no, injury, threshold, action,
-                          progress, tag, repair_heavy_on_stop=False):
+                          progress, tag, repair_heavy_on_stop=False, repair_blacklist=()):
     """Handle an injury only after the caller has reached a safe stopping point.
 
     Resume means re-enter the shared safety checks, never click departure here.
@@ -47,7 +63,8 @@ def recover_injury_stream(agent, *, team_no, injury, threshold, action,
     remaining = progress.remaining
     if remaining == 0:
         return RecoveryOutcome(False, remaining, "complete")
-    known, fresh = current_team_injury(agent, team_no)
+    check = (threshold, repair_blacklist) if repair_blacklist and action in ("continue", "repair_stop") else None
+    known, fresh = current_team_injury(agent, team_no, repair_check=check)
     if known:
         if not fresh or not agent._injury_reaches_threshold(fresh, threshold):
             yield f"{tag} 当前游戏数据确认部队已满足出阵条件，旧伤势记录已翻篇，继续剩余 {remaining} 次"
