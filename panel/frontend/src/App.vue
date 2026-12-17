@@ -64,6 +64,25 @@ function openActivityTask(script: 'hanafuda' | 'raid', loops: number) {
 const runningWorkflow = ref<WorkflowIdentity | null>(null)
 const startingWorkflow = ref(false)
 let statusRevision = 0
+const control = ref<'auto' | 'yielding' | 'player'>('auto')
+const changingControl = ref(false)
+async function handover() {
+  if (changingControl.value || control.value === 'yielding') return
+  changingControl.value = true
+  statusRevision++
+  try {
+    const next = await api.playerControl(control.value === 'auto')
+    control.value = next.player_control
+    message.value = next.player_control === 'player' ? '已暂停自动操作，你可以玩了'
+      : next.player_control === 'yielding' ? '正在等待当前步骤安全结束，请稍候' : '已交还，恢复排班'
+  } catch (error) {
+    message.value = error instanceof Error ? error.message : '未确认交接，请查看连接'
+  } finally {
+    statusRevision++
+    changingControl.value = false
+    void pollStatus()
+  }
+}
 const workflowRunningLabel = computed(() => runningWorkflow.value ? `「${runningWorkflow.value.name}」正在执行` : '工作流正在执行')
 function viewRunningWorkflow() {
   if (runningWorkflow.value) openWorkflowPreset(runningWorkflow.value.id)
@@ -427,6 +446,7 @@ async function load() {
     const [scriptData, saved] = await Promise.all([api.scripts(appServer), api.settings(appServer)])
     lastResultId ??= scriptData.last_result?.run_id ?? null
     scripts.value = scriptData.scripts
+    if (!changingControl.value) control.value = scriptData.player_control ?? 'auto'
     running.value = scriptData.running
     current.value = scriptData.current
     runningWorkflow.value = scriptData.workflow || null
@@ -497,7 +517,9 @@ async function pollStatus() {
       api.scripts(jpMode ? 'jp' : ''),
       jpMode ? Promise.resolve(null) : api.dashboard(),
     ])
-    if (revision !== statusRevision || startingWorkflow.value || workflowPanel.value?.locked) return
+    if (revision !== statusRevision || changingControl.value) return
+    control.value = state.player_control ?? 'auto'
+    if (startingWorkflow.value || workflowPanel.value?.locked) return
     failedPolls = 0
     connectionLost.value = false
     const result = state.last_result
@@ -523,7 +545,7 @@ async function pollStatus() {
     if (!state.running || state.current !== workflowKey) runningWorkflow.value = null
     else if ('workflow' in state) runningWorkflow.value = state.workflow || null
     if (state.event_hidden) eventHidden.value = state.event_hidden
-    if (wasRunning && !state.running) message.value = '任务已结束'
+    if (wasRunning && !state.running) message.value = control.value === 'player' ? '已暂停自动操作，你可以玩了' : '任务已结束'
   } catch (_) {
     if (revision === statusRevision && ++failedPolls >= 2) connectionLost.value = true
   }
@@ -685,7 +707,11 @@ watch(tab, value => {
         </template>
       </nav>
       <div class="top-status">
-        <i :class="{ running: stageActive }"></i><span>{{ ledgerMode ? '纯净模式' : stageActive ? '执务中' : '待命中' }}</span>
+        <i :class="{ running: stageActive }"></i><span aria-live="polite">{{ ledgerMode ? '纯净模式' : control === 'player' ? '你在操作' : control === 'yielding' ? '等待安全交接' : stageActive ? '执务中' : '待命中' }}</span>
+        <button v-if="!ledgerMode && !jpMode" type="button" class="player-control"
+          :disabled="changingControl || control === 'yielding'"
+          :title="control === 'auto' ? '等当前步骤或本圈安全结束，再暂停国服任务和远征排班' : control === 'yielding' ? '请等到出现交还按钮后再操作' : '恢复国服排班和等待中的任务'"
+          @click="handover">{{ changingControl ? '确认中…' : control === 'player' ? '交还麻麻露' : control === 'yielding' ? '正在交接…' : '我要玩' }}</button>
         <NotificationCenter v-if="!ledgerMode && !jpMode" @open-entry="openIncidentEntry" />
         <button v-if="launcherAvailable" class="launcher-return" type="button" title="返回启动器，不会停止正在运行的任务" :disabled="returningToLauncher" @click="returnToLauncher">{{ returningToLauncher ? '正在返回…' : '返回启动器' }}</button>
         <button class="theme-button" :title="theme === 'washi' ? '切换像素主题' : '切换和纸主题'" :aria-label="theme === 'washi' ? '切换像素主题' : '切换和纸主题'" @click="toggleTheme"></button>

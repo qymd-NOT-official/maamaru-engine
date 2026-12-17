@@ -57,6 +57,9 @@ class BattleMixin:
         """
         if getattr(self, '_expedition_sakura_active', False):
             return False
+        from ..player_control import held
+        if held():
+            return True
         try:
             raw = json.loads((STATE_DIR / "expedition_takeover.json")
                              .read_text(encoding="utf-8"))

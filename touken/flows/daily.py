@@ -92,7 +92,10 @@ class DailyMixin:
         if forge_times is not None:
             plan = dict(plan)
             plan["forge_times"] = int(forge_times)
-        report = []
+        saved = getattr(self, "_daily_checkpoint", None)
+        if not isinstance(saved, dict):
+            saved = {}
+        report = list(saved.get("report", []))
         wanted = set(only) if only else None
 
         def _w(name):
@@ -176,9 +179,19 @@ class DailyMixin:
                 seq.append(("出阵", None))
             seq.append((name, fn))
 
-        for name, fn in seq:
+        def park(index, remaining=None):
+            self._daily_pending = dict(next_step=index, report=report.copy(), remaining_runs=remaining)
+            self._flush_report(report, finished=False)
+
+        from ..player_control import held
+        for index, (name, fn) in enumerate(seq):
+            if index < saved.get("next_step", 0):
+                continue
             if not _w(name):
                 continue
+            if getattr(self, "_daily_can_park", False) is True and held():
+                park(index, saved.get("remaining_runs") if name == "出阵" else None)
+                return
             update_state = yield from self._daily_update_gate()
             if update_state is None:
                 report.append((name, "✗ 游戏更新未完成"))
@@ -187,8 +200,17 @@ class DailyMixin:
             if name == "出阵":
                 yield "========== ⑩ 出阵 =========="
                 self.set_progress("daily:出阵")
+                before = len(report)
                 for msg in self._sortie_step(plan, report):
                     yield msg
+                pending = getattr(self, "_expedition_takeover_remaining", None)
+                if plan.get("sortie", {}).get("mode") == "raid":
+                    pending = getattr(self, "_raid_takeover_remaining", None)
+                if (getattr(self, "_daily_can_park", False) is True and type(pending) is int
+                        and not any(str(status).startswith("✗") for _, status in report[before:])):
+                    del report[before:]
+                    park(index, pending)
+                    return
                 time.sleep(1.0)
                 continue
 
@@ -221,6 +243,9 @@ class DailyMixin:
             time.sleep(1.0)
 
         # ========== ⑮ 下线 ==========
+        if after != "none" and getattr(self, "_daily_can_park", False) is True and held():
+            park(len(seq))
+            return
         if after in ("logout", "shutdown", "sleep"):
             yield "========== ⑮ 下线 =========="
             try:

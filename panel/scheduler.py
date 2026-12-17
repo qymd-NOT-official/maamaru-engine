@@ -559,7 +559,7 @@ def resolve_inflight(cfg: dict, slot_key: str, before, now: float,
 
 
 def tick(cfg: dict, due: list, now: float, *, runner_busy: bool,
-         emulator_ok: bool, records: dict, inflight_key: str | None = None):
+         emulator_ok: bool, records: dict, inflight_key: str | None = None, reserved=()):
     """推进全部班次状态机一格（纯函数风格：只改 cfg，返回要播报/要起的事）。
 
     返回 {"events": [(key, msg)], "start": slot|None, "changed": bool}。
@@ -617,7 +617,9 @@ def tick(cfg: dict, due: list, now: float, *, runner_busy: bool,
             continue
         prev = slot.get("state")
         retry_at = float(slot.get("next_retry_at", 0) or 0)
-        if now < retry_at:
+        if int(slot["team_no"]) in reserved:
+            new_state, reason = SLOT_WAITING_UNKNOWN, "等出阵用完这支部队"
+        elif now < retry_at:
             # 派遣被拒后的冷却也约束插队；ready 的十五秒预告仍保留。
             new_state = SLOT_READY if prev == SLOT_READY else SLOT_WAITING_UNKNOWN
             reason = slot.get("blocked_reason", "")
@@ -818,6 +820,10 @@ def start_scheduler(config_path: str, emit_fn):
         inflight = None  # (slot_key, 派遣前该队的 dispatched_at)
         def _poll():
             nonlocal inflight
+            from touken.player_control import held
+            if held():
+                clear_takeover_flag()
+                return
             cfg = load_config()
             auto = cfg.get("automation", {})
             now = time.time()
@@ -847,8 +853,10 @@ def start_scheduler(config_path: str, emit_fn):
                 return
             # 自家派遣子进程在跑不算「忙」：别的班照常评估，只是起不来
             busy = runner.is_running and runner.current_script != "dispatch"
+            from .workflow_waits import waiting_teams
             outcome = tick(cfg, due, now,
                            runner_busy=busy,
+                           reserved=runner.battle_teams | waiting_teams(),
                            # 已授权的排班由派遣入口负责开模拟器、登录。
                            # 此处再要求游戏预先在线，会把冷启动挡在入口外。
                            emulator_ok=True,

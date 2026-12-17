@@ -373,10 +373,15 @@ def test_pending_expedition_defers_ending_without_repeating_finished_steps(monke
 
 @pytest.mark.parametrize('kind,params,remaining,key', [
     ('yosari', {'runs':3}, 2, 'runs'),
+    ('yosari', {}, 1, 'runs'),
+    ('edocastle', {'refill_run_limit':10}, 8, 'runs'),
     ('sortie', {'runs':3}, 2, 'runs'),
     ('edocastle', {'runs':3}, 2, 'runs'),
     ('hanafuda', {'runs':3}, 2, 'runs'),
-    ('osaka', {'runs':3,'select_floor':True}, 2, 'runs'),
+    ('osaka', {'runs':3,'select_floor':True,'target_floor':99}, 2, 'runs'),
+    ('osaka', {'runs':3,'select_floor':False,'target_floor':81}, 2, 'runs'),
+    ('daily_sortie', {'sortie_mode':'osaka','osaka_runs':3,'osaka_select_floor':True,
+                      'osaka_target_floor':99}, 2, 'osaka_runs'),
     ('pumpkin', {'runs':3}, 0, 'runs'),
     ('daily_sortie', {'sortie_mode':'yosari','yosari_runs':3}, 2, 'yosari_runs'),
 ])
@@ -396,6 +401,15 @@ def test_counted_gameplay_resume_uses_only_remaining_budget(kind, params, remain
     plan=workflow.normalize_nodes([{'type':kind,'params':params}])
     with pytest.raises(workflow.WorkflowPaused) as paused:
         list(workflow.run_workflow('qa',plan,make,defer_expedition=True))
-    list(workflow.run_workflow('qa',plan,make,resume=paused.value.resume,defer_expedition=True))
+    def interrupted_again(path):
+        agent = make(path)
+        agent._expedition_takeover_requested = lambda: True
+        return agent
+    with pytest.raises(workflow.WorkflowPaused) as again:
+        list(workflow.run_workflow('qa',plan,interrupted_again,resume=paused.value.resume,defer_expedition=True))
+    assert again.value.resume["remaining_runs"] == remaining
+    list(workflow.run_workflow('qa',plan,make,resume=again.value.resume,defer_expedition=True))
     assert calls[1][key] == remaining
-    if kind == 'osaka': assert calls[1]['select_floor'] is False
+    for field in ('select_floor', 'target_floor', 'osaka_select_floor', 'osaka_target_floor'):
+        if field in params:
+            assert calls[1][field] == params[field]

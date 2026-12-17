@@ -53,12 +53,16 @@ def park(run_id, config_path, params, deadline, resume, name, path=None, script=
         # 续跑过程被取消后，不允许下一段等待把取消状态复活。
         if runs.get(root, {}).get("status") == "cancelled":
             return False
+        if resume.get("player_hold"):
+            resume = {**resume, "manual_at": time.time()}
         runs[root] = {"id": root, "run_id": run_id, "name": name,
                       "script": script,
                       "status": "waiting", "wake_at": deadline, "config_path": config_path,
                       "params": {**params, "workflow_wait_root": root, "workflow_resume": resume}}
         if resume.get("reason") == "expedition":
             runs[root]["reason"] = '等派遣让出位置后继续未完成的任务'
+            if resume.get("player_hold"):
+                runs[root]["reason"] = '玩家交还后继续未完成的任务'
         _save(runs, path)
         return True
 
@@ -110,7 +114,47 @@ def recover(path=None):
             _save(runs, path)
 
 
+def battle_teams(script, params, nodes=None):
+    """Keep a sortie's team available while another team is being dispatched."""
+    from .workflow import _COUNT_KEYS
+    from .server import _resolve_team
+    if nodes is None:
+        if script == "daily":
+            script = "daily_sortie"
+        nodes = [{"type": script, "params": params}]
+    teams = set()
+    for node in nodes:
+        kind, settings = node["type"], node.get("params", {})
+        if kind == "daily_sortie":
+            kind = settings.get("sortie_mode")
+        if kind not in _COUNT_KEYS or kind in ("kyouka", "hyakki"):
+            continue
+        team, _, _ = _resolve_team(settings)
+        if team in (2, 3, 4, 5):
+            teams.add(team)
+    return teams
+
+
+def waiting_teams():
+    teams = set()
+    for record in load().values():
+        if record.get("status") not in ("waiting", "launching"):
+            continue
+        params = record["params"]
+        resume = params.get("workflow_resume", {})
+        if resume.get("reason") != "expedition":
+            continue
+        nodes = resume.get("nodes")
+        if nodes is not None:
+            nodes = nodes[resume["next_index"]:]
+        teams.update(battle_teams(record.get("script"), params, nodes))
+    return teams
+
+
 def resume_due(now, runner, path=None):
+    from touken.player_control import held
+    if held():
+        return
     selected = None
     with LOCK:
         if runner.is_running:
@@ -178,7 +222,27 @@ def projection(preset, start_ts):
     return result
 
 
+def _remaining_label(record, nodes, remaining):
+    kind = nodes[0].get("type") if nodes else record.get("script")
+    params = nodes[0].get("params", {}) if nodes else record["params"]
+    prefix = ""
+    if kind in {"daily", "daily_sortie"}:
+        kind = params.get("sortie_mode")
+        prefix = "osaka_"
+    if kind == "osaka":
+        if params.get(prefix + "select_floor") in (True, "true", "on", "yes", "1"):
+            floor = str(params.get(prefix + "target_floor", 81))
+            if floor.isascii() and floor.isdecimal() and len(floor) <= 2 and 1 <= int(floor) <= 99:
+                return f"重进时选第 {int(floor)} 层，还剩 {remaining} 次"
+        return f"还剩 {remaining} 层"
+    if kind == "pumpkin":
+        return f"还可用 {remaining} 枚更新令牌"
+    return f"还剩 {remaining} 次"
+
+
 def public_records(path=None):
+    from touken.player_control import held
+    manual = held()
     result = []
     for key, record in load(path).items():
         if record.get("status") not in {"waiting", "launching", "running", "interrupted"}:
@@ -188,8 +252,19 @@ def public_records(path=None):
             nodes = resume.get("nodes", [])[resume.get("next_index", 0):]
             steps = projection({"nodes": nodes}, record.get("wake_at")) if nodes else []
         except (ValueError, TypeError, KeyError):
+            nodes = []
             steps = []
+        reason = record.get("reason")
+        if record["status"] == "waiting" and (manual or resume.get("reason") == "expedition"):
+            reason = "你在操作，交还后再继续" if manual else "等待远征派遣结束后继续"
+            remaining = resume.get("remaining_runs")
+            if type(remaining) is int:
+                reason += "，" + _remaining_label(record, nodes, remaining)
+            for step in steps:
+                step["at"] = None
+        elif record["status"] in {"running", "launching"}:
+            reason = None
         result.append({"id": key, "name": record.get("name", "任务流"),
                        "wake_at": record.get("wake_at"), "status": record["status"],
-                       "reason": record.get("reason"), "steps": steps})
+                       "reason": reason, "steps": steps})
     return result

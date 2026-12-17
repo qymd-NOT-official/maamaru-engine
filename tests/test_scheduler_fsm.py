@@ -109,6 +109,21 @@ def _due(cfg, now_min=490):
 class SlotFsmTests(unittest.TestCase):
     """验收 1/2/3/4/6：到点派遣、忙碌挂旗、门卫冷却、过期终态、重启不重复派。"""
 
+    def test_reserved_team_waits_while_free_team_can_depart(self):
+        cfg = _custom_cfg()
+        cfg["entries"].append(dict(time="08:00", team_no=3, map_code="B2"))
+        due = _due(cfg)
+        now = _today_at(8, 10)
+        for delay in (0, 16):
+            out = s.tick(cfg, due, now + delay, runner_busy=False, emulator_ok=True,
+                         records={}, reserved={2})
+        self.assertEqual(out["start"]["team_no"], 3)
+        second = next(slot for slot in cfg["automation"]["slot_states"].values() if slot["team_no"] == 2)
+        self.assertEqual(second["state"], s.SLOT_WAITING_UNKNOWN)
+        self.assertFalse(s.sync_takeover_flag(cfg, now + 16))
+        s.tick(cfg, due, now + 20, runner_busy=False, emulator_ok=True, records={})
+        self.assertEqual(second["state"], s.SLOT_READY)
+
     def test_idle_due_goes_ready_then_starts(self):
         cfg = _custom_cfg()
         now = _today_at(8, 10)

@@ -76,6 +76,7 @@ export interface ScriptInfo {
 }
 
 export interface ScriptsResponse {
+  player_control?: 'auto' | 'yielding' | 'player'
   last_result?: { run_id: string; status: string } | null
   running: boolean
   current: string | null

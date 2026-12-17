@@ -41,6 +41,9 @@ type JpDailySchedule = {
 const workshopUrl = (path: string, server: string) => server === 'jp' ? path + '?server=jp' : path
 
 export const api = {
+  playerControl: (hold: boolean) => request<{ player_control: 'auto' | 'yielding' | 'player' }>('/api/scripts/player-control', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hold }),
+  }),
   inboxWatch: () => request<InboxWatchStatus>('/api/inbox-watch'),
   saveInboxWatch: (settings: InboxWatchSettings) => request<{settings: InboxWatchSettings}>('/api/inbox-watch', {
     method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(settings),

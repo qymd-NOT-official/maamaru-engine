@@ -87,6 +87,7 @@ class ScriptRunner:
         self._server = server
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
+        self._battle_teams = set()
         self._current_run_id: str | None = None
         self._current_script: str | None = None
         self._current_workflow: dict | None = None
@@ -139,9 +140,27 @@ class ScriptRunner:
     def workflow_snapshot(self):
         return json.loads(json.dumps(self._workflow_snapshot)) if self.is_running and self._workflow_snapshot else None
 
+    @property
+    def battle_teams(self):
+        return self._battle_teams if self.is_running else set()
+
+    def player_control(self, hold=None):
+        from touken import player_control
+        if self._server != "cn":
+            return "auto"
+        with self._lock:
+            if hold is not None and (hold or not self.is_running):
+                player_control.set_held(hold)
+            if not player_control.held():
+                return "auto"
+            return "yielding" if self.is_running else "player"
+
     def start(self, script_name: str, config_path: str, params: dict | None = None) -> str | None:
         """启动脚本。返回 run_id 或 None（不支持/已在跑/子进程没起来）"""
         with self._lock:
+            from touken import player_control
+            if self._server == "cn" and player_control.held():
+                return None
             if self.is_running or script_server(script_name) != self._server:
                 return None
             from .plan_control import plan_is_authorized
@@ -177,6 +196,10 @@ class ScriptRunner:
                           and "scheduled_raid_runs" in (params or {})):
                         self._current_workflow = {
                             "id": "builtin-scheduled-raid", "name": "今日联队战 · 自动开工"}
+                if self._server == "cn":
+                    from .workflow_waits import battle_teams
+                    nodes = (self._workflow_snapshot or {}).get("nodes")
+                    self._battle_teams = battle_teams(script_name, params or {}, nodes)
                 self._proc = self._spawn(script_name, config_path, params or {}, run_id)
                 if (params or {}).get("workflow_wait_root"):
                     from .workflow_waits import segment_started
@@ -191,6 +214,10 @@ class ScriptRunner:
                 _telemetry_for_script(script_name).start_run(
                     run_id, script_name, self._current_started, label=workflow_label)
             except Exception as exc:
+                # A worker must never keep clicking after the panel has handed control back.
+                if self.is_running:
+                    self._proc.kill()
+                    self._proc.wait()
                 self._proc = None
                 msg = f"[面板] 工人子进程启动失败: {exc}"
                 print(msg, file=sys.stderr)
@@ -241,7 +268,8 @@ class ScriptRunner:
         from .workflow_waits import cancel
         if cancel_waits and self._server == "cn":
             cancel()
-            if self._current_run_id and self._current_script in {"workflow", "scheduled_gameplay"}:
+            from .workflow import _COUNT_KEYS
+            if self._current_run_id and self._current_script in {"workflow", "scheduled_gameplay", "daily", *_COUNT_KEYS}:
                 cancel(self._current_run_id, remember=True)
         proc = self._proc
         if proc is not None and proc.poll() is None:
@@ -258,16 +286,22 @@ class ScriptRunner:
         store = get_store()
         pause_saved = False
         pause_cancelled = False
+        pause_reason = ""
         try:
             for line in proc.stdout:
                 msg = line.rstrip()
                 if not msg:
                     continue
-                if script_name in {"workflow", "scheduled_gameplay"} and msg.startswith("@@MAAMARU_WORKFLOW_WAIT@@"):
+                if msg.startswith("@@MAAMARU_WORKFLOW_WAIT@@") and self._server == "cn":
                     from .workflow_waits import park
+                    from .workflow import _COUNT_KEYS
+                    if script_name not in {"workflow", "scheduled_gameplay", "daily", *_COUNT_KEYS}:
+                        continue
                     payload = json.loads(msg[len("@@MAAMARU_WORKFLOW_WAIT@@"):])
+                    name = workflow_name or _SCRIPTS.get(script_name, {}).get("label", "时间表任务")
                     pause_saved = park(run_id, payload["config_path"], payload["params"], payload["wake_at"],
-                         payload["resume"], workflow_name or "时间表任务", script=script_name)
+                                       payload["resume"], name, script=script_name)
+                    pause_reason = payload["resume"].get("reason", "")
                     pause_cancelled = not pause_saved
                     continue
                 if script_name == "workflow" and msg.startswith("@@MAAMARU_WORKFLOW_BREAKPOINT@@"):
@@ -314,7 +348,10 @@ class ScriptRunner:
         elif rc == 0:
             final = f"[脚本] 完成 — run {run_id}"
         elif rc == 44:
-            final = f"[脚本] 等待指定时间，其他任务可以开工 — run {run_id}"
+            from touken.player_control import held
+            reason = ("已暂停，等待玩家交还" if held() else
+                      "等待远征派遣后继续" if pause_reason == "expedition" else "等待指定时间，其他任务可以开工")
+            final = f"[脚本] {reason} — run {run_id}"
         elif rc == EXIT_FLOW_ABORTED:
             final = f"[脚本] 玩法遇到异常，已安全停止且未计作完成 — run {run_id}"
         elif rc == EXIT_ENGINE_DEAD:

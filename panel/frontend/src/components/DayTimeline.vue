@@ -1454,7 +1454,7 @@ const caption = computed(() => {
       </section>
       <section v-for="waiting in data.workflow_waits || []" :key="waiting.id" class="tl-booking" :aria-label="`${waiting.name}的后续安排`">
         <strong>{{ waiting.name }}</strong>
-        <p class="tl-booking-message">{{ waiting.status === 'waiting' ? `等待至 ${clockAt(waiting.wake_at)}；到点排队继续，其他任务可以开工。` : waiting.reason || '正在继续后面的步骤' }}</p>
+        <p class="tl-booking-message">{{ waiting.reason || (waiting.status === 'waiting' ? `等待至 ${clockAt(waiting.wake_at)}，到点排队继续。` : '正在继续后面的步骤') }}</p>
         <ol v-if="waiting.steps.length" class="tl-flow-steps">
           <li v-for="(step, index) in waiting.steps" :key="index"><span>{{ step.wait_time ? `等待至 ${step.wait_time} 再继续` : step.at != null ? clockAt(step.at) : '前一步结束后' }}</span><b v-if="!step.wait_time">{{ step.label }}</b></li>
         </ol>

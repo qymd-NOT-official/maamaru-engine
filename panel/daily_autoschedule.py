@@ -178,6 +178,9 @@ def maybe_schedule(now=None, *, emit=None, timeline_fn=None, raid_settings_fn=No
                    state_path: Path = STATE_PATH, plan_path: Path = dp.PLAN_PATH,
                    conductor_path: Path = dc.STATE_PATH) -> str:
     """醒一次；返回本次结论（测试与日志用）。失败只记日志，绝不炸线程。"""
+    from touken.player_control import held
+    if held():
+        return "player"
     emit = emit or (lambda script, message: None)
     preset_fn = preset_fn or workflow.find_preset
     touched_fn = touched_fn or _daily_touched

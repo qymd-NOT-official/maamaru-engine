@@ -2194,6 +2194,32 @@ body[data-theme='washi'] .overview-frame.overview-layout { padding: 7px; }
 .topnav { min-width: 0; overflow-x: auto; overflow-y: hidden; flex-shrink: 1; }
 .topnav button { flex-shrink: 0; }
 .top-status { flex-shrink: 0; }
+.top-status .player-control {
+  white-space: nowrap;
+  border: 1px solid var(--fox-gold);
+  background: var(--paper-panel);
+  color: var(--ink);
+  font-weight: 700;
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+.top-status .player-control:hover { background: var(--fox-gold-pale); }
+@media (max-width: 980px) {
+  .topbar:has(.player-control) {
+    flex-direction: column-reverse;
+    flex-basis: auto;
+    height: auto;
+    gap: 5px;
+    padding: 5px 6px 0;
+  }
+  .topbar:has(.player-control) .top-status { width: 100%; justify-content: flex-end; gap: 7px; }
+  .topbar:has(.player-control) .topnav { width: 100%; height: auto; overflow-x: auto; }
+  .topbar:has(.player-control) .topnav button { min-width: max-content; flex: 1; }
+}
+@media (max-width: 600px) {
+  .topbar:has(.player-control) .topnav button::before { display: none; }
+  .topbar:has(.player-control) .topnav button { padding: 6px 3px; font-size: 12px; }
+}
 .personal-home-page.single-layout { padding: 30px; background: var(--paper); }
 body[data-theme='pixel'] .personal-home-page > .maamaru-surface { padding: 28px; background: var(--paper); }
 @media (min-width: 721px) {

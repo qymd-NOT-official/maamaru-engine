@@ -362,6 +362,16 @@ def _wrap_inventory(tag: str, runner, inventory=False, scheduled_startup=False):
     """
     def _fn(config_path, params):
         from touken.flow_control import FlowAborted
+        script = os.environ.get("MAAMARU_SCRIPT")
+        counted = script in _workflow._COUNT_KEYS and os.environ.get("MAAMARU_WORKER") == "1"
+        if counted and params.get("workflow_wait_root"):
+            resume = params.get("workflow_resume") or {}
+            remaining = resume.get("remaining_runs")
+            if (resume.get("standalone") != script or type(remaining) is not int
+                    or remaining > _workflow.count_limit({"type": script, "params": params})
+                    or remaining < (0 if script == "pumpkin" else 1)):
+                raise FlowAborted("没有可核对的剩余次数")
+            params = {**params, "runs": remaining}
         if scheduled_startup and params.get("scheduled"):
             yield "[排班] 先开模拟器、登录游戏，再派遣远征"
             ok, detail = yield from _workflow._run_node(
@@ -370,6 +380,14 @@ def _wrap_inventory(tag: str, runner, inventory=False, scheduled_startup=False):
                 _write_dispatch_result(params.get("slot_key", ""), "failed", "模拟器启动失败")
                 raise FlowAborted("远征排班模拟器启动失败，本班未派遣")
         agent = _make_agent(config_path)
+        if counted and params.get("workflow_wait_root"):
+            from touken.player_control import manual_rounds
+            played = manual_rounds(agent, script, params, resume)
+            if played:
+                params["runs"] -= played
+                yield f"[{tag}] 已核对手动完成 {played} 次，剩余 {params['runs']} 次"
+                if not params["runs"]:
+                    return
         if scheduled_startup and params.get("scheduled"):
             ok, detail = yield from _workflow._run_node(
                 _workflow.NODE_REGISTRY["login"], agent, {}, config_path)
@@ -418,6 +436,18 @@ def _wrap_inventory(tag: str, runner, inventory=False, scheduled_startup=False):
                             yield f"[{tag}] 锻刀和掉落记录已同步到账房"
                     except Exception:
                         yield f"[{tag}] ⚠️ 刀剑进账同步失败，可收工后再同步近况"
+        if counted:
+            remaining = getattr(agent, "_raid_takeover_remaining" if script == "raid"
+                                else "_expedition_takeover_remaining", None)
+            if type(remaining) is int:
+                if (getattr(agent, "_preserve_game_scene", False) is True
+                        or agent.current_location != "本丸"):
+                    raise FlowAborted("未确认回到本丸，不自动继续")
+                from touken.player_control import held
+                yield f"[{tag}] 剩余目标 {remaining}，等待交还"
+                raise _workflow.WorkflowPaused(time.time() + 5, {
+                    "standalone": script, "remaining_runs": remaining, "reason": "expedition",
+                    "player_hold": held()})
     return _fn
 
 
@@ -556,6 +586,29 @@ def _daily_plan_inputs(params):
 
 def _build_daily(agent, config_path, params):
     steps, after, sortie_plan, practice_plan, expedition_plan = _daily_plan_inputs(params)
+    if params.get("workflow_wait_root"):
+        saved = params.get("workflow_resume") or {}
+        if saved.get("standalone") != "daily":
+            raise _workflow.WorkflowError("日课续跑记录不匹配")
+        agent._daily_checkpoint = saved
+        remaining = saved.get("remaining_runs")
+        if remaining is not None:
+            key = {"raid": "rounds", "pumpkin": "max_skips"}.get(sortie_plan["mode"], "loops")
+            if type(remaining) is not int or not 0 <= remaining <= sortie_plan[key]:
+                raise _workflow.WorkflowError("日课剩余次数不匹配")
+            from touken.player_control import manual_rounds
+            played = manual_rounds(agent, "daily", params, saved)
+            if played:
+                remaining -= played
+                yield f"[日课] 已核对手动完成 {played} 次，剩余 {remaining} 次"
+                if not remaining:
+                    agent._daily_checkpoint = {**saved, "next_step": saved["next_step"] + 1,
+                        "remaining_runs": None, "report": [*saved["report"], ("出阵", "✓ 手动完成剩余目标")]}
+                else:
+                    agent._daily_checkpoint = {**saved, "remaining_runs": remaining}
+            sortie_plan[key] = remaining
+            if key == "rounds":
+                sortie_plan["max_buys"] = remaining
     yield from agent.daily_stream(
         only=steps, after=after, sortie_override=sortie_plan,
         practice_override=practice_plan or None,
@@ -579,11 +632,22 @@ def _build_daily_standalone(config_path, params):
     """
     agent = _make_agent(config_path)
     after = params.get("after") or "none"
+    agent._daily_can_park = True
     try:
         yield from _build_daily(agent, config_path, params)
+        pending = getattr(agent, "_daily_pending", None)
+        if isinstance(pending, dict) and getattr(agent, "_preserve_game_scene", False) is not True:
+            from touken.player_control import held
+            yield from agent.navigate_to_stream("本丸")
+            if agent.current_location != "本丸":
+                raise _workflow.WorkflowError("日课交接时未确认回到本丸")
+            raise _workflow.WorkflowPaused(time.time() + 5, {
+                **pending, "standalone": "daily", "reason": "expedition", "player_hold": held()})
     finally:
         if getattr(agent, '_preserve_game_scene', False) is True:
             yield "[日课] 保留当前游戏现场，跳过收尾操作"
+        elif isinstance(getattr(agent, "_daily_pending", None), dict):
+            yield "[日课] 交接时保留剩余安排"
         elif after != "none":
             yield f"[日课] 已安排「{after}」下班，跳过收尾回本丸"
         else:
@@ -2215,7 +2279,8 @@ def _build_workflow(config_path, params):
         after=preset.get("after", "none"),
         daily_mode=preset.get("daily_mode", False),
         resume=params.get("workflow_resume"), defer_wait=os.environ.get("MAAMARU_WORKER") == "1",
-        defer_expedition=scheduled_runs is not None or preset.get('id') == _workflow.DAILY_PRESET_ID)
+        defer_expedition=(os.environ.get("MAAMARU_WORKER") == "1" or scheduled_runs is not None
+                          or preset.get('id') == _workflow.DAILY_PRESET_ID))
     if (scheduled_runs is not None or preset.get('id') == _workflow.DAILY_PRESET_ID) and completed is False:
         raise FlowAborted("今日安排的步骤未完成")
 
@@ -2619,6 +2684,7 @@ async def api_scripts(server: str = ""):
     last_id, last_status = runner.last_run_result
     return {
         "scripts": scripts,
+        "player_control": runner.player_control() if server != "jp" else "auto",
         "last_result": {"run_id": last_id, "status": last_status} if last_id else None,
         "running": runner.is_running,
         "current": runner.current_script,
@@ -2655,10 +2721,26 @@ async def api_run_script(request: Request, server: str = ""):
         except FlowAborted as exc:
             return JSONResponse({"ok": False, "reason": str(exc)}, status_code=400)
     runner = get_runner("jp") if game_server == "jp" else get_runner()
+    if game_server != "jp":
+        from touken.player_control import held
+        if held():
+            return JSONResponse({"ok": False, "reason": "已暂停自动操作，请先交还麻麻露"}, status_code=409)
     run_id = runner.start(script_name, str(_CONFIG_PATH), params=params)
     if run_id is None:
         return JSONResponse({"ok": False, "reason": "不支持或正在运行"}, status_code=400)
     return {"ok": True, "run_id": run_id, "workflow": runner.current_workflow}
+
+
+@app.post("/api/scripts/player-control")
+async def api_player_control(request: Request, server: str = ""):
+    if _game_server(server) != "cn":
+        raise HTTPException(403, "仅用于国服交接")
+    if _ledger_mode():
+        raise HTTPException(403, "纯净账房模式不连接游戏")
+    body = await request.json()
+    if not isinstance(body, dict) or type(body.get("hold")) is not bool:
+        raise HTTPException(400, "请选择接手或交还")
+    return {"player_control": get_runner().player_control(body["hold"])}
 
 
 @app.post("/api/scripts/stop")

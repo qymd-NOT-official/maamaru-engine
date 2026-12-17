@@ -520,6 +520,9 @@ def _start_block(block: dict, state: dict, runner, timeline_fn,
 def tick(now: float, runner, timeline_fn, raid_settings_fn, config_path: str,
          emit_fn, path: Path = STATE_PATH, plan_path: Path | None = None) -> None:
     """巡检一次；到点的块排队等 runner 空位，只有换日才结算 missed。"""
+    from touken.player_control import held
+    if held():
+        return
     from . import workflow_waits
     workflow_waits.resume_due(now, runner)
     waiting_runs = workflow_waits.load()

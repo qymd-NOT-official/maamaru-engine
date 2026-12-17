@@ -634,8 +634,8 @@ class WorkflowFailed(Exception):
 
 
 _COUNT_KEYS = {'raid': ('runs', 'rounds'), 'yosari': ('runs', 'loops'),
-               'sortie': ('runs', 'loops'), 'edocastle': ('runs', 'max_runs'),
-               'hanafuda': ('runs', 'max_runs'), 'osaka': ('runs', 'floors'),
+               'sortie': ('runs', 'loops'), 'edocastle': ('runs', 'max_runs', 'refill_run_limit'),
+               'hanafuda': ('runs', 'max_runs', 'refill_run_limit'), 'osaka': ('runs', 'floors'),
                'pumpkin': ('runs', 'max_skips'), 'kyouka': ('runs', 'loops'),
                'hyakki': ('runs',)}
 
@@ -644,23 +644,41 @@ def _count_keys(node):
     if node['type'] == 'daily_sortie':
         return {'raid': ('raid_rounds',), 'yosari': ('yosari_runs',),
                 'osaka': ('osaka_runs',), 'pumpkin': ('pumpkin_runs',),
-                'kyouka': ('kyouka_runs',)}.get(node['params'].get('sortie_mode'), ())
+                'sortie': ('loops',), 'kyouka': ('kyouka_runs',)}.get(node['params'].get('sortie_mode'), ())
     return _COUNT_KEYS.get(node['type'], ())
 
 
 
+def count_limit(node):
+    params = node["params"]
+    kind = params.get("sortie_mode") if node["type"] == "daily_sortie" else node["type"]
+    default = {"raid": 3, "pumpkin": 4, "edocastle": 6, "hanafuda": 6}.get(kind, 1)
+    raw = next((params[k] for k in _count_keys(node) if params.get(k) not in (None, "")), default)
+    try:
+        count = int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    if kind in ("edocastle", "hanafuda") and count <= 0:
+        return default
+    return count
+
+
 def _pause_for_expedition(agent, plan, index, report, remaining=None):
     label = NODE_REGISTRY[plan[index]['type']]['label'] if index < len(plan) else '结束后行为'
-    status = f'等待远征派遣，剩余目标 {remaining}' if remaining is not None else '等待远征派遣，尚未执行'
+    from touken.player_control import held
+    player = held()
+    wait = '等待玩家交还' if player else '等待远征派遣'
+    status = f'{wait}，剩余目标 {remaining}' if remaining is not None else f'{wait}，尚未执行'
     _flush_report(report + [(label, status)], finished=False)
-    yield f'【工作流】{label}让位给远征，派遣后继续；未计作完成'
+    yield (f'【工作流】{label}正在交给玩家，保存进度' if player else
+           f'【工作流】{label}让位给远征，派遣后继续；未计作完成')
     yield from agent.navigate_to_stream('本丸')
     if agent.current_location != '本丸':
         raise WorkflowError('让位时未确认回到本丸，续跑停止')
     raise WorkflowPaused(time.time() + 5, {'nodes': plan, 'next_index': index,
         'report': report, 'game_closed': False, 'reason': 'expedition',
         'checkpoint': ('after_steps' if index == len(plan) else 'before_node') if remaining is None else 'remaining',
-        'remaining_runs': remaining, 'forge_ran': agent._workflow_forge_ran})
+        'remaining_runs': remaining, 'forge_ran': agent._workflow_forge_ran, 'player_hold': player})
 
 
 def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
@@ -695,11 +713,7 @@ def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
     node_at_start = plan[start] if start < len(plan) else {'type':'', 'params':{}}
     kind = node_at_start['type']
     count_keys = _count_keys(node_at_start)
-    raw_target = next((node_at_start['params'][key] for key in count_keys if key in node_at_start['params']), 0)
-    try:
-        target = int(raw_target)
-    except (TypeError, ValueError):
-        target = 0
+    target = count_limit(node_at_start)
     checkpoint = (resume or {}).get('checkpoint')
     before_node = checkpoint == 'before_node' and start < len(plan) and remaining is None
     after_steps = checkpoint == 'after_steps' and start == len(plan) and remaining is None
@@ -775,8 +789,10 @@ def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
                 break
             if defn.get("daily_run"):
                 defn = {**defn, "run": defn["daily_run"]}
-        if defer_expedition and node['type'] not in {'boot_emulator', 'login'} and getattr(agent, '_expedition_takeover_requested', lambda: False)() is True:
-            yield from _pause_for_expedition(agent, plan, i, report)
+        if (defer_expedition and node['type'] not in {'boot_emulator', 'login'}
+                and getattr(agent, '_expedition_takeover_requested', lambda: False)() is True):
+            pending = remaining if expedition_resume and i == start else None
+            yield from _pause_for_expedition(agent, plan, i, report, pending)
         yield f"【工作流】▶ 第 {i + 1} 块：{defn['label']}"
         try:
             if hasattr(agent, "set_progress"):
@@ -787,11 +803,17 @@ def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
         if node["type"] == "apply_formation_preset":
             node_params = {**node_params, "_reserved": reserved.get(i - plan_start, ())}
         if expedition_resume and i == start and remaining is not None:
+            from touken.player_control import manual_rounds
+            played = manual_rounds(agent, node["type"], node_params, resume)
+            if played:
+                remaining -= played
+                yield f"【工作流】已核对手动完成 {played} 次，剩余 {remaining} 次"
+                if not remaining:
+                    report.append((defn["label"], "✓ 手动完成剩余目标"))
+                    _flush_report(report, finished=False)
+                    continue
+            # 国服重进大阪城不会记住指定楼层。只改剩余次数，保留原选层参数。
             node_params = {**node_params, **{key: remaining for key in _count_keys(node)}}
-            if node['type'] == 'osaka':
-                node_params['select_floor'] = False
-            if node['type'] == 'daily_sortie' and node['params'].get('sortie_mode') == 'osaka':
-                node_params['osaka_select_floor'] = False
         agent._workflow_takeover_requested = False
         agent._expedition_takeover_remaining = None
         if node["type"] == "raid" or node["type"] == "daily_sortie":

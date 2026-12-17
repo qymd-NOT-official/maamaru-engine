@@ -32,6 +32,9 @@ def _cfg() -> dict:
 
 def maybe_autoscan(config_path: str, runner, now: float | None = None) -> str:
     """到点且今天没查过就自动体检；返回本次结论（测试与日志用）。"""
+    from touken.player_control import held
+    if held():
+        return "player"
     cfg = _cfg()
     if cfg.get("enabled", True) is False:
         return "disabled"

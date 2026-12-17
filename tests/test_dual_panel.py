@@ -11,6 +11,7 @@ from panel.script_runner import get_runner
 def test_jp_panel_skips_cn_startup_and_routes_scripts_and_logs(monkeypatch, tmp_path):
     cn = Mock(is_running=True, current_script="inbox_scan", current_run_id="cn-run", current_workflow=None,
               last_run_result=("cn-prev", "completed"))
+    cn.player_control.return_value = "yielding"
     jp = Mock(is_running=True, current_script="jp-daily", current_run_id="jp-run", current_workflow=None,
               last_run_result=("jp-prev", "failed"))
     monkeypatch.setattr(server, "get_runner", lambda mode="cn": jp if mode == "jp" else cn)
@@ -31,6 +32,9 @@ def test_jp_panel_skips_cn_startup_and_routes_scripts_and_logs(monkeypatch, tmp_
                 assert (await client.get("/")).headers["location"] == "/?server=jp"
                 status = (await client.get("/api/scripts")).json()
                 assert status["run_id"] == "jp-run"
+                assert status["player_control"] == "auto"
+                assert (await client.post("/api/scripts/player-control", json={"hold": True})).status_code == 403
+                cn.player_control.assert_not_called()
                 assert status["last_result"] == {"run_id": "jp-prev", "status": "failed"}
                 assert "jp-daily" in status["scripts"]
                 assert "inbox_scan" not in status["scripts"]
@@ -46,6 +50,7 @@ def test_jp_panel_skips_cn_startup_and_routes_scripts_and_logs(monkeypatch, tmp_
                 server.configure_app_mode(None)
             status = (await client.get("/api/scripts")).json()
             assert status["run_id"] == "cn-run"
+            assert status["player_control"] == "yielding"
             assert status["last_result"] == {"run_id": "cn-prev", "status": "completed"}
             assert (await client.post("/api/scripts/run", json={"script": "jp-daily"})).status_code == 403
             assert [row["message"] for row in (await client.get("/api/logs")).json()["logs"]] == ["CN"]
