@@ -2,7 +2,7 @@
 import { applyCompanion } from './companion'
 import { applyScenery } from './scenery'
 import { activityTitle } from './components/report/reportModel'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { provide, computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from './api'
 import { groupScripts, serverFeatures } from './serverFeatures'
 import TaskForm from './components/TaskForm.vue'
@@ -127,6 +127,8 @@ function openWorkshop() {
 }
 function openWorkshopTab(value: WorkshopTab) { tab.value = value }
 const ledgerMode = ref(false)
+provide('delegation', { enabled: computed(() => !jpMode && !ledgerMode.value),
+  control, changingControl, running, handover, pollStatus })
 const reportEntry = ref<'report' | 'records'>('report')
 const launcherAvailable = ref(false)
 const returningToLauncher = ref(false)

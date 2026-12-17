@@ -1,0 +1,136 @@
+"""Compile a one-off CN commission without editing workflows or schedules."""
+import time
+
+from . import scheduled_gameplay, scheduler, workflow, workflow_preflight
+from .day_conductor import _digest
+from .task_parameters import expedition_routes, expedition_snapshot
+
+ID = "builtin-delegation"
+GOALS = {"daily", "event", "training", "expedition"}
+CHORES = {"signin", "free_gift", "practice", "naihanka", "forge", "dismantle", "synthesize"}
+FINISH = {"task_rewards", "inbox_supplies", "inbox_scan", "snapshot", "ledger_sync"}
+
+
+def current_event():
+    from touken.advisor import load_event_cards
+    from touken.runtime_paths import STATUS_DIR
+    try:
+        calendar, _ = workflow_preflight._cached_calendar()
+    except (OSError, ValueError, KeyError):
+        calendar = {}
+    cards = load_event_cards(STATUS_DIR)
+    opened = []
+    for kind in ("osaka", "hyakki", "edocastle", "raid", "hanafuda"):
+        window = scheduled_gameplay.event_window(kind, cards, calendar.get("announcements", []), time.time())
+        if window and window["event_key"] != "permanent":
+            opened.append((kind, window["event_key"]))
+    return opened[0] if len(opened) == 1 else None
+
+
+def build(options):
+    from .server import _load_panel_settings, _resolve_team
+    if not isinstance(options, dict):
+        raise ValueError("请重新选择委托")
+    goals = options.get("goals", [])
+    if not isinstance(goals, list) or any(not isinstance(k, str) or k not in GOALS for k in goals):
+        raise ValueError("委托项目无效")
+
+    def number(key, default, limit=99):
+        value = options.get(key, default)
+        if type(value) is not int or not 1 <= value <= limit:
+            raise ValueError(f"请填写 1 到 {limit} 之间的整数")
+        return value
+
+    daily = "daily" in goals
+    saved = _load_panel_settings().get("params", {})
+    source = workflow.find_preset(workflow.DAILY_PRESET_ID) if daily else {}
+    nodes = (source or {}).get("nodes", [])
+    chores = [n for n in nodes if n["type"] in CHORES]
+    finish = [n for n in nodes if n["type"] in FINISH]
+    plan = [{"type": k, "params": {}} for k in ("boot_emulator", "login")]
+    battles, reservations, identities = [], set(), []
+    details = {key: [] for key in GOALS}
+    warnings = []
+
+    def reserve(settings, default=3):
+        team, formation, error = _resolve_team(settings, default)
+        if error or team not in range(1, 6):
+            raise ValueError(error or "请检查出阵部队")
+        reservations.add(team)
+        if formation:
+            identities.append(formation)
+        return f"部队{team}" + (f" · 换成{formation['name']}" if formation else "")
+
+    for node in chores + finish:
+        kind, params = node["type"], node["params"]
+        label = workflow.NODE_REGISTRY[kind]["label"]
+        if kind == "practice":
+            label += " · " + reserve(params, 2)
+        if kind == "forge":
+            label += f" · {params.get('times', 3)} 次"
+        details["daily"].append(label)
+    if daily:
+        y = next((n["params"] for n in nodes if n["type"] == "yosari"), None)
+        if y is None:
+            legacy = next((n["params"] for n in nodes if n["type"] == "daily_sortie"
+                           and n["params"].get("sortie_mode") == "yosari"), None)
+            y = ({**legacy, "map_no": legacy.get("yosari_map_no", 1)} if legacy
+                 else saved.get("yosari", {}))
+        y = {**y, "runs": 3, "auto_refill": False}
+        if options.get("yosariTeam") is not None:
+            y["team_no"] = number("yosariTeam", 3, 5)
+        battles.append({"type": "yosari", "params": y})
+        details["daily"].insert(len(chores), f"异去 1-{y.get('map_no', 1)} · {reserve(y)} · 3 次")
+
+    event = current_event()
+    count = max(6 if daily else 0, number("eventRuns", 6) if "event" in goals else 0)
+    event_name = workflow.NODE_REGISTRY[event[0]]["label"] if event else ""
+    if event and count:
+        kind = event[0]
+        params = scheduled_gameplay.merged_params(kind, saved.get(kind, {}))
+        params.update(runs=count, auto_refill=False, use_koban_refill=False, auto_buy_ticket=False)
+        team = "部队1" if kind == "hyakki" else reserve(params)
+        if kind == "osaka":
+            params.update(select_floor=True, target_floor=number("floor", 1))
+            team += f" · 地下{params['target_floor']}层"
+        battles.append({"type": kind, "params": params})
+        details["event"].append(f"{event_name} · {team} · 最多 {count} 次")
+    elif count:
+        warnings.append("暂时无法确认唯一可跑的活动。" +
+                        ("请先取消活动勾选。" if "event" in goals else "日课会略过活动。"))
+    if "training" in goals:
+        params = scheduled_gameplay.merged_params("sortie", saved.get("sortie", {}))
+        params.update(team_no=number("team", 3, 5), chapter=number("chapter", 1, 8),
+                      map_no=number("map", 4, 4), runs=number("loops", 1))
+        battles.append({"type": "sortie", "params": params})
+        details["training"].append(f"合战场 {params['chapter']}-{params['map_no']} · {reserve(params)} · {params['runs']} 圈")
+    if "expedition" in goals:
+        schedule = scheduler.load_config()
+        values = expedition_snapshot(schedule, saved.get("sakura", {}))
+        for team in reservations | scheduler.managed_teams(schedule):
+            values[f"enabled_{team}"] = False
+        routes = expedition_routes(values, scheduler.find_map, set())
+        details["expedition"].append("收取归来奖励")
+        for route in routes:
+            if route.get("formation_id"):
+                target, formation, error = _resolve_team({"team_no": "preset:" + route["formation_id"]})
+                if error or target != route["team_no"]:
+                    raise ValueError(error or "远征预设的目标部队已变化，请检查常用安排")
+                identities.append(formation)
+            details["expedition"].append(f"部队{route['team_no']} · {route['map_name']}" +
+                                          (" · 使用预设编队" if route.get("formation_id") else ""))
+        plan.append({"type": "expedition", "params": values})
+    plan.extend(chores + battles + finish)
+    preset = {"id": ID, "name": "本次委托", "nodes": workflow.normalize_nodes(plan),
+              "daily_mode": daily, "after": "none"}
+    signature = _digest([preset, identities, event if count else None])
+    return preset, dict(signature=signature, details=details, warnings=warnings,
+                        eventName=event_name, osaka=bool(event and event[0] == "osaka"),
+                        ready=bool(goals) and ("event" not in goals or bool(event)))
+
+
+def verified(params):
+    preset, summary = build(params.get("choices"))
+    if not summary["ready"] or params.get("signature") != summary["signature"]:
+        raise ValueError("委托内容有变化，请刷新预览再委托")
+    return preset

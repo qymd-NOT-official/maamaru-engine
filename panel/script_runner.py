@@ -186,7 +186,9 @@ class ScriptRunner:
                     self._current_workflow = {"id": params["workflow_id"], "name": params["workflow_name"]}
                 if script_name == "workflow":
                     from .workflow import find_preset
-                    preset = find_preset(str((params or {}).get("workflow_id") or ""))
+                    from . import delegation
+                    workflow_id = str((params or {}).get("workflow_id") or "")
+                    preset = delegation.verified(params) if workflow_id == delegation.ID else find_preset(workflow_id)
                     if preset:
                         self._current_workflow = {"id": preset["id"], "name": preset["name"]}
                         resume = (params or {}).get("workflow_resume")

@@ -14,6 +14,7 @@ import ResourceGoalGuide from './ResourceGoalGuide.vue'
 import FragmentGoalGuide from './FragmentGoalGuide.vue'
 import GameplayPlanner from './GameplayPlanner.vue'
 import PlanningOverview from './PlanningOverview.vue'
+import DelegatePanel from './DelegatePanel.vue'
 import DayTimeline from '../DayTimeline.vue'
 
 import { serverFeatures } from '../../serverFeatures'
@@ -437,6 +438,7 @@ onMounted(load)
     <p v-if="error" class="planning-error">{{ error }}</p>
     <p v-if="goalNotice" class="planning-success" role="status">✓ {{ goalNotice }}</p>
 
+    <DelegatePanel />
     <DayTimeline daily-settings :server="props.server" :active-script="props.activeScript" :recovery-run-id="props.recoveryRunId" :refresh-request="focusRefresh" :adopt-recommendation-request="dayTimelineRequest" collapsible @open-dismantle-list="emit('openDismantleList')" @timeline-updated="dayTimeline = $event" @gameplay-settings-saved="gameplaySaved" @open-expedition="emit('openExpedition')" />
     <PlanningOverview v-if="planning" :budgets-enabled="features.resourceBudgets" :planning="planning" :budgets="budgetGoals" :resource-focus="dayTimeline?.expedition_help.resource_focus" :suggested-resource="dayTimeline?.expedition_help.suggested_resource" :focus-saving="focusSaving" @change-focus="changeResourceFocus" @open-expedition="emit('openExpedition')" />
     <EventTimeline v-if="features.activityPlanning"

@@ -2219,7 +2219,13 @@ def _build_workflow(config_path, params):
             and params.get("scheduled_deadline") is not None
             and time.time() >= params["scheduled_deadline"]):
         raise FlowAborted("本日安排或活动已结束，联队战剩余圈数不再补跑")
-    if scheduled_runs is not None:
+    from . import delegation
+    if preset_id == delegation.ID:
+        try:
+            preset = delegation.verified(params)
+        except ValueError as exc:
+            raise FlowAborted(str(exc)) from exc
+    elif scheduled_runs is not None:
         from .day_conductor import workflow_spec
         if type(scheduled_runs) is not int or not 1 <= scheduled_runs <= 99:
             yield "[工作流] ✗ 今日安排的联队战圈数无效，停止"
@@ -2281,7 +2287,7 @@ def _build_workflow(config_path, params):
         resume=params.get("workflow_resume"), defer_wait=os.environ.get("MAAMARU_WORKER") == "1",
         defer_expedition=(os.environ.get("MAAMARU_WORKER") == "1" or scheduled_runs is not None
                           or preset.get('id') == _workflow.DAILY_PRESET_ID))
-    if (scheduled_runs is not None or preset.get('id') == _workflow.DAILY_PRESET_ID) and completed is False:
+    if (scheduled_runs is not None or preset_id in (delegation.ID, _workflow.DAILY_PRESET_ID)) and completed is False:
         raise FlowAborted("今日安排的步骤未完成")
 
 
@@ -2695,6 +2701,22 @@ async def api_scripts(server: str = ""):
     }
 
 
+@app.post("/api/delegation/preview")
+def api_delegation_preview(options: dict):
+    from . import delegation, workflow_preflight
+    _game_server("cn")
+    if _ledger_mode():
+        raise HTTPException(403, "纯净账房模式不支持委托")
+    try:
+        preset, summary = delegation.build(options)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    summary["warnings"].extend(line.removeprefix("[开工检查] ") for line in
+                               workflow_preflight.preview(preset["nodes"], _CFG_DATA)
+                               if "本地核对用时" not in line and line.startswith("[开工检查]"))
+    return summary
+
+
 @app.post("/api/scripts/run")
 async def api_run_script(request: Request, server: str = ""):
     if _ledger_mode():
@@ -2706,6 +2728,13 @@ async def api_run_script(request: Request, server: str = ""):
     script_name = body.get("script", "")
     params = body.get("params", {})
     game_server = _game_server(server)
+    from . import delegation
+    if script_name == "workflow" and params.get("workflow_id") == delegation.ID:
+        params = {k: params.get(k) for k in ("workflow_id", "choices", "signature")}
+        try:
+            delegation.verified(params)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
     registered_server = script_server(script_name)
     if registered_server is not None and registered_server != game_server:
         return JSONResponse({"ok": False, "reason": "该任务属于另一个本丸"}, status_code=403)

@@ -41,6 +41,12 @@ type JpDailySchedule = {
 const workshopUrl = (path: string, server: string) => server === 'jp' ? path + '?server=jp' : path
 
 export const api = {
+  delegatePreview: (options: ScriptParams) => request<{
+    ready: boolean; signature: string; eventName: string; osaka: boolean
+    details: Record<string, string[]>; warnings: string[]
+  }>('/api/delegation/preview', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(options),
+  }),
   playerControl: (hold: boolean) => request<{ player_control: 'auto' | 'yielding' | 'player' }>('/api/scripts/player-control', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hold }),
   }),
