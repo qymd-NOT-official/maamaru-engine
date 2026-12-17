@@ -782,6 +782,14 @@ def _build_sortie(agent, config_path, params):
 
 
 def _build_yosari(agent, config_path, params):
+    if params.get("delegate_fallback") is True:
+        from .yosari_delegate import run
+        yield from run(agent, config_path, params, _run_yosari)
+    else:
+        yield from _run_yosari(agent, config_path, params)
+
+
+def _run_yosari(agent, config_path, params):
     team_no = yield from _team_with_preset_stream(agent, params)
     if team_no is None:
         return

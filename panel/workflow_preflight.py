@@ -22,6 +22,7 @@ def preview(plan, config, *, record=None, offset=0):
         return
     warnings = []
     suggestions = []
+    fallback = set()
     try:
         state = game_sword_archive.read_archive(None)
         if not state or not state.get("formation"):
@@ -45,6 +46,8 @@ def preview(plan, config, *, record=None, offset=0):
             threshold = params.get("repair_threshold") or "light"
             blocked = protected_injuries(members, threshold, blacklist)
             if blocked:
+                if params.get("delegate_fallback"):
+                    fallback.update([int(team), *params.get("delegate_reserved", [])])
                 warnings.append(f"异去部队{team}的{'、'.join(blocked)}伤势达到设定上限且在手入黑名单")
         selected = None
         if any(n["type"] == "auto_activity" for n in checks):
@@ -64,8 +67,12 @@ def preview(plan, config, *, record=None, offset=0):
             decisions = []
             suggestions = simulate(plan, state, recent_troops(state["complete_at"]),
                                    hyakki=bool(selected and selected[0] == "hyakki"),
-                                   blacklist=blacklist, managed=managed_teams(),
+                                   blacklist=blacklist, managed=set(managed_teams()) | fallback,
                                    history=recent(), decisions=decisions)
+            if fallback:
+                for decision in decisions:
+                    if decision.get("mode") == "异去" and not decision.get("trial"):
+                        warnings.append("若仍受阻，" + decision["reason"].split("。")[0])
             if callable(record):
                 for decision in decisions:
                     decision["step"] += offset

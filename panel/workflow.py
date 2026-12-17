@@ -860,7 +860,7 @@ def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
                     recoverable = (getattr(agent, "current_location", None) == "本丸"
                                    and getattr(agent, "_preserve_game_scene", False) is not True)
             cleanup_failed = False
-            if recoverable and node["type"] == "auto_activity":
+            if recoverable and node["type"] in ("auto_activity", "yosari"):
                 from .activity_automation import recover_current
                 recoverable = yield from recover_current(agent)
                 cleanup_failed = not recoverable

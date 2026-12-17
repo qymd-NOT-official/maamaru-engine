@@ -98,7 +98,7 @@ async function start() {
       <p v-if="focus === 'daily'">沿用日课里的杂务、名单和消耗设置。异去跑 3 次，有适配活动时再跑 6 次。</p>
       <label v-if="focus === 'daily' && selected">本次异去
         <select v-model="choices.yosariTeam" class="team">
-          <option :value="null">沿用原队</option>
+          <option :value="null">优先原队</option>
           <option v-for="n in 5" :key="n" :value="n">部队{{ n }}</option>
         </select>
       </label>

@@ -291,7 +291,7 @@ def run(agent, params, config_path, dispatch, load_calendar):
     restore = params.get("restore_formation", True) is True
     pending = _pending()
     if pending:
-        if not restore:
+        if not restore and pending.get("mode") != "异去":
             _save_pending({**pending, "status": "kept"})
             _decision(agent, pending, "kept", "已关闭还原，保留当前阵容")
         else:
@@ -349,27 +349,33 @@ def run(agent, params, config_path, dispatch, load_calendar):
             yield _SKIP + f"百鬼夜行推荐队伍中{'、'.join(missing)}刀装未满，未更改编队"
             return
     yield f"{_PREFIX} {event['name']}使用部队{team}，只打一局"
+    yield from execute_lineup(agent, plan, dispatch, script, {**activity_params, "team_no": team}, config_path)
+
+
+def execute_lineup(agent, plan, dispatch, script, settings, config_path):
+    """Verify borrowed members before departure and restore after safe return."""
+    team, restore = plan["team"], plan["restore"]
     changes = plan["changes"]
     pending = {**plan, "status": "pending"} if restore and changes else None
     if pending:
         _save_pending(pending)
         agent._activity_loan = plan["decision_id"]
-    _decision(agent, plan, "planned", "已确认活动开放，按推荐练度和在家成员编队")
+    _decision(agent, plan, "planned", plan.get("reason") or "已确认活动开放，按推荐练度和在家成员编队")
     try:
         if changes and not (yield from custom_formations.apply_formation_preset_stream(
-                agent, _record(team, "自动活动编队", changes), preserve_unselected=True)):
+                agent, _record(team, "异去临时编队" if script == "yosari" else "自动活动编队", changes), preserve_unselected=True)):
             raise FlowAborted("推荐编队没换齐，本次未出阵")
         if not _verify(agent, team, plan["after"]):
             raise FlowAborted("没有确认活动编队，本次未出阵")
         _decision(agent, plan, "verified", "活动部队已核对")
-        yield from dispatch(script, agent, {**activity_params, "team_no": team}, config_path)
+        yield from dispatch(script, agent, settings, config_path)
     except Exception:
         _decision(agent, plan, "interrupted", "编队或活动中断")
         if pending:
             yield f"{_PREFIX} 原编队已保留，安全回到本丸后再核对归还"
         raise
     if pending and (getattr(agent, "_preserve_game_scene", False) is True
-                    or getattr(agent, "_workflow_takeover_requested", False) is True):
+                    or (script != "yosari" and getattr(agent, "_workflow_takeover_requested", False) is True)):
         raise FlowAborted("暂留现场，原编队待归还")
     if pending and not (yield from _return_and_restore(agent, pending)):
         raise FlowAborted("活动结束后未确认原编队已还原")

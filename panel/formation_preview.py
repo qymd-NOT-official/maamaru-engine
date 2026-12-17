@@ -1,4 +1,4 @@
-"""Offline formation rehearsal. Never supplies parameters to a game action."""
+"""Read-only formation rehearsal using the supplied roster and equipment."""
 from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass
@@ -319,6 +319,8 @@ def simulate(plan, state, troops, *, hyakki, blacklist=(), managed=(), history=(
                         history, node_id, pool, current, team, identities, swords, field):
                     choices.append((0, strategies[0], members, evidence, trial))
             for rank, strategy, chosen, evidence, trial in choices:
+                if trial and params.get("delegate_fallback"):
+                    continue
                 projected, moves = _project(current, team, chosen)
                 if moves and team in reserved:
                     continue
@@ -327,7 +329,8 @@ def simulate(plan, state, troops, *, hyakki, blacklist=(), managed=(), history=(
                     continue
                 training = any(c.level < 99 for c in chosen)
                 learned = sum(c.level < 99 for c in chosen) if evidence else 0
-                score = (later is None, not training, -learned, trial, len(moves) + (later or 0),
+                prefer_intact = bool(params.get("delegate_fallback") and moves)
+                score = (later is None, prefer_intact, not training, -learned, trial, len(moves) + (later or 0),
                          rank, team != requested, team)
                 options.append((score, strategy, projected, moves, evidence, trial))
         if not options:

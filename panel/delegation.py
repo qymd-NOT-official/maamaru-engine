@@ -77,8 +77,12 @@ def build(options):
             y = ({**legacy, "map_no": legacy.get("yosari_map_no", 1)} if legacy
                  else saved.get("yosari", {}))
         y = {**y, "runs": 3, "auto_refill": False}
+        y.pop("delegate_fallback", None)
+        y.pop("delegate_reserved", None)
         if options.get("yosariTeam") is not None:
             y["team_no"] = number("yosariTeam", 3, 5)
+        elif not str(y.get("team_no", "")).startswith("preset:") and str(y.get("map_no")) in ("3", "4"):
+            y["delegate_fallback"] = True
         battles.append({"type": "yosari", "params": y})
         details["daily"].insert(len(chores), f"异去 1-{y.get('map_no', 1)} · {reserve(y)} · 3 次")
 
@@ -124,6 +128,11 @@ def build(options):
             details["expedition"].append(f"部队{route['team_no']} · {route['map_name']}" +
                                           (" · 使用预设编队" if route.get("formation_id") else ""))
         plan.append({"type": "expedition", "params": values})
+    if daily and y.get("delegate_fallback"):
+        from .formation_preview import _reserved
+        reserved = _reserved(plan + battles[1:], False)
+        y["delegate_reserved"] = sorted(reserved - {0})
+        details["daily"].insert(len(chores) + 1, "原队受阻时自动借队，临时换人后归还")
     plan.extend(chores + battles + finish)
     preset = {"id": ID, "name": "本次委托", "nodes": workflow.normalize_nodes(plan),
               "daily_mode": daily, "after": "none"}
