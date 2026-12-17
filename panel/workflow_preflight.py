@@ -57,7 +57,7 @@ def preview(plan, config):
                 note = estimate_hyakki(swords, teams)
                 if note:
                     warnings.append(note)
-        if warnings:
+        if warnings or any(n["type"] in ("yosari", "daily_sortie") for n in checks):
             from .formation_preview import recent_troops, simulate
             from .scheduler import managed_teams
             suggestions = simulate(plan, state, recent_troops(state["complete_at"]),

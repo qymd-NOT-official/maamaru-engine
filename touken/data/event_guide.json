@@ -143,7 +143,10 @@
     },
     {
       "id": "yosari",
-      "battlefield_nodes": {"1-4": {"difficulty": 7, "time": "昼", "place": "屋外", "weather": "晴"}},
+      "battlefield_nodes": {
+        "1-3": {"difficulty": 6, "time": "昼", "place": "屋外", "weather": "晴"},
+        "1-4": {"difficulty": 7, "time": "昼", "place": "屋外", "weather": "晴"}
+      },
       "kind": "event",
       "name": "异去",
       "aliases": [
@@ -167,6 +170,7 @@
       ],
       "confidence": "medium",
       "sources": [
+        "国服 2026-12-17 异去维新地图，宇都宫和鸟羽难度及战场条件已核对",
         "https://wikiwiki.jp/toulove/異去/維新の記憶#area4 （鸟羽难度和战场条件，日服参考）",
         "https://liahaishin00.livedoor.blog/archives/14802080.html （JP攻略：刀剣破壊あり=真伤；昼屋外；1-4敌Lv50建议极Lv50+、2-4敌Lv72建议极Lv65+；火车切500/800/1100回；疲劳数值）",
         "https://www.taptap.cn/moment/821887220746029919 （国服向日服经验tips：每天3个五倍提灯、500小判一倍灯；敌为高伤害短刀建议极短满远程或三槽太；碎片机制）",

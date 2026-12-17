@@ -106,7 +106,13 @@ def _choose(pool, current, team, identities, minimum, strategy, profile, field):
     choices.sort(key=lambda c: ("夜战削弱" in field.effects(c.kind), c.serial not in own,
                                 c.kind != profile["preferred_type"],
                                 -c.level, -c.fatigue, c.name, c.serial))
+    # Keep five escorts under the same field rules. Reserve one training
+    # position before minimizing swaps, even if six max-level swords are ready.
+    training = [c for c in choices if c.level < 99]
     chosen = {}
+    if training:
+        learner = min(training, key=lambda c: (c.serial not in own, c.level, -c.fatigue, c.serial))
+        chosen[learner.name] = learner
     for c in choices:
         chosen.setdefault(c.name, c)
         if len(chosen) == 6:
@@ -180,12 +186,14 @@ def simulate(plan, state, troops, *, hyakki, blacklist=(), managed=()):
         params = node["params"]
         is_map = mode == "异去"
         requested = _number(params.get("team_no", 3)) if is_map else 1
-        if is_map and str(params.get("yosari_map_no" if node["type"] == "daily_sortie" else "map_no", 1)) != "4":
-            result.append("异去目前只试排 1-4，其他地图保留原安排")
+        map_no = params.get("yosari_map_no" if node["type"] == "daily_sortie" else "map_no", 1)
+        node_id = f"1-{map_no}" if is_map else None
+        if is_map and node_id not in guides["yosari"]["battlefield_nodes"]:
+            result.append("异去目前只试排 1-3、1-4，其他地图保留原安排")
             previous = None
             continue
         guide = guides["yosari" if is_map else PROFILES["hyakki"][0]]
-        field = Battlefield.from_event(guide, node="1-4" if is_map else None)
+        field = Battlefield.from_event(guide, node=node_id)
         strategies = ("极短满远程", "三槽极太刀") if is_map else ("低难度丙，满装六振",)
         reserved = _reserved(plan[i+1:], hyakki)
         next_hyakki = (is_map and i + 1 < len(plan) and 1 in ready
@@ -216,7 +224,8 @@ def simulate(plan, state, troops, *, hyakki, blacklist=(), managed=()):
                 later = followup_cost(projected)
                 if later is None and original_cost is not None:
                     continue
-                score = (later is None, len(moves) + (later or 0), rank, team != requested, team)
+                training = any(c.level < 99 for c in chosen)
+                score = (later is None, not training, len(moves) + (later or 0), rank, team != requested, team)
                 options.append((score, strategy, projected, moves))
         if not options:
             result.append(f"{mode}没有找到满足练度、刀装及占用条件的完整队伍，保留原安排")
@@ -226,7 +235,7 @@ def simulate(plan, state, troops, *, hyakki, blacklist=(), managed=()):
         score, strategy, current, moves = min(options, key=lambda o: o[0])
         team = score[-1]
         members = [pool[current[team, slot]] for slot in range(1, 7)]
-        prefix = f"{'异去 1-4' if is_map else mode} 建议用部队{team}（{strategy}）"
+        prefix = f"{mode}{' ' + node_id if is_map else ''} 建议用部队{team}（{strategy}）"
         if requested != team:
             prefix += f"，保留原定部队{requested}"
         if previous == team and not moves:
@@ -238,6 +247,11 @@ def simulate(plan, state, troops, *, hyakki, blacklist=(), managed=()):
             result.append(prefix + (f"，{changes}" if moves else "，无需换人")
                           + (f"。留队成员有{kept}" if kept else ""))
         previous = team
+        learners = [f"{c.label} {c.level}级" for c in members if c.level < 99]
+        if learners:
+            result[-1] += "。可练级成员有" + "、".join(learners)
+        elif is_map:
+            result[-1] += "。本队已满级，仅适合刷掉落"
         if is_map:
             result[-1] += "。" + field.describe(g for c in members for g in c.gear)
             if field.horse_factor and all(c.mounted is not None for c in members):

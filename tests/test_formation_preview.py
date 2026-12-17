@@ -60,6 +60,30 @@ def test_automatic_restore_releases_bench_in_projection(roster):
     assert "用部队2" in second and second.count("号位换") == 3
 
 
+def test_training_keeps_matching_learner_and_does_not_lower_map_threshold(roster):
+    state, troops = roster
+    state["swords"]["7"]["level"] = 41
+    lower = [{"type": "yosari", "params": {"map_no": 3, "team_no": 1}}]
+    first, = sim.simulate(lower, state, troops, hyakki=False)
+    assert "用部队2" in first and "刀7·极 41级" in first
+    assert "极40级" in first and "可远战12/12" in first
+    harder, = sim.simulate(PLAN[:1], state, troops, hyakki=False)
+    assert "用部队1" in harder and "已满级" in harder
+
+
+def test_training_may_replace_a_maxed_member_but_never_borrows(roster):
+    state, troops = roster
+    for n in [4, 5, 6]:
+        for i in [1, 2]:
+            state["swords"][str(n)][f"equip_serial_id{i}"] = n*10+i
+            troops[n*10+i] = "投石兵·特上"
+    state["swords"]["7"]["level"] = 50
+    state["swords"]["14"]["level"] = 52
+    plan = [{"type": "daily_sortie", "params": {"sortie_mode": "yosari", "yosari_map_no": 4}}]
+    line, = sim.simulate(plan, state, troops, hyakki=False, managed={2})
+    assert "刀14·极 52级" in line and "刀7·极" not in line and line.count("号位换") == 1
+
+
 @pytest.mark.parametrize("problem", ["ambiguous", "missing", "melee", "tired", "low", "hurt", "heavy"])
 def test_no_guessing_or_poaching(roster, problem):
     state, troops = roster
@@ -123,3 +147,15 @@ def test_preflight_labels_rehearsal_separately(roster, monkeypatch):
     monkeypatch.setattr(activity_automation, "estimate_hyakki", lambda *_: "缺刀装")
     messages = list(workflow_preflight.preview(PLAN, {}))
     assert sum(m.startswith("[编队试排·不执行]") for m in messages) == 2
+
+
+def test_training_preview_appears_even_without_injury_conflicts(roster, monkeypatch):
+    state, troops = roster
+    state["swords"]["7"]["level"] = 41
+    monkeypatch.setattr(workflow_preflight.game_sword_archive, "read_archive", lambda _: state)
+    monkeypatch.setattr(sim, "recent_troops", lambda _: troops)
+    monkeypatch.setattr("panel.scheduler.managed_teams", lambda: set())
+    nodes = [{"type": "yosari", "params": {"map_no": 3, "team_no": 2}}]
+    messages = list(workflow_preflight.preview(nodes, {}))
+    assert any("可练级成员有刀7·极 41级" in m for m in messages)
+    assert not any("黑名单" in m for m in messages)
