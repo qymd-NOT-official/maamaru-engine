@@ -6,6 +6,13 @@ import math
 INJURY_RANK = {None: 0, "轻伤": 1, "中伤": 2, "重伤": 3}
 
 
+def tactical_roles(sword_type, kiwame_status, injury):
+    """碰瓷候选只认已确认的中伤极太刀，重伤不在其中。"""
+    if sword_type == "太刀" and kiwame_status == "kiwame" and injury == "medium":
+        return ["medium_injury_kiwame_tachi"]
+    return []
+
+
 def injury_detail(report):
     members = report["members"]
     hurt = [m for m in members if m["injury"]]

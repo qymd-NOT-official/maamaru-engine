@@ -1,0 +1,232 @@
+"""Offline formation rehearsal. Never supplies parameters to a game action."""
+from collections import Counter
+from contextlib import closing
+from dataclasses import dataclass
+import json
+import sqlite3
+import time
+
+from touken import event_briefing, sword_db, youzu_log
+from touken.client_equipment import EQUIPMENT_NAMES
+from touken.formation_plan import plan_moves
+from touken.runtime_paths import LOG_DIR
+from touken.team_state import tactical_roles
+from .activity_automation import PROFILES, _number, troop_capacity
+
+
+def recent_troops(since, path=None):
+    """A party-only update can omit bench equipment. Match by instance, newest first."""
+    path = path or LOG_DIR / "telemetry.db"
+    result = {}
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.05)) as db:
+            rows = db.execute(
+                "SELECT payload FROM events WHERE script='youzu_log' AND event_type='game_assets.captured' "
+                "AND ts BETWEEN ? AND ? ORDER BY ts DESC, id DESC LIMIT 12", (since, time.time()))
+            for payload, in rows:
+                for row in json.loads(payload).get("equip", []):
+                    sid = _number(row.get("serial_id"))
+                    if not sid or sid in result:
+                        continue
+                    kind, name = EQUIPMENT_NAMES.get(_number(row.get("equip_id")), (None, None))
+                    result[sid] = name if kind == "troop" and _number(row.get("soldier")) else None
+    except (sqlite3.Error, ValueError, AttributeError, TypeError):
+        return {}
+    return result
+
+
+@dataclass(frozen=True)
+class Candidate:
+    serial: str
+    name: str
+    form: str
+    kind: str
+    level: int
+    fatigue: int
+    gear: tuple
+
+    @property
+    def label(self):
+        return self.name + ("·极" if self.form == "kiwame" else "")
+
+
+def _pool(swords, troops, blacklist):
+    candidates, protected = {}, set()
+    identities = Counter()
+    for serial, row in swords.items():
+        found = sword_db.find_game_sword(_number(row.get("sword_id")))
+        if not found:
+            continue
+        _, info, form = found
+        name = info.get("name_zh") or info["name"]
+        kind = {"脇差": "胁差"}.get(info["type"], info["type"])
+        hp, maximum = _number(row.get("hp")), _number(row.get("hp_max"))
+        fatigue, level = _number(row.get("fatigue")), _number(row.get("level"))
+        identities[name, form, level] += 1
+        injury = youzu_log.injury_tier(hp, maximum)
+        if injury == "重伤" or (injury and name in blacklist) or (
+                injury == "中伤" and tactical_roles(kind, form, "medium")):
+            protected.add(serial)
+        if not hp or hp != maximum or not 20 <= fatigue <= 100 or not level:
+            continue
+        count = troop_capacity(info, form)
+        gear = tuple(troops.get(_number(row.get(f"equip_serial_id{i}"))) for i in range(1, count + 1))
+        if gear and all(gear):
+            candidates[serial] = Candidate(serial, name, form, kind, level, fatigue, gear)
+    return candidates, protected, identities
+
+
+def _choose(pool, current, team, identities, minimum, strategy, profile):
+    occupants = set(current.values())
+    own = {s for (t, _), s in current.items() if t == team}
+    choices = []
+    for c in pool.values():
+        if c.serial not in own and (c.serial in occupants or identities[c.name, c.form, c.level] != 1):
+            continue
+        if c.level < minimum:
+            continue
+        if strategy == "极短满远程":
+            if c.kind != "短刀" or c.form != "kiwame" or not all(
+                    g.split("·")[0] in {"投石兵", "弓兵", "铳兵"} for g in c.gear):
+                continue
+        elif strategy == "三槽极太刀":
+            if c.kind != "太刀" or c.form != "kiwame" or len(c.gear) != 3:
+                continue
+        elif c.kind not in profile["types"]:
+            continue
+        choices.append(c)
+    choices.sort(key=lambda c: (c.serial not in own, c.kind != profile["preferred_type"],
+                                -c.level, -c.fatigue, c.name, c.serial))
+    chosen = {}
+    for c in choices:
+        chosen.setdefault(c.name, c)
+        if len(chosen) == 6:
+            return list(chosen.values())
+
+
+def _project(current, team, chosen):
+    """Retain existing positions. Only fill vacated slots from the bench."""
+    keep = {c.serial for c in chosen}
+    slots = {i: s for (t, i), s in current.items() if t == team and s in keep}
+    new = [c.serial for c in chosen if c.serial not in slots.values()]
+    slots.update(zip(sorted(set(range(1, 7)) - slots.keys()), new))
+    moves = plan_moves(current, team, slots, {team})
+    for move in moves:
+        current = move.after(current)
+    return current, moves
+
+
+def _mode(node, hyakki):
+    kind, params = node["type"], node["params"]
+    if kind == "yosari" or kind == "daily_sortie" and params.get("sortie_mode") == "yosari":
+        return "异去"
+    if kind == "auto_activity" and hyakki:
+        return "百鬼夜行"
+
+
+def _reserved(remaining, hyakki):
+    """A projected swap must not change a later fixed lineup."""
+    reserved = set()
+    for node in remaining:
+        if _mode(node, hyakki):
+            continue
+        params = node["params"]
+        reserved.add(_number(params.get("team_no")))
+        if node["type"] == "expedition":
+            reserved.update(t for t in range(2, 6) if params.get(f"enabled_{t}") in (True, "true"))
+        if node["type"] == "hyakki":
+            reserved.add(1)
+    return reserved
+
+
+def simulate(plan, state, troops, *, hyakki, blacklist=(), managed=()):
+    """Return explanations and proposed slot changes, keeping the original archive intact."""
+    teams = state["formation"]["teams"]
+    swords = state["swords"]
+    current, ready = {}, set()
+    for number, row in teams.items():
+        if set(row["slots"]) != set("123456"):
+            return ["部队名单不全，暂不试排"]
+        for slot, serial in row["slots"].items():
+            if serial:
+                current[int(number), int(slot)] = str(serial)
+        if row.get("home") is True and all(row["slots"].values()):
+            ready.add(int(number))
+    if len(set(current.values())) != len(current) or not set(current.values()) <= swords.keys():
+        return ["编队和刀帐未对齐，暂不试排"]
+    if any(n["type"] == "apply_formation_preset" or
+           str(n["params"].get("team_no", "")).startswith("preset:") for n in plan):
+        return ["安排中有指定编队，保留预设，不另调人"]
+    profile = event_briefing.load_rules()["event_profiles"]["百鬼夜行"]
+    guides = {e["id"]: e for e in event_briefing.load_guide()["entries"]}
+    pool, protected, identities = _pool(swords, troops, blacklist)
+    ready -= set(managed) | {t for (t, _), s in current.items() if s in protected}
+    result = []
+    previous = None
+    for i, node in enumerate(plan):
+        mode = _mode(node, hyakki)
+        if not mode:
+            previous = None
+            continue
+        params = node["params"]
+        is_map = mode == "异去"
+        requested = _number(params.get("team_no", 3)) if is_map else 1
+        if is_map and str(params.get("yosari_map_no" if node["type"] == "daily_sortie" else "map_no", 1)) != "4":
+            result.append("异去目前只试排 1-4，其他地图保留原安排")
+            previous = None
+            continue
+        guide = guides["yosari" if is_map else PROFILES["hyakki"][0]]
+        strategies = ("极短满远程", "三槽极太刀") if is_map else ("低难度丙，满装六振",)
+        reserved = _reserved(plan[i+1:], hyakki)
+        next_hyakki = (is_map and i + 1 < len(plan) and 1 in ready
+                       and _mode(plan[i+1], hyakki) == "百鬼夜行")
+
+        def followup_cost(lineup):
+            if not next_hyakki:
+                return 0
+            minimum = guides[PROFILES["hyakki"][0]]["recommended_level"]
+            followup = _choose(pool, lineup, 1, identities, minimum, "百鬼夜行", profile)
+            if not followup:
+                return None
+            _, swaps = _project(lineup, 1, followup)
+            return None if swaps and 1 in reserved else len(swaps)
+
+        original_cost = followup_cost(current)
+        options = []
+        for team in sorted(ready if is_map else ready & {1}):
+            for rank, strategy in enumerate(strategies):
+                chosen = _choose(pool, current, team, identities, guide["recommended_level"], strategy, profile)
+                if not chosen:
+                    continue
+                projected, moves = _project(current, team, chosen)
+                if moves and team in reserved:
+                    continue
+                later = followup_cost(projected)
+                if later is None and original_cost is not None:
+                    continue
+                score = (later is None, len(moves) + (later or 0), rank, team != requested, team)
+                options.append((score, strategy, projected, moves))
+        if not options:
+            result.append(f"{mode}没有找到满足练度、刀装及占用条件的完整队伍，保留原安排")
+            previous = None
+            continue
+        before = current
+        score, strategy, current, moves = min(options, key=lambda o: o[0])
+        team = score[-1]
+        members = [pool[current[team, slot]] for slot in range(1, 7)]
+        prefix = f"{'异去 1-4' if is_map else mode} 建议用部队{team}（{strategy}）"
+        if requested != team:
+            prefix += f"，保留原定部队{requested}"
+        if previous == team and not moves:
+            result.append(prefix + "，沿用上一步六振，出阵前须复核战损、气力和刀装")
+        else:
+            changed = {m.dest[1] for m in moves}
+            kept = "、".join(c.label for slot, c in enumerate(members, 1) if slot not in changed)
+            changes = "、".join(f"{m.dest[1]}号位换{pool[m.serial].label}" for m in moves)
+            result.append(prefix + (f"，{changes}" if moves else "，无需换人")
+                          + (f"。留队成员有{kept}" if kept else ""))
+        previous = team
+        if not is_map and params.get("restore_formation", True) is True:
+            current = before
+            previous = None
+    return result

@@ -60,7 +60,6 @@ def test_troop_capacity_and_unknown_fields(monkeypatch):
 
 
 def test_activity_estimate_excludes_other_teams(monkeypatch):
-    monkeypatch.setattr(activity, "_select_activity", lambda _: ("hyakki", "open"))
     teams = {"1": {"slots": {"1": 1}}, "2": {"slots": {"1": 7}}}
     swords = {str(n): {"sword_id": 3, "level": 100 + n, "hp": 60, "hp_max": 60,
                        "fatigue": 80, "equip_serial_id1": None if n == 6 else "20"}
@@ -72,4 +71,4 @@ def test_activity_estimate_excludes_other_teams(monkeypatch):
                 for e in entries]
 
     monkeypatch.setattr(activity, "_recommend", recommend)
-    assert "三日月宗近" in activity.estimate_hyakki(swords, teams, None)
+    assert "三日月宗近" in activity.estimate_hyakki(swords, teams)

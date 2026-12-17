@@ -51,7 +51,7 @@ from ..formation_identity import GROWTH_STATS, growth_stats_match
 from ..device_adapter import roi_4to4, Point
 from ..roi_overrides import get_roi
 from ..roi_registry import FORMATION_ROW_DEFAULTS
-from ..team_state import injury_from_ocr_tokens
+from ..team_state import injury_from_ocr_tokens, tactical_roles as _tactical_roles
 
 _TEAM_TAB = {1: (154, 91), 2: (274, 91), 3: (394, 91), 4: (516, 91), 5: (638, 91)}
 _ROW_CY = [160, 258, 357, 455, 553, 652]
@@ -412,17 +412,6 @@ def _badge_cell(cy):
         return ROW_CELL_ROIS[_ROW_CY.index(cy) + 1]["badge"]
     except ValueError:
         return _shift(_BADGE_ROI, cy)
-
-
-def _tactical_roles(sword_type, kiwame_status, injury):
-    """碰瓷语义：太刀+极化+中伤三项都确认 → 碰瓷候选。
-
-    供以后智能编队消费；heavy 永远安全硬拦截、medium 不被通用
-    "受伤排除"提前吞掉是消费方的安全约束，本流程只落事实不编队。
-    """
-    if sword_type == "太刀" and kiwame_status == "kiwame" and injury == "medium":
-        return ["medium_injury_kiwame_tachi"]
-    return []
 
 
 def _roster_facts_from_events(events, team_no, *, now=None):

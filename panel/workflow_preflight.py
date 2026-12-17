@@ -21,6 +21,7 @@ def preview(plan, config):
     if not checks:
         return
     warnings = []
+    suggestions = []
     try:
         state = game_sword_archive.read_archive(None)
         if not state or not state.get("formation"):
@@ -45,14 +46,28 @@ def preview(plan, config):
             blocked = protected_injuries(members, threshold, blacklist)
             if blocked:
                 warnings.append(f"异去部队{team}的{'、'.join(blocked)}伤势达到设定上限且在手入黑名单")
+        selected = None
         if any(n["type"] == "auto_activity" for n in checks):
-            from .activity_automation import estimate_hyakki
-            note = estimate_hyakki(swords, teams, _cached_calendar)
-            if note:
-                warnings.append(note)
+            from .activity_automation import _select_activity, estimate_hyakki
+            try:
+                selected = _select_activity(_cached_calendar)
+            except (OSError, ValueError, KeyError):
+                warnings.append("部分资料不全")
+            if selected and selected[0] == "hyakki":
+                note = estimate_hyakki(swords, teams)
+                if note:
+                    warnings.append(note)
+        if warnings:
+            from .formation_preview import recent_troops, simulate
+            from .scheduler import managed_teams
+            suggestions = simulate(plan, state, recent_troops(state["complete_at"]),
+                                   hyakki=bool(selected and selected[0] == "hyakki"),
+                                   blacklist=blacklist, managed=managed_teams())
     except (OSError, ValueError, KeyError, AttributeError, TypeError, StopIteration, OverflowError):
         warnings.append("部分资料不全")
     elapsed = (time.perf_counter() - started) * 1000
     for note in dict.fromkeys(warnings):
         yield f"[开工检查] 按上次同步，{note}，执行时复核"
+    for suggestion in suggestions:
+        yield f"[编队试排·不执行] {suggestion}"
     yield f"[开工检查] 本地核对用时 {elapsed:.0f} 毫秒"

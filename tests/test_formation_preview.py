@@ -1,0 +1,125 @@
+from copy import deepcopy
+import json
+import sqlite3
+
+import pytest
+
+from panel import formation_preview as sim, workflow_preflight
+from panel import activity_automation
+
+PLAN = [{"type": "yosari", "params": {"map_no": "4", "team_no": "2"}},
+        {"type": "auto_activity", "params": {"restore_formation": False}}]
+
+
+@pytest.fixture
+def roster(monkeypatch):
+    def lookup(n):
+        kind = "太刀" if n >= 100 else "短刀"
+        return str(n), {"type": kind, "slots": 3 if kind == "太刀" else 1,
+                        "name_zh": f"刀{n}"}, "kiwame"
+
+    monkeypatch.setattr(sim.sword_db, "find_game_sword", lookup)
+    teams = {str(t): {"home": True, "slots": {str(i): (t - 1)*6 + i for i in range(1, 7)}}
+             for t in (1, 2)}
+    troops = {}
+    swords = {}
+    for n in range(1, 16):
+        row = {"sword_id": n, "hp": 50, "hp_max": 50, "fatigue": 80, "level": 99}
+        if n not in (4, 5, 6, 10, 11, 12):
+            for slot in (1, 2):
+                row[f"equip_serial_id{slot}"] = 10*n + slot
+                troops[10*n + slot] = "铳兵·特上"
+        swords[str(n)] = row
+    return {"formation": {"teams": teams}, "swords": swords, "complete_at": 1}, troops
+
+
+def test_lookahead_preserves_bench_for_hyakki_and_changes_nothing(roster):
+    state, troops = roster
+    saved = deepcopy((PLAN, state, troops))
+    single = sim.simulate(PLAN[:1], state, troops, hyakki=False)
+    assert "用部队2" in single[0]
+    first, second = sim.simulate(PLAN, state, troops, hyakki=True)
+    assert "用部队1" in first and first.count("号位换") == 3
+    assert "沿用" in second and "战损" in second
+    assert (PLAN, state, troops) == saved
+
+
+def test_protected_team_cannot_be_rebuilt_even_when_alone(roster):
+    state, troops = roster
+    state["swords"]["7"].update(sword_id=107, hp=25)
+    assert "用部队1" in sim.simulate(PLAN[:1], state, troops, hyakki=False)[0]
+    state["formation"]["teams"]["1"]["home"] = False
+    assert "没有找到" in sim.simulate(PLAN[:1], state, troops, hyakki=False)[0]
+
+
+def test_automatic_restore_releases_bench_in_projection(roster):
+    state, troops = roster
+    plan = [{"type": "auto_activity", "params": {"restore_formation": True}}, PLAN[0]]
+    first, second = sim.simulate(plan, state, troops, hyakki=True)
+    assert "用部队1" in first
+    assert "用部队2" in second and second.count("号位换") == 3
+
+
+@pytest.mark.parametrize("problem", ["ambiguous", "missing", "melee", "tired", "low", "hurt", "heavy"])
+def test_no_guessing_or_poaching(roster, problem):
+    state, troops = roster
+    row = state["swords"]["15"]
+    if problem == "ambiguous":
+        state["swords"]["16"] = dict(row)
+    elif problem == "missing":
+        troops.pop(151)
+    elif problem == "melee":
+        troops[151] = "轻步兵·特上"
+    elif problem == "tired":
+        row["fatigue"] = 19
+    elif problem == "low":
+        row["level"] = 49
+    else:
+        row["hp"] = 30 if problem == "hurt" else 5
+    assert "没有找到" in sim.simulate(PLAN, state, troops, hyakki=True)[0]
+
+
+def test_reservations_presets_and_unsupported_map(roster):
+    state, troops = roster
+    later = {"type": "practice", "params": {"team_no": 2}}
+    result = sim.simulate(PLAN + [later], state, troops, hyakki=True, managed={1})
+    assert all("没有找到" in line for line in result)
+    later["params"]["team_no"] = "preset:xyz"
+    assert "保留预设" in sim.simulate(PLAN + [later], state, troops, hyakki=True)[0]
+    assert "其他地图" in sim.simulate([{"type": "yosari", "params": {"map_no": 2}}],
+                                     state, troops, hyakki=False)[0]
+
+
+def test_fallback_needs_three_troops_each(roster):
+    state, troops = roster
+    for n in [1, 2, 3, 13, 14, 15]:
+        state["swords"][str(n)].update(sword_id=100+n, equip_serial_id3=10*n+3)
+        troops[10*n+3] = "盾兵·特上"
+    assert "三槽极太刀" in sim.simulate(PLAN[:1], state, troops, hyakki=False)[0]
+    troops.pop(153)
+    assert "没有找到" in sim.simulate(PLAN[:1], state, troops, hyakki=False)[0]
+
+
+def test_inventory_partial_update_unknown_and_expired(tmp_path):
+    path = tmp_path / "ledger.db"
+    assert sim.recent_troops(1, path) == {} and not path.exists()
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE events(id INTEGER PRIMARY KEY, ts, script, event_type, payload)")
+    for t, data in [(1, [(5, 3)]), (2, [(6, 30), (7, 3)]), (3, [(7, 99999)])]:
+        payload = {"equip": [{"serial_id": str(s), "equip_id": k, "soldier": "5"} for s, k in data]}
+        db.execute("INSERT INTO events VALUES(NULL,?,'youzu_log','game_assets.captured',?)",
+                   (t, json.dumps(payload)))
+    db.commit()
+    db.close()
+    assert sim.recent_troops(2, path) == {6: "铳兵·特上", 7: None}
+
+
+def test_preflight_labels_rehearsal_separately(roster, monkeypatch):
+    state, troops = roster
+    monkeypatch.setattr(workflow_preflight.game_sword_archive, "read_archive", lambda _: state)
+    monkeypatch.setattr(sim, "recent_troops", lambda _: troops)
+    monkeypatch.setattr("panel.scheduler.managed_teams", lambda: set())
+    monkeypatch.setattr(activity_automation, "_select_activity", lambda _: ("hyakki", "open"))
+    monkeypatch.setattr(activity_automation, "estimate_hyakki", lambda *_: "缺刀装")
+    messages = list(workflow_preflight.preview(PLAN, {}))
+    assert sum(m.startswith("[编队试排·不执行]") for m in messages) == 2

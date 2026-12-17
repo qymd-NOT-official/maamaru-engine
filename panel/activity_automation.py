@@ -90,10 +90,7 @@ def _recommend(event, eligible):
         event, archive_to_roster({"entries": eligible}))["formation"]["candidates"]
 
 
-def estimate_hyakki(swords, teams, load_calendar):
-    selected = _select_activity(load_calendar)
-    if not selected or selected[0] != "hyakki":
-        return
+def estimate_hyakki(swords, teams):
     guide, team, _ = PROFILES["hyakki"]
     event = next(e for e in event_briefing.load_guide()["entries"] if e["id"] == guide)
     occupied = {str(s) for s in _other_members({k: v["slots"] for k, v in teams.items()}, team)}
@@ -122,6 +119,12 @@ def estimate_hyakki(swords, teams, load_calendar):
         return f"百鬼夜行预计编队中{'、'.join(missing)}刀装未满"
 
 
+def troop_capacity(info, form):
+    if form == "kiwame" and info.get("type") == "短刀":
+        return 2
+    return _number(info.get("slots"))
+
+
 def missing_troops(swords, serials):
     """Check only real slots. Missing fields are unknown, not empty."""
     missing = []
@@ -131,9 +134,7 @@ def missing_troops(swords, serials):
         if not found:
             continue
         _, info, form = found
-        capacity = _number(info.get("slots"))
-        if form == "kiwame" and info.get("type") == "短刀":
-            capacity = 2
+        capacity = troop_capacity(info, form)
         if any(row.get(f"equip_serial_id{i}", "unknown") in (None, 0, "0")
                for i in range(1, capacity + 1)):
             missing.append(info.get("name_zh") or info["name"])
