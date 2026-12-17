@@ -67,9 +67,9 @@ def main():
     # 注意：_SCRIPTS 是 panel.script_runner 的模块级字典，server 只是往里注册，
     # 所以要从 script_runner 拿，不能 from .server import _SCRIPTS（会 ImportError）
     from . import server as _server  # noqa: F401
-    from .script_runner import _SCRIPTS
+    from .script_runner import _SCRIPTS, EXIT_PARTIAL
     from touken.flow_control import FlowAborted
-    from .workflow import WorkflowPaused, WorkflowFailed
+    from .workflow import WorkflowPaused, WorkflowFailed, WorkflowPartial
     info = _SCRIPTS.get(script_name)
     if not info:
         print(f"[工人] 不认识的脚本: {script_name}", flush=True)
@@ -79,6 +79,9 @@ def main():
     try:
         for msg in info["fn"](config_path, params):
             print(msg, flush=True)
+    except WorkflowPartial as exc:
+        print(f"[委托] 部分完成，未完成项目：{exc}", flush=True)
+        sys.exit(EXIT_PARTIAL)
     except WorkflowPaused as exc:
         print("@@MAAMARU_WORKFLOW_WAIT@@" + json.dumps({"params": params,
             "config_path": config_path, "wake_at": exc.wake_at, "resume": exc.resume}, ensure_ascii=False), flush=True)

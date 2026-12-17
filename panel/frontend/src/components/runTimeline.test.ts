@@ -181,3 +181,8 @@ describe('formatDuration', () => {
     expect(formatDuration(3600000)).toBe('1 小时 0 分')
   })
 })
+
+it('委托中途失败但能收尾时显示部分完成', () => {
+  const run = parseRun('run1', 'workflow', [entry('[脚本] 部分完成，请查看成绩单 — run run1')])
+  expect(run.endStatus).toBe('partial')
+})

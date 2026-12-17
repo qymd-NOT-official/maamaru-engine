@@ -411,6 +411,16 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual([r[0] for r in exc.resume["report"]], ["签到"])
         self.assertEqual(exc.resume["nodes"], workflow.normalize_nodes(nodes))
 
+    def test_commission_reports_partial_after_recovery_and_cleanup(self):
+        agent = _FakeAgent({
+            "claim_free_gift_stream": ["[万屋] 未找到暖心礼包，停"],
+            "naihanka_stream": ["[内番] ✓ 已安排上工"],
+        })
+        with self.assertRaisesRegex(workflow.WorkflowPartial, "万屋"):
+            list(workflow.run_workflow("fake", [_node("free_gift"), _node("naihanka")],
+                                       lambda _: agent, report_partial=True))
+        self.assertEqual(self._latest_report()["steps"][-1]["status"], "✓")
+
     def test_failure_recovers_to_honmaru_and_continues(self):
         """翻车但回得去本丸 = 现场没失控：这块照记 ✗，后续积木继续跑。
 

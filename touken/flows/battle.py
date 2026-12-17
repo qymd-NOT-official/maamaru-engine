@@ -302,7 +302,7 @@ class BattleMixin:
     _TEAM_SELECT_ROW_CY = (172, 266, 361, 456, 550, 645)
 
     def _refill_equipment_from_warning_stream(self, cfg: dict, team_no: int,
-                                              tag: str, record_no: int = 1):
+                                              tag: str, record_no: int | None = 1):
         """刀装空缺警告 → 整备刀装 → 逐成员「自动装备刀装」补空位 → 重存记录。
 
         警告上的「整备刀装」只是关掉警告回到部队选择页（2026-10-22 真机实测），
@@ -376,6 +376,10 @@ class BattleMixin:
             if not self._wait_team_select_after_record(cfg, attempts=8):
                 yield f"{tag} {slot}号位补装后没回到部队选择页，停止点击"
                 return False, False
+
+        if record_no is None:
+            yield f"{tag} 已逐振尝试补装，重新检查出阵条件"
+            return True, False
 
         # 补完整存一次记录：把之前可能存进去的缺装快照洗成满装快照，
         # 本次后续圈层的「使用记录一」快速通道才有东西可补。
@@ -743,7 +747,7 @@ class BattleMixin:
                             prepare_team_stream=None,
                             refill_state: dict | None = None,
                             departure_state: dict | None = None,
-                            after_equipment_stream=None):
+                            after_equipment_stream=None, inventory_only: bool = False):
         """通用安全出阵链：部队选择页已打开之后调用，串起——
 
         选择部队 → 出阵前伤势检查 → （可选）保存记录一 → 即刻出阵 →
@@ -800,7 +804,7 @@ class BattleMixin:
                 departure_state["blocked_injury"] = injury
             yield f"{tag} 出阵前检测到{injury}，已达到停止条件，本次不出阵"
             return False, team_record_saved
-        if auto_equip and not team_record_saved:
+        if auto_equip and not inventory_only and not team_record_saved:
             yield f"{tag} 自动补充刀装已开启，先把当前部队保存到记录一"
             if self._save_team_record(cfg, record_no=1):
                 team_record_saved = True
@@ -924,7 +928,7 @@ class BattleMixin:
                 # 两条补装通道：记录一已存本队好快照时先用「使用记录一」（快）；
                 # 恢复后警告还在（记录一存的就是缺装快照，拿空气补空气）或根本
                 # 没存过记录，就改走整备逐成员自动装备（慢但真补，不整队替换）。
-                if team_record_saved and not record_restore_tried:
+                if team_record_saved and not inventory_only and not record_restore_tried:
                     equip_result = self._restore_equipment_from_warning(
                         cfg, record_no=1)
                     if equip_result is None:
@@ -935,9 +939,14 @@ class BattleMixin:
                     record_restore_tried = True
                     yield f"{tag} 🛡️ 刀装有空缺，已使用记录一自动补齐"
                 else:
+                    if inventory_only and equip_retries:
+                        if self._cancel_equip_warning(cfg) is not None:
+                            yield f"{tag} 库存补装后仍有空位，停止出阵"
+                            return False, team_record_saved
+                        break
                     equip_result, resaved = (
                         yield from self._refill_equipment_from_warning_stream(
-                            cfg, team_no, tag))
+                            cfg, team_no, tag, record_no=None if inventory_only else 1))
                     if equip_result is None:
                         break
                     if not equip_result:

@@ -1362,6 +1362,23 @@ class SafeDepartChainTests(unittest.TestCase):
         self.assertFalse(result[0])
         host._click_depart.assert_called_once()
 
+    def test_inventory_only_refills_once_without_touching_records(self):
+        for still_missing in (True, None):
+            host = _SafeDepartHost(cancel=still_missing)
+            attempts = []
+
+            def refill(cfg, team_no, tag, record_no=1):
+                attempts.append((team_no, record_no))
+                yield "补装"
+                return True, False
+
+            host._refill_equipment_from_warning_stream = refill
+            _, result = _drain_chain(host, auto_equip=True, inventory_only=True)
+            self.assertEqual(result, (not still_missing, False))
+            self.assertEqual(attempts, [(3, None)])
+            self.assertFalse(host.saved_record or host.restored)
+            self.assertGreaterEqual(host.steps.count("injury"), 2)
+
     def test_record_restore_spinning_falls_back_to_member_refill(self):
         """记录一恢复后警告还在（缺装快照空转）→ 改走整备逐成员补装。"""
         host = _SafeDepartHost()

@@ -45,6 +45,7 @@ SUSPEND_GAP_SEC = 60
 EXIT_FLOW_ABORTED = 42
 EXIT_ENGINE_DEAD = 43
 EXIT_WORKFLOW_BREAKPOINT = 45
+EXIT_PARTIAL = 46
 
 
 def register_script(name: str, label: str, desc: str,
@@ -347,6 +348,8 @@ class ScriptRunner:
             final = f"[脚本] 已手动停止（工人进程已杀）— run {run_id}"
         elif stop_reason == "watchdog":
             final = f"[脚本] 看门狗已处决卡死的工人进程 — run {run_id}"
+        elif rc == EXIT_PARTIAL:
+            final = f"[脚本] 部分完成，请查看成绩单 — run {run_id}"
         elif rc == 0:
             final = f"[脚本] 完成 — run {run_id}"
         elif rc == 44:
@@ -365,6 +368,7 @@ class ScriptRunner:
             final = f"[脚本] 工人进程异常退出（代码 {rc}）— run {run_id}"
         status = ("stopped" if stop_reason == "user" else
                   "watchdog" if stop_reason == "watchdog" else
+                  "partial" if rc == EXIT_PARTIAL else
                   "completed" if rc == 0 else "waiting" if rc == 44 else "failed")
         if script_server(script_name) != "jp":
             from .workflow_waits import finish

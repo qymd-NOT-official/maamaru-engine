@@ -89,11 +89,15 @@ def build(options):
         kind = event[0]
         params = scheduled_gameplay.merged_params(kind, saved.get(kind, {}))
         params.update(runs=count, auto_refill=False, use_koban_refill=False, auto_buy_ticket=False)
+        if kind == "hyakki":
+            params["auto_equip"] = True
         team = "部队1" if kind == "hyakki" else reserve(params)
         if kind == "osaka":
             params.update(select_floor=True, target_floor=number("floor", 1))
             team += f" · 地下{params['target_floor']}层"
         battles.append({"type": kind, "params": params})
+        if kind == "hyakki":
+            team += " · 用库存补空位"
         details["event"].append(f"{event_name} · {team} · 最多 {count} 次")
     elif count:
         warnings.append("暂时无法确认唯一可跑的活动。" +

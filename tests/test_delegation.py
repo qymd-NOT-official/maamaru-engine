@@ -26,6 +26,8 @@ def test_only_activity(data):
     original = copy.deepcopy(data)
     plan, summary = delegation.build({"goals": ["event"], "eventRuns": 2})
     assert [n["type"] for n in plan["nodes"]] == ["boot_emulator", "login", "hyakki"]
+    assert plan["nodes"][-1]["params"]["auto_equip"] is True
+    assert "用库存补空位" in summary["details"]["event"][0]
     assert plan["nodes"][-1]["params"]["auto_refill"] is False
     assert plan["nodes"][-1]["params"]["runs"] == 2
     assert summary["ready"] and not plan["daily_mode"] and plan["after"] == "none"

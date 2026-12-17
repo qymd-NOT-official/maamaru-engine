@@ -618,6 +618,10 @@ def _finale(report, payload, *, notify_report=True):
         yield f"[工作流] 手机推送翻车（不影响跑）: {exc}"
 
 
+class WorkflowPartial(Exception):
+    """委托已安全收尾，部分步骤未成功。"""
+
+
 class WorkflowPaused(Exception):
     def __init__(self, wake_at, resume):
         self.wake_at = wake_at
@@ -682,7 +686,8 @@ def _pause_for_expedition(agent, plan, index, report, remaining=None):
 
 
 def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
-                 resume=None, defer_wait=False, defer_expedition=False, notify_report=True):
+                 resume=None, defer_wait=False, defer_expedition=False, notify_report=True,
+                 report_partial=False):
     """
     流式跑一条工作流。
 
@@ -940,4 +945,8 @@ def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
              "game_closed": game_closed, "reason": "failure",
              "forge_ran": bool(getattr(agent, "_workflow_forge_ran", False))},
             failed_breakpoint["label"])
+    if report_partial and completed:
+        failed = [name for name, status in report if str(status).lstrip().startswith(("✗", "⚠"))]
+        if failed:
+            raise WorkflowPartial("、".join(failed))
     return completed

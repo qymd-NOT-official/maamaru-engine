@@ -528,7 +528,7 @@ async function pollStatus() {
     if (!state.running && result && lastResultId !== undefined && result.run_id !== lastResultId) {
       window.clearTimeout(resultTimer)
       stageResult.value = result.status === 'completed' ? 'done'
-        : ['failed', 'watchdog'].includes(result.status) ? 'error'
+        : ['failed', 'watchdog', 'partial'].includes(result.status) ? 'error'
         : result.status === 'waiting' ? 'think' : null
       resultTimer = window.setTimeout(() => { stageResult.value = null }, 2700)
     } else if (state.running) stageResult.value = null

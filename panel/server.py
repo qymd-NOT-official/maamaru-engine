@@ -814,6 +814,7 @@ def _build_hyakki(agent, config_path, params, *, preserve_scene_on_failure=True)
     from touken.flow_control import FlowAborted
     try:
         yield from agent.hyakki_stream(
+            auto_equip=_bool(params.get("auto_equip", False)),
             route=params.get("route", "低"),
             enemy=params.get("enemy", "丙"),
             max_rounds=_run_count(params, 1),
@@ -2282,6 +2283,7 @@ def _build_workflow(config_path, params):
             plan.insert(1, {"type": "login", "params": {}})
     completed = yield from _workflow.run_workflow(
         config_path, plan, make_agent=_make_agent,
+        report_partial=preset_id == delegation.ID,
         after=preset.get("after", "none"),
         daily_mode=preset.get("daily_mode", False),
         resume=params.get("workflow_resume"), defer_wait=os.environ.get("MAAMARU_WORKER") == "1",

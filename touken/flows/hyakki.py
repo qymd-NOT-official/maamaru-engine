@@ -177,7 +177,7 @@ class HyakkiMixin(KyoukaMixin):
         return self._hyakki_tokens(cfg)
 
     def hyakki_stream(self, route="低", enemy="丙", max_rounds=1, stop_on_fatigue=True,
-                      rotate_captain=False, rotate_captain_margin=10, auto_refill=False):
+                      rotate_captain=False, rotate_captain_margin=10, auto_refill=False, auto_equip=False):
         eye = route == "巨大之眼"
         if not eye and (route not in _ROUTE_CARDS or enemy not in _ENEMY_CARDS):
             raise FlowAborted("百鬼夜行的迎击路线或敌人档位无效")
@@ -255,6 +255,7 @@ class HyakkiMixin(KyoukaMixin):
                 return
             ok, _ = yield from self._safe_depart_stream(
                 cfg, 1, _TAG, repair_threshold="heavy",
+                auto_equip=auto_equip, inventory_only=True,
                 rotate_captain=rotate_captain, rotate_captain_margin=rotate_captain_margin)
             if not ok:
                 raise FlowAborted("出阵安全检查没通过")

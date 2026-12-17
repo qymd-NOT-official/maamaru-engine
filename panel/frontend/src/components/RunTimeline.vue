@@ -42,7 +42,7 @@ const view = computed<TimelineRun | null>(() => {
 
 const RUN_STATUS_TEXT: Record<RunEndStatus, string> = {
   waiting: '等待继续',
-  completed: '完成', stopped: '已停止', watchdog: '看门狗处决', failed: '翻车',
+  partial: '部分完成', completed: '完成', stopped: '已停止', watchdog: '看门狗处决', failed: '翻车',
 }
 
 function statusText(status: RunEndStatus | null): string {
@@ -243,7 +243,7 @@ onBeforeUnmount(() => { source?.close(); window.clearInterval(clockTimer) })
 .rt-count { margin-left: auto; }
 .rt-chip { font-style: normal; font-size: 11px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--paper-line); color: var(--ink-dim); }
 .rt-chip.is-completed { color: #426047; border-color: #42604766; background: #42604712; }
-.rt-chip.is-failed, .rt-chip.is-watchdog { color: #9f3d28; border-color: #9f3d2866; background: #9f3d2812; }
+.rt-chip.is-partial, .rt-chip.is-failed, .rt-chip.is-watchdog { color: #9f3d28; border-color: #9f3d2866; background: #9f3d2812; }
 .rt-chip.is-stopped { color: var(--fox-gold-deep, #b3781f); border-color: #b3781f66; background: #b3781f12; }
 .rt-chip.is-running { color: #2f6f8f; border-color: #2f6f8f66; background: #2f6f8f10; }
 .rt-steps { list-style: none; margin: 0; padding: 4px 12px 10px; position: relative; max-height: 60vh; overflow-y: auto; }

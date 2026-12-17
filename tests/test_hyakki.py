@@ -220,3 +220,24 @@ def test_eye_before_final_uses_normal_confirmation_and_one_ticket(agent, monkeyp
     agent._confirm_departure.assert_called_once()
     agent.record_event.assert_called_once_with("hyakki.round_completed", route="巨大之眼",
                                                enemy="迎击", sequence=1, kills=0, evaluation="特")
+
+
+def test_delegated_hyakki_uses_inventory_without_buying_or_restoring(agent, monkeypatch):
+    from panel import delegation, server
+
+    monkeypatch.setattr(delegation, "current_event", lambda: ("hyakki", "week1"))
+    monkeypatch.setattr(server, "_load_panel_settings", lambda: {"params": {
+        "hyakki": {"stop_on_fatigue": False, "auto_refill": True}}})
+    plan, _ = delegation.build({"goals": ["event"]})
+    agent._hyakki_tokens = Mock(return_value=1)
+
+    def blocked_departure(*args, **kwargs):
+        yield "出阵前验伤"
+        return False, False
+
+    agent._safe_depart_stream = Mock(side_effect=blocked_departure)
+    with pytest.raises(FlowAborted, match="安全检查"):
+        list(server._build_hyakki(agent, "unused", plan["nodes"][-1]["params"]))
+    settings = agent._safe_depart_stream.call_args.kwargs
+    assert settings["auto_equip"] is True and settings["inventory_only"] is True
+    assert not settings.get("auto_refill")
