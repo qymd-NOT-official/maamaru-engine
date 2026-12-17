@@ -145,7 +145,13 @@ def test_preflight_labels_rehearsal_separately(roster, monkeypatch):
     monkeypatch.setattr("panel.scheduler.managed_teams", lambda: set())
     monkeypatch.setattr(activity_automation, "_select_activity", lambda _: ("hyakki", "open"))
     monkeypatch.setattr(activity_automation, "estimate_hyakki", lambda *_: "缺刀装")
-    messages = list(workflow_preflight.preview(PLAN, {}))
+    monkeypatch.setattr("touken.training_history.recent", lambda: [])
+    recorded = []
+    messages = list(workflow_preflight.preview(PLAN, {}, offset=3,
+                    record=lambda kind, **p: recorded.append((kind, p))))
+    assert [d["step"] for _, d in recorded] == [4, 5]
+    assert all(k == "formation.decision" and d["status"] == "preview" for k, d in recorded)
+    assert recorded[0][1]["cost"] == dict(runs=1, unit="提灯", auto_refill=False)
     assert sum(m.startswith("[编队试排·不执行]") for m in messages) == 2
 
 
@@ -159,3 +165,49 @@ def test_training_preview_appears_even_without_injury_conflicts(roster, monkeypa
     messages = list(workflow_preflight.preview(nodes, {}))
     assert any("可练级成员有刀7·极 41级" in m for m in messages)
     assert not any("黑名单" in m for m in messages)
+
+
+def learned_history(state, n):
+    state["swords"]["7"]["level"] = 41
+    members = [dict(serial=str(i), sword_id=i, level=41 if i == 7 else 99, gear=[30, 30, 0], horse=0)
+               for i in [7, 8, 9, 13, 14, 15]]
+    return [dict(node="1-4", members=members, clean=True, receipt_key=str(i)) for i in range(n)]
+
+
+def test_same_six_can_repeat_but_not_relax_other_teams(roster):
+    state, troops = roster
+    history = learned_history(state, 1)
+    decisions = []
+    line, = sim.simulate(PLAN[:1], state, troops, hyakki=False, history=history, decisions=decisions)
+    assert "低于参考等级" in line and "无损1圈" in line and "刀7·极 41级" in line
+    assert decisions[0]["team"] == 2 and decisions[0]["evidence"] == ["0"]
+    for altered in [dict(history[0], node="1-3"), dict(history[0], clean=False)]:
+        assert "41级" not in sim.simulate(PLAN[:1], state, troops, hyakki=False, history=[altered])[0]
+    for changes in [dict(horse_serial_id=8), dict(hp=40), dict(fatigue=10), dict(level=40)]:
+        copy = deepcopy(state)
+        copy["swords"]["7"].update(changes)
+        assert "41级" not in sim.simulate(PLAN[:1], copy, troops, hyakki=False, history=history)[0]
+    assert "41级" not in sim.simulate(PLAN[:1], state, troops, hyakki=False, history=history, managed={2})[0]
+
+
+def test_expand_by_one_without_changing_plan_and_back_off_on_damage(roster):
+    state, troops = roster
+    history = learned_history(state, 5)
+    state["swords"]["16"] = dict(state["swords"]["15"], sword_id=16, level=55,
+                                 equip_serial_id1=161, equip_serial_id2=162)
+    troops.update({161: "铳兵·特上", 162: "铳兵·特上"})
+    saved = deepcopy(state)
+    decisions = []
+    assert "多带一振" not in sim.simulate(PLAN[:1], state, troops, hyakki=False, history=history[:1]*5)[0]
+    line, = sim.simulate(PLAN[:1], state, troops, hyakki=False, history=history, decisions=decisions)
+    assert "多带一振" in line and decisions[0]["learners"] == 2 and state == saved
+    assert decisions[0]["after"][-1] == "16"
+    failed = deepcopy(history[0])
+    failed["members"][-1].update(serial="16", sword_id=16, level=55)
+    failed.update(clean=False, receipt_key="loss")
+    history.insert(0, failed)
+    # Other untested combinations must not bypass a failed attempt to expand.
+    line, = sim.simulate(PLAN[:1], state, troops, hyakki=False, history=history)
+    assert "多带一振" not in line
+    history.insert(0, dict(history[1], clean=False, receipt_key="loss2"))
+    assert "41级" not in sim.simulate(PLAN[:1], state, troops, hyakki=False, history=history)[0]

@@ -206,6 +206,19 @@ def _record(team, name, slots):
     return {"id": uuid4().hex, "target_team": team, "name": name, "slots": slots}
 
 
+def _decision(agent, plan, status, reason):
+    record = getattr(agent, "record_event", None)
+    if callable(record):
+        try:
+            record("formation.decision", status=status, reason=reason,
+                   decision_id=plan.get("decision_id"), mode=plan.get("mode"),
+                   team=plan["team"], before=[plan["before"][k] for k in "123456"],
+                   after=[plan["after"][k] for k in "123456"],
+                   restore=plan.get("restore", True), cost=plan.get("cost"))
+        except Exception:
+            pass
+
+
 def _verify(agent, team, expected):
     observed = team_snapshot(available_events(agent.device), team)
     if observed is None:
@@ -229,6 +242,7 @@ def _restore(agent, plan):
             or any(value not in (plan["before"][key], plan["after"][key])
                    for key, value in current.items())):
         _save_pending({**plan, "status": "taken_over"})
+        _decision(agent, plan, "taken_over", "部队已另有安排，保留现状")
         yield f"{_PREFIX} 部队已另有安排，保留游戏里的现状"
         return True
     slots = {key: sword for key, sword in plan["original"].items()
@@ -239,6 +253,7 @@ def _restore(agent, plan):
     if slots and not _verify(agent, team, plan["before"]):
         return False
     _save_pending({**plan, "status": "restored"})
+    _decision(agent, plan, "restored", "原阵容已核对")
     yield f"{_PREFIX} 已还原部队{team}的原阵容"
     return True
 
@@ -250,14 +265,43 @@ def _return_and_restore(agent, pending):
     return (yield from _restore(agent, pending))
 
 
+def recover_current(agent):
+    """Only clean up this step's loan after the workflow confirmed a safe return."""
+    token = getattr(agent, "_activity_loan", None)
+    if not token:
+        return True
+    plan = _pending()
+    if not plan or plan.get("decision_id") != token:
+        return False
+    try:
+        if not (yield from _restore(agent, plan)):
+            _decision(agent, plan, "pending", "暂未核对原阵容")
+            return False
+        agent._activity_loan = None
+        yield from agent.navigate_to_stream("本丸")
+        return agent.current_location == "本丸"
+    except Exception:
+        if agent._activity_loan:
+            _decision(agent, plan, "pending", "归还时中断")
+        return False
+
+
 def run(agent, params, config_path, dispatch, load_calendar):
+    agent._activity_loan = None
     restore = params.get("restore_formation", True) is True
     pending = _pending()
     if pending:
         if not restore:
             _save_pending({**pending, "status": "kept"})
-        elif not (yield from _restore(agent, pending)):
-            raise FlowAborted("上次的活动编队还未确认还原")
+            _decision(agent, pending, "kept", "已关闭还原，保留当前阵容")
+        else:
+            if not pending.get("decision_id"):
+                pending["decision_id"] = uuid4().hex
+                _save_pending(pending)
+            agent._activity_loan = pending["decision_id"]
+            if not (yield from _restore(agent, pending)):
+                raise FlowAborted("上次的活动编队还未确认还原")
+            agent._activity_loan = None
     selected = _select_activity(load_calendar)
     if not selected:
         yield _SKIP + "没有唯一可确认的已适配活动"
@@ -296,9 +340,12 @@ def run(agent, params, config_path, dispatch, load_calendar):
     if _select_activity(load_calendar) != selected:
         yield _SKIP + "活动开放状态已变化"
         return
+    plan.update(decision_id=uuid4().hex, mode=event["name"], restore=restore,
+                cost=dict(runs=1, unit="通行令牌" if script == "hyakki" else "通行手形", auto_refill=False))
     if script == "hyakki":
         missing = missing_troops(body.get("sword") or {}, plan["after"].values())
         if missing:
+            _decision(agent, plan, "skipped", "、".join(missing) + "刀装未满")
             yield _SKIP + f"百鬼夜行推荐队伍中{'、'.join(missing)}刀装未满，未更改编队"
             return
     yield f"{_PREFIX} {event['name']}使用部队{team}，只打一局"
@@ -306,19 +353,27 @@ def run(agent, params, config_path, dispatch, load_calendar):
     pending = {**plan, "status": "pending"} if restore and changes else None
     if pending:
         _save_pending(pending)
+        agent._activity_loan = plan["decision_id"]
+    _decision(agent, plan, "planned", "已确认活动开放，按推荐练度和在家成员编队")
     try:
         if changes and not (yield from custom_formations.apply_formation_preset_stream(
                 agent, _record(team, "自动活动编队", changes), preserve_unselected=True)):
             raise FlowAborted("推荐编队没换齐，本次未出阵")
         if not _verify(agent, team, plan["after"]):
             raise FlowAborted("没有确认活动编队，本次未出阵")
+        _decision(agent, plan, "verified", "活动部队已核对")
         yield from dispatch(script, agent, {**activity_params, "team_no": team}, config_path)
-    except FlowAborted:
+    except Exception:
+        _decision(agent, plan, "interrupted", "编队或活动中断")
         if pending:
-            yield f"{_PREFIX} 原编队已保留，回到本丸后可在下次自动活动开始时恢复"
+            yield f"{_PREFIX} 原编队已保留，安全回到本丸后再核对归还"
         raise
+    if pending and (getattr(agent, "_preserve_game_scene", False) is True
+                    or getattr(agent, "_workflow_takeover_requested", False) is True):
+        raise FlowAborted("暂留现场，原编队待归还")
     if pending and not (yield from _return_and_restore(agent, pending)):
         raise FlowAborted("活动结束后未确认原编队已还原")
+    agent._activity_loan = None
 
 
 def report_status(message, previous):

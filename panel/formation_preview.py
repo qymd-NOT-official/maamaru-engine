@@ -154,7 +154,102 @@ def _reserved(remaining, hyakki):
     return reserved
 
 
-def simulate(plan, state, troops, *, hyakki, blacklist=(), managed=()):
+_EXPAND_AFTER = 5
+_MAX_LEARNERS = 3
+
+
+def _learned(history, node, pool, current, team, identities, swords, field):
+    """Newest first. Rehearse exact parties only, then at most one new learner."""
+    positions = {s: pos for pos, s in current.items()}
+    groups = {}
+    failures = []
+    seen = set()
+    for index, row in enumerate(history):
+        if row["node"] != node or row["receipt_key"] in seen:
+            continue
+        seen.add(row["receipt_key"])
+        key = tuple((m["serial"], m["sword_id"], tuple(m["gear"]), m["horse"])
+                    for m in row["members"])
+        groups.setdefault(key, []).append((index, row))
+        if not row["clean"]:
+            failures.append((index, {m["serial"] for m in row["members"]}))
+
+    for key, records in groups.items():
+        if len(key) != 6 or len({s for s, *_ in key}) != 6:
+            continue
+        streak = []
+        for _, r in records:
+            if r["clean"] is not True:
+                break
+            streak.append(r["receipt_key"])
+        if not streak:
+            continue
+        members = []
+        for slot, m in enumerate(records[0][1]["members"], 1):
+            serial = m["serial"]
+            c = pool.get(serial)
+            if not c or c.kind != "短刀" or c.form != "kiwame" or c.level < m["level"]:
+                break
+            if serial in positions:
+                if positions[serial] != (team, slot):
+                    break
+            elif identities[c.name, c.form, c.level] != 1:
+                break
+            row = swords[serial]
+            gear = tuple(EQUIPMENT_NAMES.get(i, (None, None))[1] for i in m["gear"] if i)
+            if (_number(row["sword_id"]) != m["sword_id"] or gear != c.gear
+                    or _number(row.get("horse_serial_id")) != m["horse"]
+                    or not all(field.ranged(g) is True for g in gear)):
+                break
+            members.append(c)
+        count = sum(c.level < 99 for c in members)
+        if len({c.name for c in members}) != 6 or not 1 <= count <= _MAX_LEARNERS:
+            continue
+        yield members, streak, False
+        if len(streak) < _EXPAND_AFTER or count >= _MAX_LEARNERS:
+            continue
+        # Changing a different escort does not erase a failed expansion.
+        original = {c.serial for c in members}
+        if any(i < records[_EXPAND_AFTER - 1][0] and len(original & failed) >= 5 for i, failed in failures):
+            continue
+        trial = _extra_learner(pool, positions, identities, members, field, history, node)
+        if trial:
+            yield trial, streak, True
+
+
+def _extra_learner(pool, positions, identities, members, field, history, node):
+    names = {v.name for v in members}
+    known = {frozenset(m["serial"] for m in r["members"]) for r in history if r["node"] == node}
+    bench = sorted((c for c in pool.values() if c.serial not in positions and c.name not in names
+                    and c.kind == "短刀" and c.form == "kiwame" and c.level < 99
+                    and field.meets_level(c.form, c.level) and identities[c.name, c.form, c.level] == 1),
+                   key=lambda x: (x.level, -x.fatigue, x.serial))
+    for index in range(5, 0, -1):
+        # Keep the captain and all demonstrated learners. Only suggest a bench
+        # replacement meeting the normal field threshold and matching ranged gear.
+        escort = members[index]
+        if escort.level < 99:
+            continue
+        for c in bench:
+            if c.gear != escort.gear:
+                continue
+            trial = members.copy()
+            trial[index] = c
+            if frozenset(v.serial for v in trial) not in known:
+                return trial
+
+
+def _cost(node):
+    p = node["params"]
+    if node["type"] == "auto_activity":
+        return dict(runs=1, unit="通行令牌", auto_refill=False)
+    daily = node["type"] == "daily_sortie"
+    runs = p.get("yosari_runs", 1) if daily else p.get("runs") or p.get("loops", 1)
+    refill = p.get("yosari_auto_refill" if daily else "auto_refill", False)
+    return dict(runs=_number(runs, 1), unit="提灯", auto_refill=refill in (True, "true", "1", "on", "yes"))
+
+
+def simulate(plan, state, troops, *, hyakki, blacklist=(), managed=(), history=(), decisions=None):
     """Return explanations and proposed slot changes, keeping the original archive intact."""
     teams = state["formation"]["teams"]
     swords = state["swords"]
@@ -213,11 +308,17 @@ def simulate(plan, state, troops, *, hyakki, blacklist=(), managed=()):
         original_cost = followup_cost(current)
         options = []
         for team in sorted(ready if is_map else ready & {1}):
+            choices = []
             for rank, strategy in enumerate(strategies):
                 chosen = _choose(pool, current, team, identities, guide["recommended_level"],
                                  strategy, profile, field)
-                if not chosen:
-                    continue
+                if chosen:
+                    choices.append((rank, strategy, chosen, [], False))
+            if is_map:
+                for members, evidence, trial in _learned(
+                        history, node_id, pool, current, team, identities, swords, field):
+                    choices.append((0, strategies[0], members, evidence, trial))
+            for rank, strategy, chosen, evidence, trial in choices:
                 projected, moves = _project(current, team, chosen)
                 if moves and team in reserved:
                     continue
@@ -225,14 +326,16 @@ def simulate(plan, state, troops, *, hyakki, blacklist=(), managed=()):
                 if later is None and original_cost is not None:
                     continue
                 training = any(c.level < 99 for c in chosen)
-                score = (later is None, not training, len(moves) + (later or 0), rank, team != requested, team)
-                options.append((score, strategy, projected, moves))
+                learned = sum(c.level < 99 for c in chosen) if evidence else 0
+                score = (later is None, not training, -learned, trial, len(moves) + (later or 0),
+                         rank, team != requested, team)
+                options.append((score, strategy, projected, moves, evidence, trial))
         if not options:
             result.append(f"{mode}没有找到满足练度、刀装及占用条件的完整队伍，保留原安排")
             previous = None
             continue
         before = current
-        score, strategy, current, moves = min(options, key=lambda o: o[0])
+        score, strategy, current, moves, evidence, trial = min(options, key=lambda o: o[0])
         team = score[-1]
         members = [pool[current[team, slot]] for slot in range(1, 7)]
         prefix = f"{mode}{' ' + node_id if is_map else ''} 建议用部队{team}（{strategy}）"
@@ -256,6 +359,19 @@ def simulate(plan, state, troops, *, hyakki, blacklist=(), managed=()):
             result[-1] += "。" + field.describe(g for c in members for g in c.gear)
             if field.horse_factor and all(c.mounted is not None for c in members):
                 result[-1] += f"，其中{sum(c.mounted for c in members)}振已骑乘"
+        if evidence:
+            result[-1] += f"。{'原阵容' if trial else '同阵容'}在本图连续无损{len(evidence)}圈"
+            if trial:
+                result[-1] += "，可多带一振试一圈，新阵容尚未验证"
+            elif len(evidence) < _EXPAND_AFTER:
+                result[-1] += "，样本少，先按原人数试练"
+            if any(not field.meets_level(c.form, c.level) for c in members):
+                result[-1] += "，有成员低于参考等级"
+        if decisions is not None:
+            decisions.append(dict(step=i+1, mode=mode, node=node_id, team=team, requested=requested,
+                                  before=[before[team, j] for j in range(1, 7)],
+                                  after=[c.serial for c in members], learners=len(learners),
+                                  reason=result[-1], evidence=evidence, trial=trial, cost=_cost(node)))
         if not is_map and params.get("restore_formation", True) is True:
             current = before
             previous = None

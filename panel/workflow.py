@@ -740,7 +740,8 @@ def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
     agent = make_agent(config_path)
     if any(n["type"] in {"yosari", "daily_sortie", "auto_activity"} for n in plan[start:]):
         from .workflow_preflight import preview
-        yield from preview(plan[start:], getattr(agent, "config", {}))
+        yield from preview(plan[start:], getattr(agent, "config", {}),
+                           record=getattr(agent, "record_event", None), offset=start)
     if expedition_resume or failure_resume:
         ok, _ = yield from _run_node(NODE_REGISTRY["login"], agent, {}, config_path)
         if not ok:
@@ -827,13 +828,22 @@ def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
                     for nav_msg in agent.navigate_to_stream("本丸"):
                         yield nav_msg
                 except Exception:
-                    pass
-                recoverable = getattr(agent, "current_location", None) == "本丸"
+                    recoverable = False
+                else:
+                    recoverable = (getattr(agent, "current_location", None) == "本丸"
+                                   and getattr(agent, "_preserve_game_scene", False) is not True)
+            cleanup_failed = False
+            if recoverable and node["type"] == "auto_activity":
+                from .activity_automation import recover_current
+                recoverable = yield from recover_current(agent)
+                cleanup_failed = not recoverable
             if recoverable:
                 yield "【工作流】已安全回本丸，现场没失控，后续积木继续跑"
                 continue
             completed = False
-            if interrupted:
+            if cleanup_failed:
+                yield "【工作流】✗ 未确认临时编队归还并回到本丸，暂停后续积木"
+            elif interrupted:
                 yield (f"【工作流】远征接班，这块没跑完，剩余 {len(plan) - i - 1} "
                        "块不跑，交还给远征排班")
             elif getattr(agent, '_preserve_game_scene', False) is True:

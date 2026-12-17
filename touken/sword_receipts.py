@@ -18,6 +18,8 @@ _KIWAME_DEPART_FIELDS = ("serial_id", "sword_serial_id")
 
 def _receipt_identity(event_type, payload):
     """去重键里的身份段：每种事件只取自己的事实字段，取不到就是 None。"""
+    if event_type == "training.yosari":
+        return [payload.get("node"), payload.get("team"), payload.get("started")]
     if event_type == "battle.completed":
         return [payload.get("chapter"), payload.get("map_no"),
                 payload.get("team_no"), payload.get("square_id")]
@@ -135,6 +137,12 @@ def build_receipts(events):
     swords = observed_swords(events)
     link_receipt_serials(receipts, swords)
     from .expedition_receipts import build_expedition_receipts
+    from .training_history import observations
+    for ts, detail in observations(events):
+        kind = "training.yosari"
+        endpoint = "/sally/parallelpastsally"
+        detail.update(endpoint=endpoint, receipt_key=_receipt_key(ts, endpoint, detail, kind))
+        receipts.append(dict(ts=ts, event_type=kind, payload=detail))
     return receipts + build_inbox_receipts(events, swords) + build_expedition_receipts(events)
 
 
@@ -211,7 +219,7 @@ def write_receipts(store, receipts):
             "SELECT id, ts, run_id, script, event_type, payload FROM events "
             "WHERE ts BETWEEN ? AND ? AND event_type IN "
             "('forge.collected', 'sword.obtained', 'sword.drop_unrecognized', 'sword.inbox_received', 'expedition.settled', "
-            "'battle.completed', 'forge.started', 'secretary.observed', 'kiwame.returned', 'kiwame.departed', 'activity.calendar')",
+            "'battle.completed', 'training.yosari', 'forge.started', 'secretary.observed', 'kiwame.returned', 'kiwame.departed', 'activity.calendar')",
             (min(r["ts"] for r in receipts) - 90,
              max(r["ts"] for r in receipts) + 90)).fetchall()
         existing = [dict(zip(("id", "ts", "run_id", "script", "event_type", "payload"), row))

@@ -45,7 +45,7 @@ def test_plan_accepts_live_numeric_strings_and_avoids_other_teams(monkeypatch):
 @pytest.mark.parametrize(("script", "restore", "tickets", "expected_team", "missing"), [
     ("hyakki", True, 3, 1, False), ("hyakki", False, None, 1, False),
     ("edocastle", True, None, 4, False), ("edocastle", False, None, 4, False),
-    ("hyakki", True, 3, 1, True),
+    ("hyakki", True, 3, 1, True), ("hyakki", True, 2, 1, False),
 ])
 def test_run_selects_correct_team_and_only_restores_when_enabled(
         monkeypatch, tmp_path, script, restore, tickets, expected_team, missing):
@@ -89,6 +89,8 @@ def test_run_selects_correct_team_and_only_restores_when_enabled(
     def dispatch(script, agent, params, path):
         calls.append((script, params["team_no"]))
         assert params["runs"] == 1
+        if tickets == 2:
+            raise RuntimeError("断线")
         yield "打完了"
 
     agent.navigate_to_stream = navigate
@@ -98,7 +100,18 @@ def test_run_selects_correct_team_and_only_restores_when_enabled(
     monkeypatch.setattr(activity, "_plan", plan)
     monkeypatch.setattr(activity, "_verify", lambda host, team, expected: observed == expected)
     monkeypatch.setattr(activity.custom_formations, "apply_formation_preset_stream", apply)
-    messages = list(activity.run(agent, {"team_no": "4", "restore_formation": restore}, "", dispatch, None))
+    records = []
+    agent.record_event = lambda kind, **payload: records.append(payload)
+    stream = activity.run(agent, {"team_no": "4", "restore_formation": restore}, "", dispatch, None)
+    if tickets == 2:
+        with pytest.raises(RuntimeError, match="断线"):
+            list(stream)
+        assert activity._pending() and observed == after
+        messages = list(activity.recover_current(agent))
+        assert [r["status"] for r in records] == ["planned", "verified", "interrupted", "restored"]
+        assert len({r["decision_id"] for r in records}) == 1
+    else:
+        messages = list(stream)
     if missing:
         assert not calls and not activity._pending()
         assert activity.report_status(messages[-1], None).startswith("⏭")

@@ -13,7 +13,7 @@ def _cached_calendar():
     return data["data"], True
 
 
-def preview(plan, config):
+def preview(plan, config, *, record=None, offset=0):
     """Never use an old lineup to skip work. Recheck at the actual step."""
     started = time.perf_counter()
     checks = [n for n in plan if n["type"] in ("yosari", "auto_activity")
@@ -60,9 +60,19 @@ def preview(plan, config):
         if warnings or any(n["type"] in ("yosari", "daily_sortie") for n in checks):
             from .formation_preview import recent_troops, simulate
             from .scheduler import managed_teams
+            from touken.training_history import recent
+            decisions = []
             suggestions = simulate(plan, state, recent_troops(state["complete_at"]),
                                    hyakki=bool(selected and selected[0] == "hyakki"),
-                                   blacklist=blacklist, managed=managed_teams())
+                                   blacklist=blacklist, managed=managed_teams(),
+                                   history=recent(), decisions=decisions)
+            if callable(record):
+                for decision in decisions:
+                    decision["step"] += offset
+                    try:
+                        record("formation.decision", status="preview", warnings=warnings, **decision)
+                    except Exception:
+                        break
     except (OSError, ValueError, KeyError, AttributeError, TypeError, StopIteration, OverflowError):
         warnings.append("部分资料不全")
     elapsed = (time.perf_counter() - started) * 1000

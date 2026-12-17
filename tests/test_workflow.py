@@ -322,6 +322,31 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual([s["status"][0] for s in report["steps"]], ["✗", "⏭", "✓"])
         self.assertIn("claim_task_rewards_stream", [call[0] for call in agent.calls])
 
+    def test_activity_loan_recovery_before_next_step(self):
+        from panel import activity_automation as activity
+
+        def abort(agent, *args):
+            agent.current_location = "活动"
+            raise RuntimeError("活动中断")
+
+        def cleanup(agent):
+            self.assertEqual(agent.current_location, "本丸")
+            yield "核对原队"
+            return success
+
+        nodes = [_node("auto_activity"), _node("task_rewards")]
+        with patch("touken.game_sword_archive.read_archive", return_value=None), patch.object(
+                activity, "run", abort), patch.object(activity, "recover_current", cleanup):
+            success = True
+            msgs, agent, _ = self._run(nodes)
+            self.assertIn("核对原队", msgs)
+            self.assertIn("claim_task_rewards_stream", [c[0] for c in agent.calls])
+            success = False
+            with self.assertRaises(workflow.WorkflowFailed) as ctx:
+                self._run(nodes)
+            self.assertEqual(ctx.exception.resume["next_index"], 0)
+            self.assertTrue(self._latest_report()["steps"][-1]["status"].startswith("⏭"))
+
     def test_preserved_scene_never_recovers_navigates_or_runs_after_action(self):
         from touken.flow_control import FlowAborted
 
