@@ -21,7 +21,7 @@ class RewardsMixin(CnTaskRewardsViewMixin, TaskRewardsLoopMixin):
     """领取类流程。依赖宿主类的 navigate_to_stream、_click_point、_click_template_config。"""
 
     def claim_task_rewards_stream(self):
-        if self._task_reward_config() and self.current_location != "任务":
+        if self._task_reward_config():
             badge = self._task_reward_badge()
             if badge is False:
                 yield "[TASK] 任务没有角标，本次无需进入任务页"

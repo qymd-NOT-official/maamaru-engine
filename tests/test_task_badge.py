@@ -70,3 +70,12 @@ def test_unreadable_or_new_badge_keeps_original_claim_path(text, images):
     runner = host(*images)
     list(runner.claim_task_rewards_stream())
     runner.navigate_to_stream.assert_called_once_with("任务")
+
+
+def test_home_after_claim_overrides_stale_task_location(text):
+    runner = host(frame(), frame())
+    runner.current_location = "任务"
+    assert "无需进入" in list(runner.claim_task_rewards_stream())[-1]
+    assert runner.current_location == "本丸"
+    runner.navigate_to_stream.assert_not_called()
+    runner._open_menu.assert_not_called()

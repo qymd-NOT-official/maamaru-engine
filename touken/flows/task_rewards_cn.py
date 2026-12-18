@@ -255,6 +255,8 @@ class CnTaskRewardsViewMixin:
                 time.sleep(0.8)
             else:
                 break
+        if messages:
+            self.current_location = None
         return messages
 
     # ==================== 报酬弹窗读取 ====================
