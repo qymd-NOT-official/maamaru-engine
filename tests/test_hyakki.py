@@ -237,7 +237,7 @@ def test_delegated_hyakki_uses_inventory_without_buying_or_restoring(agent, monk
 
     agent._safe_depart_stream = Mock(side_effect=blocked_departure)
     with pytest.raises(FlowAborted, match="安全检查"):
-        list(server._build_hyakki(agent, "unused", plan["nodes"][-1]["params"]))
+        list(server._build_hyakki(agent, "unused", plan["nodes"][-2]["params"]))
     settings = agent._safe_depart_stream.call_args.kwargs
     assert settings["auto_equip"] is True and settings["inventory_only"] is True
     assert not settings.get("auto_refill")

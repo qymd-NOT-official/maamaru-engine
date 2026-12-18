@@ -66,6 +66,40 @@ def _mission_reward_claimable(events, *, now=None):
     return None
 
 
+# 1280×720 国服本丸右栏、目录。锚点是任务按钮左上角的绿圈中心。
+# 只在任务文字和底色都清楚时判断；目录下面被压暗的本丸不参与。
+_TASK_ENTRIES = (
+    ("通用入口", 979, 462, 99, (245, 250, 251)),
+    ("本丸", 1188, 335, 83, (43, 43, 43)),
+)
+
+
+def _task_badge(frame):
+    """Return (visible page, badge). Unknown must never suppress a claim."""
+    from .. import cn_ocr
+    if getattr(frame, "shape", None) != (720, 1280, 3):
+        return None, None
+    for page, x, y, shade, empty in _TASK_ENTRIES:
+        background = frame[y + 57:y + 80, x + 62:x + 73]
+        if abs(float(background.mean()) - shade) > 8:
+            continue
+        roi = roi_4to4(x + 8, y + 51, x + 76, y + 85)
+        if not any(text.strip() == "任务" and score >= 0.85
+                   for text, _, _, score in cn_ocr.read_region(frame, roi)):
+            continue
+        # Green ring, independent of the number of digits and nearby badges.
+        b, g, r = frame[y - 16:y + 16, x - 16:x + 16].transpose(2, 0, 1)
+        green = (b < 65) & (g > 90) & (r < 75)
+        if green.mean() > 0.45:
+            return page, True
+        # The inner corner is covered by the badge even on a busy background.
+        corner = frame[y + 6:y + 13, x + 9:x + 15].astype(int)
+        if green.mean() < 0.05 and abs(corner - empty).mean() < 12:
+            return page, False
+        return page, None
+    return None, None
+
+
 class CnTaskRewardsViewMixin:
     """国服任务奖励的画面钩子与数据通道。"""
 
@@ -74,6 +108,18 @@ class CnTaskRewardsViewMixin:
     def _task_reward_config(self):
         """任务领取用户配置（标签坐标/按钮模板/弹窗关闭）；未配置返回空。"""
         return self.config.get("task_reward", {})
+
+    def _task_reward_badge(self):
+        page, badge = _task_badge(self.device.screenshot(force=True))
+        if page is None and self.current_location != "任务" and self._open_menu():
+            page, badge = _task_badge(self.device.screenshot(force=True))
+        if page:
+            self.current_location = page
+        if badge is False:
+            time.sleep(0.35)
+            if _task_badge(self.device.screenshot(force=True)) != (page, False):
+                return None
+        return badge
 
     def _task_reward_goto(self):
         """导航到任务界面；到达返回 True。"""

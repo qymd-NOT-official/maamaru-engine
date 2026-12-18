@@ -20,6 +20,16 @@ from .task_rewards_cn import CnTaskRewardsViewMixin
 class RewardsMixin(CnTaskRewardsViewMixin, TaskRewardsLoopMixin):
     """领取类流程。依赖宿主类的 navigate_to_stream、_click_point、_click_template_config。"""
 
+    def claim_task_rewards_stream(self):
+        if self._task_reward_config() and self.current_location != "任务":
+            badge = self._task_reward_badge()
+            if badge is False:
+                yield "[TASK] 任务没有角标，本次无需进入任务页"
+                return
+            if badge:
+                yield "[TASK] 发现任务角标，前往领取"
+        yield from super().claim_task_rewards_stream()
+
     # ==================== 万屋领取 ====================
 
     def claim_free_gift(self) -> bool:

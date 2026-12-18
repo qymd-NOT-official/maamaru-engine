@@ -8,7 +8,7 @@ from .task_parameters import expedition_routes, expedition_snapshot
 ID = "builtin-delegation"
 GOALS = {"daily", "event", "training", "expedition"}
 CHORES = {"signin", "free_gift", "practice", "naihanka", "forge", "dismantle", "synthesize"}
-FINISH = {"task_rewards", "inbox_supplies", "inbox_scan", "snapshot", "ledger_sync"}
+FINISH = {"inbox_supplies", "inbox_scan", "snapshot", "ledger_sync"}
 
 
 def current_event():
@@ -133,7 +133,10 @@ def build(options):
         reserved = _reserved(plan + battles[1:], False)
         y["delegate_reserved"] = sorted(reserved - {0})
         details["daily"].insert(len(chores) + 1, "原队受阻时自动借队，临时换人后归还")
-    plan.extend(chores + battles + finish)
+    plan.extend(chores + battles)
+    if goals:
+        plan.append({"type": "task_rewards", "params": {}})
+    plan.extend(finish)
     preset = {"id": ID, "name": "本次委托", "nodes": workflow.normalize_nodes(plan),
               "daily_mode": daily, "after": "none"}
     signature = _digest([preset, identities, event if count else None])

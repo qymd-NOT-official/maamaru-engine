@@ -25,11 +25,11 @@ def data(monkeypatch):
 def test_only_activity(data):
     original = copy.deepcopy(data)
     plan, summary = delegation.build({"goals": ["event"], "eventRuns": 2})
-    assert [n["type"] for n in plan["nodes"]] == ["boot_emulator", "login", "hyakki"]
-    assert plan["nodes"][-1]["params"]["auto_equip"] is True
+    assert [n["type"] for n in plan["nodes"]] == ["boot_emulator", "login", "hyakki", "task_rewards"]
+    assert plan["nodes"][-2]["params"]["auto_equip"] is True
     assert "用库存补空位" in summary["details"]["event"][0]
-    assert plan["nodes"][-1]["params"]["auto_refill"] is False
-    assert plan["nodes"][-1]["params"]["runs"] == 2
+    assert plan["nodes"][-2]["params"]["auto_refill"] is False
+    assert plan["nodes"][-2]["params"]["runs"] == 2
     assert summary["ready"] and not plan["daily_mode"] and plan["after"] == "none"
     assert data == original
 
@@ -51,7 +51,7 @@ def test_merge_and_reserve(data, requested, expected):
 
 def test_expedition_only():
     plan, _ = delegation.build({"goals": ["expedition"]})
-    routes = server._daily_plan_inputs({"expedition": plan["nodes"][-1]["params"]})[4]
+    routes = server._daily_plan_inputs({"expedition": plan["nodes"][-2]["params"]})[4]
     assert [r["team_no"] for r in routes] == [2, 3, 4]
 
 
@@ -75,8 +75,8 @@ def test_worker_rechecks_and_passes_floor(monkeypatch):
 
     monkeypatch.setattr(workflow, "run_workflow", run)
     assert list(server._build_workflow("unused", params)) == ["started"]
-    assert captured[-1]["params"]["target_floor"] == 81
-    assert captured[-1]["params"]["select_floor"] is True
+    assert captured[-2]["params"]["target_floor"] == 81
+    assert captured[-2]["params"]["select_floor"] is True
     monkeypatch.setattr(delegation, "current_event", lambda: ("osaka", "week2"))
     with pytest.raises(FlowAborted):
         list(server._build_workflow("unused", params))
@@ -114,3 +114,12 @@ def test_preview_rejects_changed_plan_and_does_not_run_in_ledger(monkeypatch):
     monkeypatch.setattr(server, "_jp_mode", lambda: True)
     monkeypatch.setattr(server, "_ledger_mode", lambda: False)
     assert client.post("/api/delegation/preview", json=choices).status_code == 403
+
+
+@pytest.mark.parametrize("goals", [["daily"], ["event"], ["training"], ["expedition"], sorted(delegation.GOALS)])
+def test_reward_check_once_after_all_goals(data, goals):
+    data.extend([{"type": "task_rewards", "params": {}}, {"type": "snapshot", "params": {}}])
+    nodes = delegation.build({"goals": goals})[0]["nodes"]
+    kinds = [n["type"] for n in nodes]
+    assert kinds.count("task_rewards") == 1
+    assert kinds[kinds.index("task_rewards") + 1:] == (["snapshot"] if "daily" in goals else [])

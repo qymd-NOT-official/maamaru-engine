@@ -86,6 +86,7 @@ async function start() {
         </div>
       </div>
       <div class="total"><b>本次合计</b><div v-for="line in summary" :key="line">{{ line }}</div>
+        <div v-if="summary.length">收尾检查任务角标，有奖励再领</div>
         <button @click="refresh">刷新预览 ↻</button>
       </div>
     </div>
