@@ -34,6 +34,18 @@ from ..flow_control import FlowAborted
 _MAX_NO_PROGRESS = 3  # 连续三次未完成习合才停止；成功一次即清零
 
 
+def selection_filter_checked(image) -> bool | None:
+    """读取同源 BGR 运行帧里的红勾；截图或勾选框不明确时返回未知。"""
+    if image is None or image.shape != (720, 1280, 3):
+        return None
+    region = image[93:112, 133:151]
+    white = (region > 200).all(axis=2).sum()
+    if white < region.shape[0] * region.shape[1] / 2:
+        return None
+    red = ((region[..., 2] > 140) & (region[..., 1] < 110) & (region[..., 0] < 110)).sum()
+    return bool(red > 10)
+
+
 class SugarMixin:
     """炼糖。依赖宿主类的 navigate_to_stream、device。"""
 
@@ -417,16 +429,7 @@ class SugarMixin:
                 return None
 
     def _sugar_filter_checked(self) -> bool | None:
-        """读取同源 BGR 运行帧里的红勾；截图或勾选框不明确时返回未知。"""
-        image = self.device.screenshot()
-        if image is None or image.shape != (720, 1280, 3):
-            return None
-        region = image[93:112, 133:151]
-        white = (region > 200).all(axis=2).sum()
-        if white < region.shape[0] * region.shape[1] / 2:
-            return None
-        red = ((region[..., 2] > 140) & (region[..., 1] < 110) & (region[..., 0] < 110)).sum()
-        return bool(red > 10)
+        return selection_filter_checked(self.device.screenshot())
 
     def _sugar_ensure_filter_stream(self):
         self.device.screenshot(force=True)

@@ -9,17 +9,20 @@
   4. 选中素材 → 合成（灰的不点）→ 二次确认 → 动画不管它自己关
 
 坐标（真机校准）：
-  本体/素材列表行心 y [166,268,369,470,572,666]，行距 101
+  本体列表行心 y [166,268,369,470,572,666]，行距 101
   本体选择按钮 x≈1220；素材选择按钮 x≈1068
-  素材名字 OCR roi x[420,540] y[cy+10,cy+55]
-  保护勾选框 (140,100)，红✓检测区 x[110,135] y[85,110]
+  素材名字中心在同行选择按钮下约 35 像素，滚动后按实际位置配对
+  保护勾选框 (140,100)，红✓检测区 x[133,151] y[93,112]
   合成按钮模板区 x[1130,1275] y[560,700]；确认弹窗 确认 (785,630)
 """
 
 import time
 
+import cv2
+
 from ..device_adapter import roi_4to4, Point
-from .. import sword_db
+from .. import cn_ocr, sword_db
+from .sugar import selection_filter_checked
 from .smith import DISMANTLE_WHITELIST
 
 _ROW_CY = [166, 268, 369, 470, 572, 666]
@@ -62,39 +65,16 @@ class SynthesizeMixin:
         if not self.device.ocr("一键选择", roi_4to4(1130, 400, 1275, 470)):
             yield "[合成] 没进到素材选择界面，放弃"
             return
-        if self._protect_filter_on():
+        if selection_filter_checked(self.device.screenshot()):
             self.device.click(Point(140, 100))
             time.sleep(1.5)
-            self.device.screenshot(force=True)
 
-        # ---- 找一把白名单素材 ----
-        whitelist_ids = set()
-        for zh in DISMANTLE_WHITELIST:
-            r = sword_db.find_by_name(zh)
-            if r:
-                whitelist_ids.add(r[0])
-
-        hit = None
-        for cy in _ROW_CY:
-            tokens = self.device.ocr_all(roi_4to4(420, cy + 10, 540, cy + 55))
-            raw = max((t for t, _ in tokens), key=len, default="")
-            if len(raw) < 2:
-                continue
-            found = sword_db.find_by_name(raw)
-            if not found or found[0] not in whitelist_ids:
-                continue
-            btn = self.device.template_match(
-                "选择png.png", roi_4to4(1000, cy - 50, 1180, cy + 50), threshold=0.75)
-            if btn:
-                hit = (found[1].get("name_zh") or found[1]["name"], btn)
-                break
+        hit = yield from self._find_compose_material()
         if not hit:
-            yield "[合成] 当前页没有白名单素材，放弃（日课少一次合成）"
             return
         name, btn = hit
-        yield f"[合成] 素材选中白名单: {name}"
         if dry_run:
-            yield "[合成] （演习模式：不点合成）"
+            yield f"[合成] 找到白名单素材 {name}（演习模式，不选素材）"
             return
 
         self.device.click(btn)
@@ -102,6 +82,10 @@ class SynthesizeMixin:
 
         # ---- 点合成（灰色配不上模板，天然防呆）----
         self.device.screenshot(force=True)
+        if not self._compose_count_is(1):
+            yield "[合成] 未确认只选中一振素材，停止合成"
+            return
+        yield f"[合成] 已选白名单素材 {name}"
         go = self.device.template_match(
             "合成.png", roi_4to4(1130, 560, 1275, 700), threshold=0.7)
         if not go:
@@ -135,11 +119,68 @@ class SynthesizeMixin:
         else:
             yield "[合成] 未确认合成结果，本次停止，不再重复消耗刀剑"
 
-    def _protect_filter_on(self) -> bool:
-        """检测"显示保护中的刀剑男士"是否勾着（红✓）"""
-        img = self.device.screenshot()
-        if img is None:
-            return False
-        region = img[85:110, 110:135]  # BGR
-        red = ((region[..., 2] > 140) & (region[..., 1] < 110) & (region[..., 0] < 110)).sum()
-        return red > 10
+    def _compose_count_is(self, count):
+        tokens = cn_ocr.read_region(self.device.screenshot(), roi_4to4(1135, 275, 1260, 310))
+        text = "".join(t for t, *_ in sorted(tokens, key=lambda r: r[1]))
+        return sword_db._normalize(text) == f"{count}/30"
+
+    @staticmethod
+    def _compose_untrained(frame, cy):
+        # 同名未锁刀也可能已练过。等级、乱舞分行放大，避免把两行连读成一个数。
+        for y in (cy - 27, cy - 6):
+            cell = cv2.resize(frame[y-10:y+10, 710:797], None, fx=3, fy=3)
+            tokens = cn_ocr.read_region(cell, roi_4to4(0, 0, 261, 60))
+            if "".join(t for t, *_ in sorted(tokens, key=lambda r: r[1])) != "1级":
+                return False
+        return True
+
+    def _compose_candidate(self, frame, names):
+        rows = cn_ocr.read_region(frame, roi_4to4(430, 125, 650, 685), min_score=0.9)
+        for raw, _, y, _ in sorted(rows, key=lambda row: row[2]):
+            name = sword_db._normalize(raw)
+            if name not in names or not 190 <= y <= 670:
+                continue
+            cy = y - 35
+            btn = self.device.template_match(
+                "选择png.png", roi_4to4(1000, cy - 45, 1120, cy + 45), threshold=0.75)
+            if btn and abs(btn.y - cy) <= 7 and self._compose_untrained(frame, btn.y):
+                return name, btn
+        return None
+
+    def _find_compose_material(self):
+        allowed = self.config.get("dismantle", {}).get("whitelist", DISMANTLE_WHITELIST)
+        names = {sword_db._normalize(n) for n in allowed if n}
+        if not names:
+            yield "[合成] 素材白名单为空，放弃合成"
+            return
+        previous = None
+        for page in range(1, 201):
+            frame = self.device.screenshot(force=True)
+            if selection_filter_checked(frame) is not False or not self._compose_count_is(0):
+                yield "[合成] 未确认已隐藏保护刀且未选素材，停止合成"
+                return
+            hit = self._compose_candidate(frame, names)
+            if hit:
+                time.sleep(0.3)
+                frame = self.device.screenshot(force=True)
+                if selection_filter_checked(frame) is False and self._compose_count_is(0):
+                    second = self._compose_candidate(frame, names)
+                    if second and second[0] == hit[0] and abs(second[1].y - hit[1].y) <= 5:
+                        return second
+                yield "[合成] 素材复核失败，停止合成"
+                return
+            # 滚动条亮色滑块。没有滚动条时列表只有一屏。
+            thumb = (frame[127:683, 1111:1116].mean(axis=(1, 2)) > 205).nonzero()[0]
+            if not len(thumb) or thumb[-1] >= 552:
+                yield "[合成] 素材列表已到底，没找到可选的白名单素材，放弃合成"
+                return
+            if previous is not None and thumb[0] <= previous:
+                yield "[合成] 素材列表未向下移动，停止合成"
+                return
+            previous = thumb[0]
+            yield f"[合成] 第 {page} 屏没有合适素材，继续往下找"
+            if not self.device.swipe(700, 560, 700, 300, 850):
+                yield "[合成] 素材翻页失败，停止合成"
+                return
+            time.sleep(2.0)
+        yield "[合成] 素材翻页达到上限，停止合成"

@@ -86,11 +86,14 @@ def test_compose_return_page_alone_never_overrides_game_result(monkeypatch, outc
     host.device = Mock(adb_address=None)
     host.device.template_match.return_value = Point(1200, 166)
     host.device.ocr.return_value = Point(500, 130)
-    host.device.ocr_all.return_value = [("乱藤四郎", Point(440, 180))]
-    host._protect_filter_on = lambda: False
+    def material():
+        yield from ()
+        return "乱藤四郎", Point(1068, 166)
+    host._find_compose_material = material
+    host._compose_count_is = lambda n: n == 1
+    monkeypatch.setattr(module, "selection_filter_checked", lambda _: False)
     host.current_location = "强化"
     host.navigate_to_stream = lambda _: iter(())
-    monkeypatch.setattr(module.sword_db, "find_by_name", lambda _: (1, {"name": "乱藤四郎"}))
     monkeypatch.setattr(module.time, "sleep", lambda _: None)
     monkeypatch.setattr(gs, "confirm_operation", lambda *_: outcome)
     messages = list(host.synthesize_stream())

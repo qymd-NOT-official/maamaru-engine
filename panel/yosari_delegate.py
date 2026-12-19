@@ -30,7 +30,7 @@ def blocked(body, team, settings, blacklist):
         if injury and injury_reaches_threshold(injury, settings.get("repair_threshold", "light")):
             if injury == "重伤" or settings.get("repair_on_injury") == "stop" or (
                     name and name.removesuffix("·极") in blacklist):
-                return f"{name}{injury}，达到停止条件"
+                return f"{name}{injury}，原队不宜出阵"
     return None
 
 

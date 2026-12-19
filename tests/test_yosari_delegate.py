@@ -87,10 +87,12 @@ def test_replacement_respects_ownership_and_only_changes_bench_slots(monkeypatch
 def test_fallback_cannot_buy_rotate_or_repair(monkeypatch):
     def fresh(*args):
         yield from ()
-        return body()
+        return state
     monkeypatch.setattr(aa, "_pending", lambda: None)
     monkeypatch.setattr(auto, "fresh_body_stream", fresh)
-    monkeypatch.setattr(auto, "blocked", lambda *a: "中伤")
+    state = body()
+    state["sword"]["1"]["hp"] = 15
+    monkeypatch.setattr(auto.youzu_log, "_sword_name", lambda *args: "鹤丸国永·极")
     monkeypatch.setattr(auto, "choose", lambda *a: {"team": 4, "reason": "替补"})
     monkeypatch.setattr(auto.training_history, "recent", lambda: [])
     monkeypatch.setattr(auto.sword_archive, "get_sword_archive", lambda: {})
@@ -99,7 +101,9 @@ def test_fallback_cannot_buy_rotate_or_repair(monkeypatch):
                         call(script, a, settings, path))
     settings = dict(team_no=2, map_no=4, runs=2, auto_equip=True, rotate_captain=True,
                     auto_refill=True, repair_on_injury="repair_stop")
-    result = list(auto.run(SimpleNamespace(config={}), "", settings, lambda a,p,s: iter([s])))[-1]
+    host = SimpleNamespace(config={"repair": {"blacklist": ["鹤丸国永"]}})
+    notice, result = list(auto.run(host, "", settings, lambda a,p,s: iter([s])))
+    assert "中伤" in notice and not workflow._is_fail(notice)
     assert result["team_no"] == 4 and result["runs"] == 2
     assert not result["auto_equip"] and not result["rotate_captain"] and not result["auto_refill"]
     assert result["repair_on_injury"] == "stop"
