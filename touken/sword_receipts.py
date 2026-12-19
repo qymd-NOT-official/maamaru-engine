@@ -158,9 +158,11 @@ def _hyakki_rounds(events):
     from .event_points import _parse_server_time
     from .game_state import successful_body
 
-    period = started = battle = None
+    login = period = started = battle = None
     for event in events:
         ep = event.get("endpoint") or ""
+        if ep == "/login/start":
+            login = _event_epoch(event) if successful_body(event) else None
         if ep in ("/home", "/login/start", "/sally"):
             period = started = battle = None
             body = successful_body(event) or {}
@@ -193,7 +195,8 @@ def _hyakki_rounds(events):
             battle = ts if isinstance(body.get("result"), dict) and body["result"] else None
         else:
             if started and battle and started <= battle <= ts:
-                yield ts, dict(event_id=eid, period_start=start, period_end=end, started=started)
+                yield ts, dict(event_id=eid, period_start=start, period_end=end, started=started,
+                               login_at=login)
             started = battle = None
 
 

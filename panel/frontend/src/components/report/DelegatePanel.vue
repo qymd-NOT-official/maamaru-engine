@@ -9,7 +9,7 @@ const host = inject<{
 const names = { daily: '日课', event: '活动', training: '练级', expedition: '远征' }
 type Goal = keyof typeof names
 const focus = ref<Goal>('daily')
-const choices = reactive({ goals: ['daily', 'expedition'] as Goal[], eventRuns: 6, loops: 1, yosariTeam: null as number | null, team: 3, chapter: 1, map: 4, floor: 1 })
+const choices = reactive({ goals: ['daily', 'expedition'] as Goal[], eventMode: 'extra', eventRuns: 6, loops: 1, yosariTeam: null as number | null, team: 3, chapter: 1, map: 4, floor: 1 })
 const plan = ref<Awaited<ReturnType<typeof api.delegatePreview>>>()
 const busy = ref(false)
 const loading = ref(false)
@@ -78,7 +78,7 @@ async function start() {
     <section v-if="!notice && plan?.progress?.length" class="progress-today">
       <div>
         <b>今日进度</b>　<button :disabled="loading" @click="refresh">刷新</button>
-        <small>北京时间 4 点换日 · 本次不扣已打次数</small>
+        <small>北京时间 4 点换日 · {{ plan.todayTarget ? '仅活动抵扣已确认次数' : '本次不扣已打次数' }}</small>
       </div>
       <div v-for="item in plan.progress" :key="item.label">
         <b>{{ item.label }}</b> · 每日目标 {{ item.target }} 次
@@ -111,7 +111,7 @@ async function start() {
         <small>{{ selected ? '已选' : '未选' }}</small>
         <button :disabled="busy" @click="choices.goals = [focus]">只做{{ names[focus] }} ›</button>
       </div>
-      <p v-if="focus === 'daily'">沿用日课里的杂务、名单和消耗设置。异去跑 3 次，有适配活动时再跑 6 次。</p>
+      <p v-if="focus === 'daily'">沿用日课里的杂务、名单和消耗设置。异去跑 3 次，{{ plan?.todayTarget ? '活动计入今天合计。' : '有适配活动时安排 6 次，与活动目标合并。' }}</p>
       <label v-if="focus === 'daily' && selected">本次异去
         <select v-model="choices.yosariTeam" class="team">
           <option :value="null">优先原队</option>
@@ -120,9 +120,16 @@ async function start() {
       </label>
       <template v-if="focus === 'event'">
         <p>{{ plan?.eventName || '没有确认到唯一开放的适配活动。可取消活动勾选，其他安排照常。' }}</p>
-        <label>本次活动目标 <input v-model.number="choices.eventRuns" type="number" min="1" max="99" /> 次</label>
+        <label v-if="plan?.canTotal || choices.eventMode === 'today'">活动目标
+          <select v-model="choices.eventMode" class="team" aria-label="活动次数计算方式">
+            <option value="extra">本次再打</option>
+            <option value="today" :disabled="!plan?.canTotal">今天合计</option>
+          </select>
+        </label>
+        <label>{{ plan?.canTotal ? '' : '本次再打' }} <input v-model.number="choices.eventRuns" aria-label="活动次数" type="number" min="1" max="99" /> 次</label>
         <label v-if="plan?.osaka">大阪城地下 <input v-model.number="choices.floor" type="number" min="1" max="99" /> 层</label>
-        <p>包含日课的 6 次，合并取较大值。沿用玩法设置，不自动买票。</p>
+        <p v-if="choices.eventMode === 'today'">只扣本次登录能确认的整圈。漏记时可能多打，最多打「本次合计」所列次数。</p>
+        <p v-if="choices.goals.includes('daily')">日课的 6 次已包含在内，两项目标取较大值。</p>
       </template>
       <template v-if="focus === 'training'">
         <p>用当前部队刷合战场，伤势和疲劳按合战场设置处理。</p>

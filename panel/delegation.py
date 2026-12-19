@@ -1,7 +1,7 @@
 """Compile a one-off CN commission without editing workflows or schedules."""
 import time
 
-from . import scheduled_gameplay, scheduler, workflow, workflow_preflight
+from . import daily_progress, scheduled_gameplay, scheduler, workflow, workflow_preflight
 from .day_conductor import _digest
 from .task_parameters import expedition_routes, expedition_snapshot
 
@@ -93,6 +93,33 @@ def build(options):
     event = current_event()
     count = max(6 if daily else 0, number("eventRuns", 6) if "event" in goals else 0)
     event_name = workflow.NODE_REGISTRY[event[0]]["label"] if event else ""
+    mode = options.get("eventMode", "extra") if "event" in goals else "extra"
+    if mode not in ("today", "extra"):
+        raise ValueError("请选择活动次数的计算方式")
+    can_total = bool(event and event[0] == "hyakki")
+    total = mode == "today"
+    target = count if total else None
+    scope = None
+    blocked = False
+    if total and not can_total:
+        blocked = True
+        count = 0
+        warnings.append("当前活动暂不支持今天合计，请改选本次再打。")
+    progress_nodes = list(battles)
+    if can_total and count:
+        progress_nodes.append({"type": "hyakki", "params": {}})
+    if total and can_total:
+        progress, scope = daily_progress.snapshot(progress_nodes, target=target, event_key=event[1])
+        remaining = progress[-1]["remainingMax"]
+        count = remaining or 0
+        if remaining is None:
+            warnings.append("无法核对本丸今天的百鬼进度，已略过活动。可选「本次再打」指定次数。")
+            details["event"].append(f"{event_name} · 今日进度未确认，暂不出阵")
+            blocked = set(goals) == {"event"}
+        elif remaining == 0:
+            details["event"].append(f"{event_name} · 今天已达标，只检查任务奖励")
+    else:
+        progress = daily_progress.preview(progress_nodes)
     if event and count:
         kind = event[0]
         params = scheduled_gameplay.merged_params(kind, saved.get(kind, {}))
@@ -143,10 +170,11 @@ def build(options):
     plan.extend(finish)
     preset = {"id": ID, "name": "本次委托", "nodes": workflow.normalize_nodes(plan),
               "daily_mode": daily, "after": "none"}
-    signature = _digest([preset, identities, event if count else None])
+    signature = _digest([preset, identities, event if count or total else None, target, scope])
     return preset, dict(signature=signature, details=details, warnings=warnings,
+                        progress=progress, canTotal=can_total, todayTarget=target,
                         eventName=event_name, osaka=bool(event and event[0] == "osaka"),
-                        ready=bool(goals) and ("event" not in goals or bool(event)))
+                        ready=not blocked and bool(goals) and ("event" not in goals or bool(event)))
 
 
 def verified(params):

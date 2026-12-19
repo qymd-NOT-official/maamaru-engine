@@ -1,4 +1,4 @@
-"""国服本次委托的只读参考。整圈记录只能证明下限，不参与执行。"""
+"""国服本次委托的本地进度。整圈记录只能证明下限。"""
 from contextlib import closing
 from datetime import datetime
 import json
@@ -9,19 +9,18 @@ from touken.advisor import _next_game_day_reset, _TZ
 from touken.runtime_paths import LOG_DIR
 
 
-def _records(path, start, now):
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=.05)) as db:
-        rows = db.execute(
-            "SELECT ts, event_type, payload FROM events WHERE ts BETWEEN ? AND ? "
-            "AND event_type IN ('training.yosari','sortie.completed',"
-            "'hyakki.settled','hyakki.round_completed')", (start, now))
-        for ts, kind, raw in rows:
-            try:
-                p = json.loads(raw)
-            except (ValueError, TypeError):
-                continue
-            if isinstance(p, dict):
-                yield ts, kind, p
+def _records(db, start, now):
+    rows = db.execute(
+        "SELECT ts, event_type, payload FROM events WHERE ts BETWEEN ? AND ? "
+        "AND event_type IN ('training.yosari','sortie.completed',"
+        "'hyakki.settled','hyakki.round_completed')", (start, now))
+    for ts, kind, raw in rows:
+        try:
+            p = json.loads(raw)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(p, dict):
+            yield ts, kind, p
 
 
 def _progress(label, target, synced, scripted, reason, start):
@@ -47,18 +46,29 @@ def _progress(label, target, synced, scripted, reason, start):
 
 
 def preview(nodes, *, now=None, path=None):
+    return snapshot(nodes, now=now, path=path)[0]
+
+
+def snapshot(nodes, *, now=None, path=None, target=None, event_key=None):
     from . import delegation, scheduled_gameplay
     now = time.time() if now is None else now
     start = _next_game_day_reset(now) - 86400
     selected = {n["type"]: n["params"] for n in nodes}
     if not {"yosari", "hyakki"}.intersection(selected):
-        return []
+        return [], None
     window = None
     if "hyakki" in selected:
         window = scheduled_gameplay.event_window("hyakki", *delegation._event_sources(), now)
     reason = "未见今日整圈结算"
+    login = None
     try:
-        rows = list(_records(path or LOG_DIR / "telemetry.db", start - 90, now))
+        path = path or LOG_DIR / "telemetry.db"
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=.05)) as db:
+            db.execute("BEGIN")
+            rows = list(_records(db, start - 90, now))
+            if target is not None and window and window.get("event_key") == event_key and window.get("end_at"):
+                login = db.execute("SELECT max(ts) FROM events WHERE event_type = "
+                                   "'secretary.observed' AND ts <= ?", (now,)).fetchone()[0]
     except sqlite3.Error:
         rows, reason = [], "暂时读不到本地记录"
 
@@ -79,6 +89,15 @@ def preview(nodes, *, now=None, path=None):
         result.append(_progress("异去 " + node, 3, synced, scripted, reason, start))
     if "hyakki" in selected:
         synced, scripted = {}, {}
+        if target is not None:
+            # 同一台机器可能切换本丸。只认最近一次登录内有完整关联的结算，
+            # 不用近侍名字判断身份，也不保存账号。普通预览仍可参考旧账。
+            rows = [(ts, kind, p) for ts, kind, p in rows
+                    if login and kind == "hyakki.settled" and p.get("login_at") == login
+                    and isinstance(p.get("started"), (int, float)) and p["started"] >= login]
+            reason = "本次登录尚无可核对的整圈记录"
+        else:
+            target = 6
         if window:
             for ts, kind, p in rows:
                 if ts < window["start_at"]:
@@ -90,6 +109,6 @@ def preview(nodes, *, now=None, path=None):
                     synced[p["started"]] = ts
                 elif kind == "hyakki.round_completed" and p.get("route"):
                     scripted[ts] = ts
-        result.append(_progress("百鬼夜行", 6, synced, scripted,
+        result.append(_progress("百鬼夜行", target, synced, scripted,
                                 reason if window else "活动期次未确认", start))
-    return result
+    return result, (start, login)
