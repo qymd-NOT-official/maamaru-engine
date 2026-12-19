@@ -127,6 +127,8 @@ class SynthesizeMixin:
                 break
         outcome = confirm_operation(self.device, boundary, "compose")
         if outcome is True:
+            if hasattr(self, "record_event"):
+                self.record_event("synthesize.completed", confirmed=True)
             yield f"[合成] 合成完成: {name} 已喂"
         elif outcome is False:
             yield "[合成] 游戏拒绝本次合成，本次停止"

@@ -37,4 +37,10 @@ class SigninMixin:
         except FlowError as exc:
             yield f"[签到] ✗ 官方签到流程校验翻车: {exc}"
             return
-        yield from run_flow(self, plan)
+        # 只有看到领取后的道具详情才算确认，按钮消失也可能是识别失败。
+        reward = next((step["params"]["text"] for step in plan["steps"]
+                       if step["id"] == "reward-note" and step["type"] == "note"), None)
+        for message in run_flow(self, plan):
+            if reward and message == reward and hasattr(self, "record_event"):
+                self.record_event("signin.claimed", evidence="reward_detail")
+            yield message

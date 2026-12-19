@@ -2713,7 +2713,7 @@ async def api_scripts(server: str = ""):
 
 @app.post("/api/delegation/preview")
 def api_delegation_preview(options: dict):
-    from . import delegation, workflow_preflight
+    from . import daily_chores, delegation, workflow_preflight
     _game_server("cn")
     if _ledger_mode():
         raise HTTPException(403, "纯净账房模式不支持委托")
@@ -2721,6 +2721,8 @@ def api_delegation_preview(options: dict):
         preset, summary = delegation.build(options)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    chores = [n for n in preset["nodes"] if n["type"] in delegation.CHORES]
+    summary["choreNotes"] = daily_chores.preview(chores, _CFG_DATA) if chores else []
     summary["warnings"].extend(line.removeprefix("[开工检查] ") for line in
                                workflow_preflight.preview(preset["nodes"], _CFG_DATA)
                                if "本地核对用时" not in line and line.startswith("[开工检查]"))

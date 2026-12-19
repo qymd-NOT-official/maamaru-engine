@@ -139,8 +139,12 @@ async function start() {
         <label>刷 <input v-model.number="choices.loops" type="number" min="1" max="99" /> 圈</label>
       </template>
       <p v-if="focus === 'expedition'">开工先收一次归来奖励。只派常用安排中已启用的队伍，避开演练、出阵和自动排班占用的队伍。</p>
+      <small v-if="selected && focus === 'daily' && plan?.choreNotes?.length" class="chore-hint">今日杂务记录仅供参考。已做过的锻刀、合成仍可能重复执行。</small>
       <ol v-if="selected && plan">
-        <li v-for="(line, index) in plan.details[focus]" :key="index">{{ line }}</li>
+        <li v-for="(line, index) in plan.details[focus]" :key="index">
+          {{ line }}
+          <small v-if="focus === 'daily' && plan.choreNotes?.[index]">{{ plan.choreNotes[index] }}</small>
+        </li>
       </ol>
       <p v-else-if="!selected">勾选「{{ names[focus] }}」即可加入本次委托。</p>
       <div v-if="plan?.details.event.length && focus === 'daily'">{{ plan.details.event[0] }} · 不买票</div>
@@ -181,6 +185,8 @@ async function start() {
 .main-plan ol { display:grid; grid-template-columns:repeat(auto-fit,minmax(205px,1fr)); gap:0 20px; padding:0; list-style:none; counter-reset:step }
 .main-plan li { padding:10px 0; border-bottom:1px solid #dee6d9; counter-increment:step; font-weight:600 }
 .main-plan li::before { content:counter(step,decimal-leading-zero); margin-right:12px; color:#78927c; font:13px monospace }
+.main-plan li small { margin-left:28px }
+.main-plan .chore-hint { margin:8px 0; color:#825126 }
 .main-plan label { display:inline-block; margin:8px 14px 8px 0 }
 .main-plan input,.main-plan select { font:inherit; color:inherit; background:white; width:62px; padding:5px; border:1px solid #bdcdb8; border-radius:6px }
 .main-plan .note,.warn:not(:empty) { padding:12px; background:#f5f6ed; border-radius:9px; margin:12px 0 0; font-size:13px }

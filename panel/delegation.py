@@ -1,7 +1,7 @@
 """Compile a one-off CN commission without editing workflows or schedules."""
 import time
 
-from . import daily_progress, scheduled_gameplay, scheduler, workflow, workflow_preflight
+from . import daily_chores, daily_progress, scheduled_gameplay, scheduler, workflow, workflow_preflight
 from .day_conductor import _digest
 from .task_parameters import expedition_routes, expedition_snapshot
 
@@ -71,7 +71,8 @@ def build(options):
         if kind == "practice":
             label += " · " + reserve(params, 2)
         if kind == "forge":
-            label += f" · {params.get('times', 3)} 次"
+            target = daily_chores.forge_target(params)
+            label += f" · 本次 {target} 振" if target else " · 请检查次数"
         details["daily"].append(label)
     if daily:
         y = next((n["params"] for n in nodes if n["type"] == "yosari"), None)

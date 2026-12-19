@@ -18,6 +18,8 @@ _KIWAME_DEPART_FIELDS = ("serial_id", "sword_serial_id")
 
 def _receipt_identity(event_type, payload):
     """去重键里的身份段：每种事件只取自己的事实字段，取不到就是 None。"""
+    if event_type == "daily.observed":
+        return [payload.get("action"), payload.get("finished_at")]
     if event_type == "training.yosari":
         return [payload.get("node"), payload.get("team"), payload.get("started")]
     if event_type == "hyakki.settled":
@@ -140,6 +142,10 @@ def build_receipts(events):
     link_receipt_serials(receipts, swords)
     from .expedition_receipts import build_expedition_receipts
     from .training_history import observations
+    for ts, endpoint, detail in _daily_actions(events):
+        kind = "daily.observed"
+        detail.update(endpoint=endpoint, receipt_key=_receipt_key(ts, endpoint, detail, kind))
+        receipts.append(dict(ts=ts, event_type=kind, payload=detail))
     for ts, detail in _hyakki_rounds(events):
         kind = "hyakki.settled"
         endpoint = "/sally/eventreturn"
@@ -151,6 +157,45 @@ def build_receipts(events):
         detail.update(endpoint=endpoint, receipt_key=_receipt_key(ts, endpoint, detail, kind))
         receipts.append(dict(ts=ts, event_type=kind, payload=detail))
     return receipts + build_inbox_receipts(events, swords) + build_expedition_receipts(events)
+
+
+def _daily_actions(events):
+    """复用操作确认规则，手动完成也记一份。只保存结果，不保存请求或对手信息。"""
+    from .game_state import duty_state, operation_result, practice_rank, successful_body
+
+    operations = {"/composition/compose": "compose", "/sword/dismantle_many": "dismantle"}
+    pending = {}
+    for event in events:
+        ep = event.get("endpoint")
+        if ep == "/login/start":
+            pending.clear()
+        if ep in operations and event.get("direction") == "C->S":
+            pending.setdefault(ep, []).append(event)
+            continue
+        if event.get("direction") != "S->C" or ep not in (
+                *operations, "/battle/practicebattle", "/home", "/duty", "/duty/start", "/duty/complete"):
+            continue
+        requests = pending.pop(ep, [])
+        body = successful_body(event)
+        ts = _event_epoch(event)
+        if not body or not ts:
+            continue
+        if ep in operations:
+            if len(requests) != 1 or not isinstance(requests[0].get("payload"), dict):
+                continue
+            boundary = {"request_snapshot": True, "requests": set()}
+            if operation_result([requests[0], event], boundary, operations[ep]) is True:
+                yield ts, ep, dict(action="synthesize" if operations[ep] == "compose" else "dismantle")
+        elif ep == "/battle/practicebattle":
+            result = body.get("result")
+            if isinstance(result, dict) and practice_rank(result.get("rank")) == "win":
+                yield ts, ep, dict(action="practice")
+        elif ep == "/duty/complete":
+            yield ts, ep, dict(action="naihanka", finished_at=None)
+        else:
+            duty = duty_state([event], now=ts)
+            if duty:
+                yield ts, ep, dict(action="naihanka", finished_at=duty["finished_at"])
 
 
 def _hyakki_rounds(events):
@@ -273,7 +318,7 @@ def write_receipts(store, receipts):
             "SELECT id, ts, run_id, script, event_type, payload FROM events "
             "WHERE ts BETWEEN ? AND ? AND event_type IN "
             "('forge.collected', 'sword.obtained', 'sword.drop_unrecognized', 'sword.inbox_received', 'expedition.settled', "
-            "'battle.completed', 'training.yosari', 'hyakki.settled', 'forge.started', 'secretary.observed', 'kiwame.returned', 'kiwame.departed', 'activity.calendar')",
+            "'battle.completed', 'training.yosari', 'hyakki.settled', 'daily.observed', 'forge.started', 'secretary.observed', 'kiwame.returned', 'kiwame.departed', 'activity.calendar')",
             (min(r["ts"] for r in receipts) - 90,
              max(r["ts"] for r in receipts) + 90)).fetchall()
         existing = [dict(zip(("id", "ts", "run_id", "script", "event_type", "payload"), row))

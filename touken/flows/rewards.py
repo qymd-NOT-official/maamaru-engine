@@ -108,6 +108,8 @@ class RewardsMixin(CnTaskRewardsViewMixin, TaskRewardsLoopMixin):
         # 旧“售罄.png”是很小的灰底白字图，0.5 阈值在商品图片和边框上也会
         # 误命中。售罄属于文字状态，只接受按钮条内 OCR 的明确结果。
         if self.device.ocr("售罄", claim_roi, match_mode="contains"):
+            if hasattr(self, "record_event"):
+                self.record_event("free_gift.claimed", evidence="sold_out")
             yield "[SHOP] 今日暖心礼包已售罄，说明此前已经领取，跳过"
             return
 
@@ -227,5 +229,7 @@ class RewardsMixin(CnTaskRewardsViewMixin, TaskRewardsLoopMixin):
                 else:
                     break
 
+        if hasattr(self, "record_event"):
+            self.record_event("free_gift.claimed", evidence="purchase")
         yield "[SHOP] 领取成功！"
         return

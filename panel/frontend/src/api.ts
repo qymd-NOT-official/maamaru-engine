@@ -44,6 +44,7 @@ export const api = {
   delegatePreview: (options: ScriptParams) => request<{
     ready: boolean; signature: string; eventName: string; osaka: boolean
     canTotal: boolean; todayTarget: number | null
+    choreNotes: string[]
     progress: Array<{
       label: string; target: number; confirmed: number | null; remainingMax: number | null
       basis: string; last: string | null

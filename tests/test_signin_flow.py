@@ -87,6 +87,8 @@ class SigninAgent(NavigationMixin, SigninMixin):
 def run_signin(plan):
     device = ScriptedMaa(plan)
     agent = SigninAgent(device)
+    agent.receipts = []
+    agent.record_event = lambda kind, **p: agent.receipts.append((kind, p))
     with patch("touken.flow_engine._sleep"):
         messages = list(agent.signin_stream())
     return device.calls, messages, agent
@@ -110,6 +112,7 @@ class SigninFlowParityTests(unittest.TestCase):
             ("click", 1195, 30),                        # :80 关公告
         ])
         self.assertTrue(any("奖励到手" in m for m in messages))
+        self.assertEqual(agent.receipts, [("signin.claimed", {"evidence": "reward_detail"})])
         self.assertIsNone(agent.current_location)       # :84 位置副作用
         # 正常签到路径：收工播报是通用文案，绝不误播「没公告」
         self.assertTrue(any("签到收工" in m for m in messages))
@@ -118,6 +121,7 @@ class SigninFlowParityTests(unittest.TestCase):
     def test_grey_button_already_signed(self):
         # 旧代码路径：按钮灰 → 道具详情没认到 → 跳过 X → 仍点穿公告 + _close_all
         calls, messages, _agent = run_signin([ANNOUNCE, CLAIM, None])
+        self.assertEqual(_agent.receipts, [])
         self.assertEqual(calls, OPEN_MENU_CALLS + [
             ("screenshot", True),
             ("ocr", "公告", (1100, 100, 180, 580)),
