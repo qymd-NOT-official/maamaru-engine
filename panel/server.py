@@ -2291,6 +2291,7 @@ def _build_workflow(config_path, params):
             plan.insert(1, {"type": "login", "params": {}})
     completed = yield from _workflow.run_workflow(
         config_path, plan, make_agent=_make_agent,
+        delegation_limits=params.get("limits") if preset_id == delegation.ID else None,
         report_partial=preset_id == delegation.ID,
         after=preset.get("after", "none"),
         daily_mode=preset.get("daily_mode", False),
@@ -2742,7 +2743,9 @@ async def api_run_script(request: Request, server: str = ""):
     game_server = _game_server(server)
     from . import delegation
     if script_name == "workflow" and params.get("workflow_id") == delegation.ID:
-        params = {k: params.get(k) for k in ("workflow_id", "choices", "signature")}
+        params = {k: params.get(k) for k in ("workflow_id", "choices", "signature", "limits")}
+        if not isinstance(params["limits"], dict):
+            raise HTTPException(409, "请刷新委托预览再开工")
         try:
             delegation.verified(params)
         except ValueError as exc:

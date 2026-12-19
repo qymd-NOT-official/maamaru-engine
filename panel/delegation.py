@@ -1,7 +1,7 @@
 """Compile a one-off CN commission without editing workflows or schedules."""
 import time
 
-from . import daily_chores, daily_progress, scheduled_gameplay, scheduler, workflow, workflow_preflight
+from . import daily_chores, daily_progress, delegation_limits, scheduled_gameplay, scheduler, workflow, workflow_preflight
 from .day_conductor import _digest
 from .task_parameters import expedition_routes, expedition_snapshot
 
@@ -31,7 +31,7 @@ def current_event():
     return opened[0] if len(opened) == 1 else None
 
 
-def build(options):
+def build(options, *, approved=None):
     from .server import _load_panel_settings, _resolve_team
     if not isinstance(options, dict):
         raise ValueError("请重新选择委托")
@@ -72,7 +72,7 @@ def build(options):
             label += " · " + reserve(params, 2)
         if kind == "forge":
             target = daily_chores.forge_target(params)
-            label += f" · 本次 {target} 振" if target else " · 请检查次数"
+            label += f" · 今日目标 {target} 振" if target else " · 请检查次数"
         details["daily"].append(label)
     if daily:
         y = next((n["params"] for n in nodes if n["type"] == "yosari"), None)
@@ -89,9 +89,17 @@ def build(options):
         elif not str(y.get("team_no", "")).startswith("preset:") and str(y.get("map_no")) in ("3", "4"):
             y["delegate_fallback"] = True
         battles.append({"type": "yosari", "params": y})
-        details["daily"].insert(len(chores), f"异去 1-{y.get('map_no', 1)} · {reserve(y)} · 3 次")
+        details["daily"].insert(len(chores), f"异去 1-{y.get('map_no', 1)} · {reserve(y)} · 今日目标 3 次")
 
-    event = current_event()
+    if approved is not None and not isinstance(approved, dict):
+        raise ValueError("请刷新委托预览")
+    event = current_event() if approved is None else approved.get("event")
+    if event is not None:
+        if (not isinstance(event, (tuple, list)) or len(event) != 2
+                or event[0] not in ("osaka", "hyakki", "edocastle", "raid", "hanafuda")
+                or not isinstance(event[1], str)):
+            raise ValueError("活动信息无效，请刷新预览")
+        event = tuple(event)
     count = max(6 if daily else 0, number("eventRuns", 6) if "event" in goals else 0)
     event_name = workflow.NODE_REGISTRY[event[0]]["label"] if event else ""
     mode = options.get("eventMode", "extra") if "event" in goals else "extra"
@@ -109,7 +117,14 @@ def build(options):
     progress_nodes = list(battles)
     if can_total and count:
         progress_nodes.append({"type": "hyakki", "params": {}})
-    if total and can_total:
+    if approved is not None:
+        progress = []
+        if total and can_total:
+            cap = approved.get("eventRuns")
+            if type(cap) is not int or not 0 <= cap <= count:
+                raise ValueError("活动次数已变化，请刷新预览")
+            count = cap
+    elif total and can_total:
         progress, scope = daily_progress.snapshot(progress_nodes, target=target, event_key=event[1])
         remaining = progress[-1]["remainingMax"]
         count = remaining or 0
@@ -134,7 +149,11 @@ def build(options):
         battles.append({"type": kind, "params": params})
         if kind == "hyakki":
             team += " · 用库存补空位"
-        details["event"].append(f"{event_name} · {team} · 最多 {count} 次")
+        estimate = count
+        if can_total and daily and not total and progress:
+            estimate = max(progress[-1]["remainingMax"] if progress[-1]["remainingMax"] is not None else 6,
+                           number("eventRuns", 6) if "event" in goals else 0)
+        details["event"].append(f"{event_name} · {team} · 最多 {estimate} 次")
     elif count:
         warnings.append("暂时无法确认唯一可跑的活动。" +
                         ("请先取消活动勾选。" if "event" in goals else "日课会略过活动。"))
@@ -153,8 +172,8 @@ def build(options):
         details["expedition"].append("收取归来奖励")
         for route in routes:
             if route.get("formation_id"):
-                target, formation, error = _resolve_team({"team_no": "preset:" + route["formation_id"]})
-                if error or target != route["team_no"]:
+                route_team, formation, error = _resolve_team({"team_no": "preset:" + route["formation_id"]})
+                if error or route_team != route["team_no"]:
                     raise ValueError(error or "远征预设的目标部队已变化，请检查常用安排")
                 identities.append(formation)
             details["expedition"].append(f"部队{route['team_no']} · {route['map_name']}" +
@@ -171,15 +190,27 @@ def build(options):
     plan.extend(finish)
     preset = {"id": ID, "name": "本次委托", "nodes": workflow.normalize_nodes(plan),
               "daily_mode": daily, "after": "none"}
-    signature = _digest([preset, identities, event if count or total else None, target, scope])
+    limits = approved
+    if limits is None:
+        recorded = daily_chores.recorded() if daily else {}
+        if daily:
+            recorded["yosari"] = progress[0]["confirmed"] or 0
+        if can_total and (total or daily):
+            recorded["hyakki"] = progress[-1]["confirmed"] or 0
+        limits = dict(day=delegation_limits.day_start(time.time()), recorded=recorded,
+                      event=list(event) if event and (count or total) else None,
+                      eventRuns=count, login=int(scope[1]) if scope and scope[1] else None,
+                      extra=number("eventRuns", 6) if not total and "event" in goals else 0,
+                      target=target if total else (6 if daily and can_total else None))
+    signature = _digest([preset, identities, options, limits])
     return preset, dict(signature=signature, details=details, warnings=warnings,
-                        progress=progress, canTotal=can_total, todayTarget=target,
+                        progress=progress, canTotal=can_total, todayTarget=target, limits=limits,
                         eventName=event_name, osaka=bool(event and event[0] == "osaka"),
                         ready=not blocked and bool(goals) and ("event" not in goals or bool(event)))
 
 
 def verified(params):
-    preset, summary = build(params.get("choices"))
+    preset, summary = build(params.get("choices"), approved=params.get("limits"))
     if not summary["ready"] or params.get("signature") != summary["signature"]:
         raise ValueError("委托内容有变化，请刷新预览再委托")
     return preset

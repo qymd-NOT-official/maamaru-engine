@@ -91,6 +91,11 @@ def test_today_merges_once_and_rechecks_before_start(tmp_path, monkeypatch):
     assert delegation.verified(params) == plan
     assert delegation.build(dict(choices, eventRuns=2))[1]["progress"][-1]["remainingMax"] == 2
     add_round(410)
+    # 新版预览携带原上限，交给执行时逐块缩减；无上限的旧请求仍需刷新。
+    approved = dict(params, limits=summary["limits"])
+    assert delegation.verified(approved) == plan
+    with pytest.raises(ValueError):
+        delegation.verified(dict(approved, limits=dict(approved["limits"], eventRuns=9)))
     with pytest.raises(ValueError, match="刷新"):
         delegation.verified(params)
     assert delegation.build(choices)[1]["progress"][-1]["remainingMax"] == 7
@@ -165,7 +170,8 @@ def test_preview_rejects_changed_plan_and_does_not_run_in_ledger(monkeypatch):
     preview = client.post("/api/delegation/preview", json=choices).json()
     choices["eventRuns"] = 10
     response = client.post("/api/scripts/run", json={"script": "workflow", "params": {
-        "workflow_id": delegation.ID, "signature": preview["signature"], "choices": choices}})
+        "workflow_id": delegation.ID, "signature": preview["signature"], "choices": choices,
+        "limits": preview["limits"]}})
     assert response.status_code == 409
     monkeypatch.setattr(server, "_ledger_mode", lambda: True)
     assert client.post("/api/delegation/preview", json=choices).status_code == 403

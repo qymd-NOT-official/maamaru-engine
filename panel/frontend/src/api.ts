@@ -45,6 +45,7 @@ export const api = {
     ready: boolean; signature: string; eventName: string; osaka: boolean
     canTotal: boolean; todayTarget: number | null
     choreNotes: string[]
+    limits: Record<string, unknown>
     progress: Array<{
       label: string; target: number; confirmed: number | null; remainingMax: number | null
       basis: string; last: string | null

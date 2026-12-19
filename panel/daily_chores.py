@@ -85,6 +85,17 @@ def _facts(rows, start):
     return synced | scripted, deadline
 
 
+def recorded(*, now=None, path=None):
+    now = time.time() if now is None else now
+    start = _next_game_day_reset(now) - 86400
+    try:
+        counts, _ = _facts(_rows(path or LOG_DIR / "telemetry.db", start, now), start)
+    except sqlite3.Error:
+        return {}
+    return dict(forge=counts["started"], dismantle=counts["dismantle"],
+                synthesize=counts["synthesize"])
+
+
 def preview(nodes, config, *, path=None, now=None):
     now = time.time() if now is None else now
     start = _next_game_day_reset(now) - 86400

@@ -687,7 +687,7 @@ def _pause_for_expedition(agent, plan, index, report, remaining=None):
 
 def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
                  resume=None, defer_wait=False, defer_expedition=False, notify_report=True,
-                 report_partial=False):
+                 report_partial=False, delegation_limits=None):
     """
     流式跑一条工作流。
 
@@ -819,6 +819,16 @@ def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
                     continue
             # 国服重进大阪城不会记住指定楼层。只改剩余次数，保留原选层参数。
             node_params = {**node_params, **{key: remaining for key in _count_keys(node)}}
+        adjustment = ""
+        if delegation_limits is not None:
+            from .delegation_limits import adjust
+            node_params, adjustment = adjust(agent, node["type"], node_params, delegation_limits)
+            if adjustment:
+                yield f"【委托】{defn['label']} · {adjustment}"
+            if node_params is None:
+                report.append((defn["label"], adjustment))
+                _flush_report(report, finished=False)
+                continue
         agent._workflow_takeover_requested = False
         agent._expedition_takeover_remaining = None
         if node["type"] == "raid" or node["type"] == "daily_sortie":
@@ -834,7 +844,8 @@ def run_workflow(config_path, nodes, make_agent, after="none", daily_mode=False,
             ok, detail = False, '✗ 远征接班，目标未完成，未自动续跑'
         if node["type"] == "forge":
             agent._workflow_forge_ran = True
-        report.append((defn["label"], detail or ("✓" if ok else "✗")))
+        status = detail or ("✓" if ok else "✗")
+        report.append((defn["label"], f"{status} · {adjustment}" if adjustment else status))
         if ok and node["type"] == "logout":
             # 下班积木会杀游戏（甚至关模拟器/休眠），收尾导航只会撞死在
             # 离线设备上（日课 9-04 凌晨翻车冤案同款），标记跳过收尾。

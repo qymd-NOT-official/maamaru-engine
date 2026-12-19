@@ -24,7 +24,8 @@ const hints = computed(() => ({
 const summary = computed(() => {
   const d = plan.value?.details
   if (!d) return []
-  return [d.expedition.join('、'), d.daily.length ? '日课 · 含异去 3 次' : '',
+  const left = plan.value?.progress?.[0]?.remainingMax
+  return [d.expedition.join('、'), d.daily.length ? '日课 · 异去' + (left == null ? '开工核对' : left ? '最多再打 ' + left + ' 次' : '已达标') : '',
     ...d.event, ...d.training].filter(Boolean)
 })
 let revision = 0
@@ -49,7 +50,7 @@ async function start() {
   if (busy.value || loading.value || !plan.value?.ready || notice.value) return
   busy.value = true
   try {
-    const result = await api.run('workflow', { workflow_id: 'builtin-delegation', choices, signature: plan.value.signature })
+    const result = await api.run('workflow', { workflow_id: 'builtin-delegation', choices, signature: plan.value.signature, limits: plan.value.limits })
     if (!result.ok) throw new Error('未能启动委托')
     await host.pollStatus()
   } catch (err) {
@@ -78,7 +79,7 @@ async function start() {
     <section v-if="!notice && plan?.progress?.length" class="progress-today">
       <div>
         <b>今日进度</b>　<button :disabled="loading" @click="refresh">刷新</button>
-        <small>北京时间 4 点换日 · {{ plan.todayTarget ? '仅活动抵扣已确认次数' : '本次不扣已打次数' }}</small>
+        <small>北京时间 4 点换日 · {{ choices.goals.includes('daily') || plan.todayTarget ? '开工前再核对' : '本次不扣已打次数' }}</small>
       </div>
       <div v-for="item in plan.progress" :key="item.label">
         <b>{{ item.label }}</b> · 每日目标 {{ item.target }} 次
@@ -111,7 +112,7 @@ async function start() {
         <small>{{ selected ? '已选' : '未选' }}</small>
         <button :disabled="busy" @click="choices.goals = [focus]">只做{{ names[focus] }} ›</button>
       </div>
-      <p v-if="focus === 'daily'">沿用日课里的杂务、名单和消耗设置。异去跑 3 次，{{ plan?.todayTarget ? '活动计入今天合计。' : '有适配活动时安排 6 次，与活动目标合并。' }}</p>
+      <p v-if="focus === 'daily'">沿用日课的名单和配方。异去今天补到 3 次，{{ plan?.canTotal ? '百鬼补到 6 次，和活动目标合并。' : '其他适配活动最多安排 6 次。' }}</p>
       <label v-if="focus === 'daily' && selected">本次异去
         <select v-model="choices.yosariTeam" class="team">
           <option :value="null">优先原队</option>
@@ -129,7 +130,7 @@ async function start() {
         <label>{{ plan?.canTotal ? '' : '本次再打' }} <input v-model.number="choices.eventRuns" aria-label="活动次数" type="number" min="1" max="99" /> 次</label>
         <label v-if="plan?.osaka">大阪城地下 <input v-model.number="choices.floor" type="number" min="1" max="99" /> 层</label>
         <p v-if="choices.eventMode === 'today'">只扣本次登录能确认的整圈。漏记时可能多打，最多打「本次合计」所列次数。</p>
-        <p v-if="choices.goals.includes('daily')">日课的 6 次已包含在内，两项目标取较大值。</p>
+        <p v-if="choices.goals.includes('daily')">{{ plan?.canTotal && choices.eventMode === 'extra' ? '和日课还差的次数取较大值，不相加。' : '日课的 6 次已包含在内，两项目标取较大值。' }}</p>
       </template>
       <template v-if="focus === 'training'">
         <p>用当前部队刷合战场，伤势和疲劳按合战场设置处理。</p>
@@ -139,7 +140,7 @@ async function start() {
         <label>刷 <input v-model.number="choices.loops" type="number" min="1" max="99" /> 圈</label>
       </template>
       <p v-if="focus === 'expedition'">开工先收一次归来奖励。只派常用安排中已启用的队伍，避开演练、出阵和自动排班占用的队伍。</p>
-      <small v-if="selected && focus === 'daily' && plan?.choreNotes?.length" class="chore-hint">今日杂务记录仅供参考。已做过的锻刀、合成仍可能重复执行。</small>
+      <small v-if="selected && focus === 'daily' && plan?.choreNotes?.length" class="chore-hint">锻刀、刀解和合成开工前逐项核对。已达标或记录不全就跳过，其他日课照常。</small>
       <ol v-if="selected && plan">
         <li v-for="(line, index) in plan.details[focus]" :key="index">
           {{ line }}
