@@ -43,6 +43,10 @@ const workshopUrl = (path: string, server: string) => server === 'jp' ? path + '
 export const api = {
   delegatePreview: (options: ScriptParams) => request<{
     ready: boolean; signature: string; eventName: string; osaka: boolean
+    progress: Array<{
+      label: string; target: number; confirmed: number | null; remainingMax: number | null
+      basis: string; last: string | null
+    }>
     details: Record<string, string[]>; warnings: string[]
   }>('/api/delegation/preview', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(options),

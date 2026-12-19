@@ -20,6 +20,8 @@ def _receipt_identity(event_type, payload):
     """去重键里的身份段：每种事件只取自己的事实字段，取不到就是 None。"""
     if event_type == "training.yosari":
         return [payload.get("node"), payload.get("team"), payload.get("started")]
+    if event_type == "hyakki.settled":
+        return [payload.get("event_id"), payload.get("started")]
     if event_type == "battle.completed":
         return [payload.get("chapter"), payload.get("map_no"),
                 payload.get("team_no"), payload.get("square_id")]
@@ -138,12 +140,61 @@ def build_receipts(events):
     link_receipt_serials(receipts, swords)
     from .expedition_receipts import build_expedition_receipts
     from .training_history import observations
+    for ts, detail in _hyakki_rounds(events):
+        kind = "hyakki.settled"
+        endpoint = "/sally/eventreturn"
+        detail.update(endpoint=endpoint, receipt_key=_receipt_key(ts, endpoint, detail, kind))
+        receipts.append(dict(ts=ts, event_type=kind, payload=detail))
     for ts, detail in observations(events):
         kind = "training.yosari"
         endpoint = "/sally/parallelpastsally"
         detail.update(endpoint=endpoint, receipt_key=_receipt_key(ts, endpoint, detail, kind))
         receipts.append(dict(ts=ts, event_type=kind, payload=detail))
     return receipts + build_inbox_receipts(events, swords) + build_expedition_receipts(events)
+
+
+def _hyakki_rounds(events):
+    """只认同一期内连续的出阵、战斗结果和返回。每次同步可重复读同一段。"""
+    from .event_points import _parse_server_time
+    from .game_state import successful_body
+
+    period = started = battle = None
+    for event in events:
+        ep = event.get("endpoint") or ""
+        if ep in ("/home", "/login/start", "/sally"):
+            period = started = battle = None
+            body = successful_body(event) or {}
+            cards = body.get("event")
+            if isinstance(cards, dict):
+                raids = [v for v in cards.values() if isinstance(v, dict) and v.get("raid")]
+                if len(raids) == 1:
+                    card = raids[0]
+                    start = _parse_server_time(card.get("start_at"))
+                    end = _parse_server_time(card.get("end_at"))
+                    eid = _int(card.get("event_id"))
+                    if start and end and eid > 0:
+                        period = (start, end, eid)
+            continue
+        if not period:
+            continue
+        if ep.startswith("/sally/") and ep != "/sally/eventreturn":
+            started = battle = None
+        if event.get("direction") != "S->C" or ep not in (
+                "/sally/raid_sally", "/battle/battle", "/sally/eventreturn"):
+            continue
+        ts = _event_epoch(event)
+        body = successful_body(event)
+        start, end, eid = period
+        if not body or not ts or not start <= ts < end:
+            started = battle = None
+        elif ep == "/sally/raid_sally":
+            started = ts
+        elif ep == "/battle/battle":
+            battle = ts if isinstance(body.get("result"), dict) and body["result"] else None
+        else:
+            if started and battle and started <= battle <= ts:
+                yield ts, dict(event_id=eid, period_start=start, period_end=end, started=started)
+            started = battle = None
 
 
 def _forge_started(request, payload):
@@ -219,7 +270,7 @@ def write_receipts(store, receipts):
             "SELECT id, ts, run_id, script, event_type, payload FROM events "
             "WHERE ts BETWEEN ? AND ? AND event_type IN "
             "('forge.collected', 'sword.obtained', 'sword.drop_unrecognized', 'sword.inbox_received', 'expedition.settled', "
-            "'battle.completed', 'training.yosari', 'forge.started', 'secretary.observed', 'kiwame.returned', 'kiwame.departed', 'activity.calendar')",
+            "'battle.completed', 'training.yosari', 'hyakki.settled', 'forge.started', 'secretary.observed', 'kiwame.returned', 'kiwame.departed', 'activity.calendar')",
             (min(r["ts"] for r in receipts) - 90,
              max(r["ts"] for r in receipts) + 90)).fetchall()
         existing = [dict(zip(("id", "ts", "run_id", "script", "event_type", "payload"), row))

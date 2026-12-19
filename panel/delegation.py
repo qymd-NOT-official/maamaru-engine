@@ -11,17 +11,21 @@ CHORES = {"signin", "free_gift", "practice", "naihanka", "forge", "dismantle", "
 FINISH = {"inbox_supplies", "inbox_scan", "snapshot", "ledger_sync"}
 
 
-def current_event():
+def _event_sources():
     from touken.advisor import load_event_cards
     from touken.runtime_paths import STATUS_DIR
     try:
         calendar, _ = workflow_preflight._cached_calendar()
     except (OSError, ValueError, KeyError):
         calendar = {}
-    cards = load_event_cards(STATUS_DIR)
+    return load_event_cards(STATUS_DIR), calendar.get("announcements", [])
+
+
+def current_event():
+    cards, announcements = _event_sources()
     opened = []
     for kind in ("osaka", "hyakki", "edocastle", "raid", "hanafuda"):
-        window = scheduled_gameplay.event_window(kind, cards, calendar.get("announcements", []), time.time())
+        window = scheduled_gameplay.event_window(kind, cards, announcements, time.time())
         if window and window["event_key"] != "permanent":
             opened.append((kind, window["event_key"]))
     return opened[0] if len(opened) == 1 else None

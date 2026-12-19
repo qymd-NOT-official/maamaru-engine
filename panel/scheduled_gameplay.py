@@ -58,7 +58,7 @@ def event_window(script: str, cards: dict, announcements: list, now: float) -> d
             if start and start <= current and (end is None or current < end):
                 return {"event_key": _digest([script, start.timestamp(),
                                                end.timestamp() if end else None]),
-                        "end_at": end.timestamp() if end else None}
+                        "start_at": start.timestamp(), "end_at": end.timestamp() if end else None}
     return None
 
 

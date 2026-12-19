@@ -43,6 +43,7 @@ async function refresh() {
   }
 }
 watch([choices, host.enabled], refresh, { immediate: true, deep: true })
+watch(host.running, running => { if (!running) refresh() })
 async function start() {
   if (held.value) return host.handover()
   if (busy.value || loading.value || !plan.value?.ready || notice.value) return
@@ -74,6 +75,20 @@ async function start() {
         <div v-if="notice">{{ notice }}　<button @click="refresh">重新预览</button></div>
         <div v-for="line in plan?.warnings" :key="line">{{ line }}</div>
       </div>
+    <section v-if="!notice && plan?.progress?.length" class="progress-today">
+      <div>
+        <b>今日进度</b>　<button :disabled="loading" @click="refresh">刷新</button>
+        <small>北京时间 4 点换日 · 本次不扣已打次数</small>
+      </div>
+      <div v-for="item in plan.progress" :key="item.label">
+        <b>{{ item.label }}</b> · 每日目标 {{ item.target }} 次
+        <small v-if="item.confirmed === null">尚未确认 · {{ item.basis }}</small>
+        <small v-else>
+          已确认 {{ item.confirmed }} 次 · {{ item.remainingMax ? '至多还差 ' + item.remainingMax + ' 次' : '已达标' }}
+          · {{ item.last }} {{ item.basis }}
+        </small>
+      </div>
+    </section>
     <div class="side">
       <div class="sheet">
         <h3>交给麻麻露</h3>
@@ -122,7 +137,7 @@ async function start() {
       </ol>
       <p v-else-if="!selected">勾选「{{ names[focus] }}」即可加入本次委托。</p>
       <div v-if="plan?.details.event.length && focus === 'daily'">{{ plan.details.event[0] }} · 不买票</div>
-      <p v-if="choices.goals.includes('daily') || choices.goals.includes('event')" class="note">本次出阵只用现有手形或令牌，次数不扣除已手动打过的场次。活动按玩法设置出阵，不执行日课里的自动编队。</p>
+      <p v-if="choices.goals.includes('daily') || choices.goals.includes('event')" class="note">本次出阵只用现有手形或令牌。活动按玩法设置出阵，不执行日课里的自动编队。</p>
 
     </div>
   </section>
@@ -132,6 +147,9 @@ async function start() {
 .delegate { display:grid; grid-template-columns:minmax(235px,32%) minmax(0,1fr); gap:16px; color:#213e36; font-size:14px; line-height:1.65; margin-bottom:10px; }
 .delegate button { cursor:pointer; background:none; border:0; font:inherit; color:#205840; padding:0; font-weight:650 }
 .delegate button:disabled { opacity:.55; cursor:default }
+.progress-today { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:10px 24px; padding:0 12px }
+.progress-today>div { flex:1 1 250px }
+.progress-today button { font-size:13px }
 .banner { grid-column:1/-1; display:flex; justify-content:space-between; align-items:center; gap:18px; border-radius:17px; padding:18px 26px; background:#e8f1de; font-size:13px }
 .garden { flex:1; max-width:360px; height:103px; background:url('../../assets/delegate-garden.svg') right bottom / contain no-repeat; display:flex; align-items:flex-end; container-type:inline-size }
 .garden img { width:17%; margin:0 0 4% 28% }
