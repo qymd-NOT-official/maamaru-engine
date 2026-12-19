@@ -130,6 +130,26 @@ function runWindow(row: { started_at: number | null; ended_at: number | null }) 
   if (!row.started_at) return ''
   return row.ended_at ? `${eventTime(row.started_at)} ~ ${eventTime(row.ended_at)}` : `${eventTime(row.started_at)} 开始`
 }
+
+// 出勤状态分档：完成/翻车沿用旧配色；等待类弱化；未完成类加 ▲ 与描边 chip 突出，不只靠颜色
+const RUN_STATUS_TONES: Record<string, string> = {
+  completed: 'done',
+  failed: 'failed',
+  watchdog: 'failed',
+  partial: 'attention',
+  interrupted: 'attention',
+  stopped: 'neutral',
+  cancelled: 'neutral',
+  waiting: 'dim',
+  running: 'dim',
+}
+function runStatusTone(status: string | null) {
+  return RUN_STATUS_TONES[String(status || '')] || 'neutral'
+}
+function runStatusText(row: { status: string | null; label: string | null; script: string | null }) {
+  const label = runStatusLabel(row)
+  return runStatusTone(row.status) === 'attention' ? `▲ ${label}` : label
+}
 </script>
 
 <template>
@@ -240,7 +260,7 @@ function runWindow(row: { started_at: number | null; ended_at: number | null }) 
         <ul class="daily-report-list">
           <li v-for="row in attendanceRows" :key="row.run_id || `${row.started_at}`">
             <span>{{ runName(row) }}</span>
-            <b :data-status="row.status">{{ runStatusLabel(row) }}</b>
+            <b :data-status="row.status" :data-tone="runStatusTone(row.status)">{{ runStatusText(row) }}</b>
             <time>{{ runWindow(row) }}</time>
           </li>
         </ul>
@@ -297,6 +317,8 @@ function runWindow(row: { started_at: number | null; ended_at: number | null }) 
 .daily-report-list b[data-status='completed'] { color: #426b36; }
 .daily-report-list b[data-status='failed'] { color: var(--danger); }
 .daily-report-list b[data-status='stopped'] { color: #8d6a3e; }
+.daily-report-list b[data-tone='attention'] { padding: 1px 7px; color: #9a5b1e; background: var(--fox-gold-pale); border: 1px solid var(--fox-gold); border-radius: 999px; font-size: 11px; }
+.daily-report-list b[data-tone='dim'] { color: var(--ink-dim); font-weight: 400; }
 @media (max-width: 520px) {
   .daily-report { padding: 14px; }
   .daily-report-header { flex-direction: column; }

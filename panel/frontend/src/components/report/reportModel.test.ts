@@ -1,12 +1,31 @@
 import { describe, expect, it } from 'vitest'
 import type { LedgerAttribution } from '../../types'
-import { activityTitle, activityStep, categoryOf, gameLedgerRecords, recordOrigin, honmaruReceipts, shiftShanghaiDate, swordReceiptEntries } from './reportModel'
+import { activityTitle, activityStep, categoryOf, gameLedgerRecords, recordOrigin, honmaruReceipts, runStatusLabel, shiftShanghaiDate, swordReceiptEntries } from './reportModel'
 
 it('日报翻页按上海时区日历日走，差一秒不串天', () => {
   expect(shiftShanghaiDate('2026-10-06', -1)).toBe('2026-10-05')
   expect(shiftShanghaiDate('2026-10-04', 1)).toBe('2026-10-05')
   expect(shiftShanghaiDate('2026-10-01', -1)).toBe('2026-09-30')
   expect(shiftShanghaiDate('2026-12-31', 1)).toBe('2027-01-01')
+})
+
+it('出勤状态文案钉住：部分完成、等待继续、已手动停止等文字清楚可读', () => {
+  // DailyReport.vue 按这些文案做分档展示，改文案需同步核对该组件
+  expect(runStatusLabel({ status: 'partial' })).toBe('部分完成')
+  expect(runStatusLabel({ status: 'waiting' })).toBe('等待继续')
+  expect(runStatusLabel({ status: 'stopped' })).toBe('已手动停止')
+  expect(runStatusLabel({ status: 'completed' })).toBe('已完成')
+  expect(runStatusLabel({ status: 'failed' })).toBe('翻车')
+  expect(runStatusLabel({ status: 'running' })).toBe('执行中')
+  expect(runStatusLabel({ status: 'interrupted' })).toBe('未完成')
+  expect(runStatusLabel({ status: 'watchdog' })).toBe('超时停止')
+  expect(runStatusLabel({ status: 'cancelled' })).toBe('已取消')
+})
+
+it('未知状态原样透出，缺状态不显示空白', () => {
+  expect(runStatusLabel({ status: 'future_status' })).toBe('future_status')
+  expect(runStatusLabel({ status: null })).toBe('状态未记录')
+  expect(runStatusLabel({})).toBe('状态未记录')
 })
 
 it('运行状态翻译内部名称并保留玩家命名', () => {
