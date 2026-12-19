@@ -140,7 +140,7 @@ async function start() {
         <label>刷 <input v-model.number="choices.loops" type="number" min="1" max="99" /> 圈</label>
       </template>
       <p v-if="focus === 'expedition'">开工先收一次归来奖励。只派常用安排中已启用的队伍，避开演练、出阵和自动排班占用的队伍。</p>
-      <small v-if="selected && focus === 'daily' && plan?.choreNotes?.length" class="chore-hint">锻刀、刀解和合成开工前逐项核对。已达标或记录不全就跳过，其他日课照常。</small>
+      <small v-if="selected && focus === 'daily' && plan?.choreNotes?.length" class="chore-hint">记录不全时，锻刀、刀解和合成先看游戏日常任务，仍无法确认就跳过。出阵圈数不明时只用现有免费票，可能超过今日目标。</small>
       <ol v-if="selected && plan">
         <li v-for="(line, index) in plan.details[focus]" :key="index">
           {{ line }}

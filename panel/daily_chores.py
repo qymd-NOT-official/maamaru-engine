@@ -53,7 +53,7 @@ def _facts(rows, start):
         seen.add(key)
         if kind == "daily.observed":
             action = p.get("action")
-            if action in ("practice", "synthesize", "dismantle"):
+            if action in ("practice", "synthesize", "dismantle", "signin"):
                 synced[action] += 1
         elif kind == "practice.result" and p.get("won") is True:
             scripted["practice"] += 1

@@ -640,11 +640,12 @@ def duty_state(events, *, now=None):
             continue
         if event.get("endpoint") == "/duty/complete":
             return None
-        if not isinstance(body.get("duty"), dict):
+        duty = body if event.get("endpoint") == "/duty/start" and body.get("finished_at") else body.get("duty")
+        if not isinstance(duty, dict):
             continue
         if at is None or not 0 <= now - at <= FACT_MAX_AGE:
             return None
-        finish = body["duty"].get("finished_at")
+        finish = duty.get("finished_at")
         if not finish:
             return None
         try:
@@ -655,7 +656,7 @@ def duty_state(events, *, now=None):
         # Normal duty takes 24 hours; the deadline, rather than read time, owns the clock.
         return {"running": end > now, "finished_at": str(finish),
                 "started_at": (datetime.fromtimestamp(end - 86400, timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
-                               if str(body["duty"].get("item_use_status")) == "0" else None)}
+                               if str(duty.get("item_use_status")) == "0" else None)}
     return None
 
 

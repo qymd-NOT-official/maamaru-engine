@@ -173,14 +173,19 @@ def _daily_actions(events):
             pending.setdefault(ep, []).append(event)
             continue
         if event.get("direction") != "S->C" or ep not in (
-                *operations, "/battle/practicebattle", "/home", "/duty", "/duty/start", "/duty/complete"):
+                *operations, "/battle/practicebattle", "/home", "/duty", "/duty/start", "/duty/complete",
+                "/sign", "/sign/info"):
             continue
         requests = pending.pop(ep, [])
         body = successful_body(event)
         ts = _event_epoch(event)
         if not body or not ts:
             continue
-        if ep in operations:
+        if ep in ("/sign", "/sign/info"):
+            last = _int(body.get("sign_lasttime" if ep == "/sign" else "last_time"))
+            if 0 < last <= ts and (ep == "/sign" or str(body.get("is_sign_today")) == "1"):
+                yield last, "/sign", dict(action="signin")
+        elif ep in operations:
             if len(requests) != 1 or not isinstance(requests[0].get("payload"), dict):
                 continue
             boundary = {"request_snapshot": True, "requests": set()}

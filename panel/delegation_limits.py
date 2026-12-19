@@ -84,6 +84,49 @@ def _spent(rows, kind, start):
     return None if pending else count
 
 
+def _task_progress(agent, kind, day, login):
+    """仅在同一轮、同一登录内复用；每项读一次后即失效。"""
+    from touken.flows.daily_task_check import inspect_daily
+    if agent is None:
+        return None
+    cache = getattr(agent, "_delegate_daily_check", None)
+    if not isinstance(cache, tuple) or cache[:2] != (day, login):
+        cache = day, login, inspect_daily(agent)
+        agent._delegate_daily_check = cache
+    return cache[2].pop(kind, None)
+
+
+def _free_budget(rows, kind, start, window):
+    """现有免费票只限制本次出阵上限，不反推已打次数。"""
+    from touken.event_points import _parse_server_time
+    for e in reversed(rows):
+        if e.get("endpoint") != "/sally" or _event_epoch(e) < start:
+            continue
+        body = successful_body(e)
+        if not body:
+            continue
+        if kind == "yosari":
+            pp = body.get("parallel_past")
+            items = pp.get("tegata_item") if isinstance(pp, dict) else None
+            item = items.get("6005") if isinstance(items, dict) else None
+            if not isinstance(item, dict) or str(item.get("consumable_id")) != "6005":
+                return None
+            n = item.get("num")
+            return int(n) if str(n) in ("0", "1", "2", "3") else None
+        events = body.get("event")
+        if not isinstance(events, dict):
+            return None
+        matches = [v for v in events.values() if isinstance(v, dict) and v.get("raid")
+                   and _parse_server_time(v.get("start_at")) == window["start_at"]
+                   and _parse_server_time(v.get("end_at")) == window["end_at"]]
+        cost = matches[0].get("cost") if len(matches) == 1 else None
+        if not isinstance(cost, dict) or str(cost.get("purchased")) != "0":
+            return None
+        n = cost.get("rest")
+        return int(n) if str(n) in ("0", "1", "2", "3", "4", "5", "6") else None
+    return None
+
+
 def adjust(agent, kind, params, limits, *, now=None):
     """返回实际参数和说明。None 表示跳过，⚠ 让整份成绩单标为部分完成。"""
     from . import delegation, scheduled_gameplay
@@ -114,13 +157,25 @@ def adjust(agent, kind, params, limits, *, now=None):
             return None, "⚠ 操作结果不明确，未追加消耗"
         if done >= target:
             return None, f"✓ 今日已完成 {done}，跳过"
-        if not complete or done < limits.get("recorded", {}).get(kind, 0):
-            return None, "⚠ 今天的记录不完整，未追加消耗"
+        recorded = limits.get("recorded", {}).get(kind, 0)
+        if not complete or done < recorded:
+            # 任务只显示普通锻刀前三次，不能据此批准十连或扩大目标。
+            if kind == "forge" and (target > 3 or params.get("forge_limited") == "true"):
+                return None, "⚠ 日常任务无法核对额外锻刀，未追加消耗"
+            checked = _task_progress(agent, kind, start, login)
+            if checked is None or checked < max(done, recorded):
+                return None, "⚠ 日常任务缺口未确认，未追加消耗"
+            if checked >= target:
+                return None, "✓ 日常任务已达标，跳过"
+            if not checked:
+                return params, "已核对日常任务，尚未完成"
+            done = checked
         if done:
             if params.get("forge_limited") == "true":
                 return None, "⚠ 已有点火记录，不自动补十连"
             return {**params, "times": target - done}, f"今日已点火 {done} 振，只补 {target - done} 振"
         return params, ""
+    window = None
     if kind == "yosari":
         from touken.training_history import observations
         target = 3
@@ -143,7 +198,11 @@ def adjust(agent, kind, params, limits, *, now=None):
     if done >= target and not extra:
         return None, f"✓ 今日已完成 {done} 圈，跳过"
     if not done and not complete:
-        return uncertain("未能确认今天的出阵次数")
+        tickets = _free_budget(rows, kind, start, window)
+        if not tickets:
+            return uncertain("未确认有可用的免费票")
+        runs = min(int(params["runs"]), tickets, target)
+        return {**params, "runs": runs, "auto_refill": False}, f"今日圈数不明，按现有免费票最多打 {runs} 圈，不补票"
     # 手动接管和全天记录可能指向同一圈，取两个剩余上限的交集。
     runs = min(int(params["runs"]), max(extra, target - done))
     return {**params, "runs": runs}, f"今日已确认 {done} 圈，本次最多 {runs} 圈"
